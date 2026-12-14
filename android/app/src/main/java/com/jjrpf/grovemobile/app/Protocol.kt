@@ -88,6 +88,8 @@ sealed class Msg {
     data class VaultRequested(val id: Int?, val request: PendingSecret?) : Msg()
     /** `vault.result`: how an unseal ended. A value never comes here; a `setup` brings the new key, sealed. */
     data class VaultResult(val id: Int?, val request: String, val op: String, val ok: Boolean, val name: String, val names: List<String>, val key: String, val error: String) : Msg()
+    /** `bridge`: which extensions it runs; null from a bridge that doesn't say. */
+    data class BridgeInfo(val extensions: List<String>?) : Msg()
 }
 
 private fun JSONObject.str(k: String): String = if (isNull(k)) "" else optString(k, "")
@@ -154,6 +156,7 @@ fun parseMessage(text: String): Msg? {
         "vault.requested" -> Msg.VaultRequested(callId(m), m.obj("request")?.let(::parsePendingSecret))
         "vault.result" -> Msg.VaultResult(callId(m), m.str("request"), m.str("op"), m.bool("ok"), m.str("name"),
             m.optJSONArray("names")?.let { a -> (0 until a.length()).map { a.optString(it) }.filter { it.isNotEmpty() } } ?: emptyList(), m.str("key"), m.str("error"))
+        "bridge" -> Msg.BridgeInfo(m.obj("bridge")?.optJSONArray("extensions")?.let { a -> (0 until a.length()).map { a.optString(it) } })
         "version" -> m.str("version").takeIf { it.isNotEmpty() }?.let { Msg.Version(it) }
         else -> null
     }
