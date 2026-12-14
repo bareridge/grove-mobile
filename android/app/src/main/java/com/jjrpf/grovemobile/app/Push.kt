@@ -1,0 +1,239 @@
+package com.jjrpf.grovemobile.app
+
+import android.Manifest
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import com.google.firebase.FirebaseApp
+import com.google.firebase.messaging.FirebaseMessaging
+import com.google.firebase.messaging.FirebaseMessagingService
+import com.google.firebase.messaging.RemoteMessage
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import org.json.JSONObject
+import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
+
+// Push on the phone: Firebase's token, what is remembered, and what happens when a data message
+// arrives with the app closed. The decisions (what a notice says, which one wins, where to start
+// asking from) are in Notices.kt and tested on the JVM; this file is the part that needs Android.
+
+/** Firebase, when the build has the person's own `google-services.json` (BuildConfig.PUSH); otherwise push is simply off. */
+class FirebaseTokens(private val context: Context) : Tokens {
+    override val supported: Boolean by lazy {
+        com.jjrpf.grovemobile.BuildConfig.PUSH &&
+            try { FirebaseApp.getApps(context).isNotEmpty() || FirebaseApp.initializeApp(context) != null } catch (_: Exception) { false }
+    }
+
+    override suspend fun token(): String? {
+        if (!supported) return null
+        val store = PrefsPushStore(context)
+        return suspendCancellableCoroutine { cont ->
+            FirebaseMessaging.getInstance().token.addOnCompleteListener {
+                // Remembered so a later rotation (onNewToken) can find the subscription made with this one.
+                val t = if (it.isSuccessful) it.result else null
+                if (t != null) store.token = t
+                cont.resume(t)
+            }
+        }
+    }
+}
+
+class PrefsPushStore(context: Context) : PushStore {
+    private val p = context.getSharedPreferences("grove-push", Context.MODE_PRIVATE)
+
+    var token: String?
+        get() = p.getString("token", null)
+        set(v) = p.edit().putString("token", v).apply()
+
+    override fun enabled(): Set<String> = p.getStringSet("enabled", emptySet())!!.toSet()
+    override fun setEnabled(bridge: String, on: Boolean) = p.edit().putStringSet("enabled", if (on) enabled() + bridge else enabled() - bridge).apply()
+    override fun lastSeen(bridge: String): Long = p.getLong("seen.$bridge", 0L)
+    override fun setLastSeen(bridge: String, at: Long) = p.edit().putLong("seen.$bridge", at).apply()
+    override fun subId(bridge: String): String? = p.getString("sub.$bridge", null)
+    override fun setSubId(bridge: String, id: String?) = p.edit().also { if (id == null) it.remove("sub.$bridge") else it.putString("sub.$bridge", id) }.apply()
+
+    /** How the last push went, in words (see [wakeReport]), so a real phone's delivery can be checked from the app. */
+    var lastWake: String
+        get() = p.getString("lastWake", "").orEmpty()
+        set(v) = p.edit().putString("lastWake", v).apply()
+}
+
+/** One short connection to a bridge, for when the app is closed: ask, listen a moment, hang up. */
+class BridgeLink(private val bridge: Bridge, private val http: OkHttpClient) : Link {
+    private val calls = Calls()
+    private var socket: WebSocket? = null
+    private val opened = CompletableDeferred<Unit>()
+    val notices = ArrayList<Notice>()
+
+    suspend fun open(timeoutMs: Long = 8_000): Boolean {
+        socket = http.newWebSocket(Request.Builder().url(BridgeAddress.wsUrl(bridge.url)).build(), object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) { opened.complete(Unit) }
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                val m = parseMessage(text) ?: return
+                if (calls.offer(m)) return
+                if (m is Msg.Notices) synchronized(notices) { notices += m.notices }
+            }
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) { calls.failAll("The connection to the bridge closed.") }
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                calls.failAll(connectionProblem(response?.code, t.message))
+                opened.completeExceptionally(t)
+            }
+        })
+        return withTimeoutOrNull(timeoutMs) { try { opened.await(); true } catch (_: Exception) { false } } ?: false
+    }
+
+    override suspend fun call(type: String, fields: JSONObject): Msg.Ok = callOver(calls, { socket }, type, fields)
+
+    /**
+     * Asks for what the bridge sent after [since] and waits up to [waitMs] for the answer, which comes as soon as the
+     * bridge has it. With [sub], only what this device's switches let through (the bridge applies them, as for the push).
+     */
+    suspend fun missed(since: Long, sub: String?, waitMs: Long = 2_500): List<Notice> {
+        socket?.send(JSONObject().put("t", "notices.watch").put("since", since).also { if (sub != null) it.put("sub", sub) }.toString())
+        val end = System.currentTimeMillis() + waitMs
+        while (System.currentTimeMillis() < end) {
+            synchronized(notices) { if (notices.isNotEmpty()) return notices.toList() }
+            kotlinx.coroutines.delay(100)
+        }
+        return synchronized(notices) { notices.toList() }
+    }
+
+    fun close() { socket?.close(1000, null); socket?.cancel() }
+}
+
+object Net {
+    val client: OkHttpClient by lazy { OkHttpClient.Builder().pingInterval(20, TimeUnit.SECONDS).connectTimeout(8, TimeUnit.SECONDS).build() }
+}
+
+/** The phone's own notifications, as [planNotifications] lays them out: one per thing, grouped, on two channels. */
+object NoticeShower {
+    private const val GROUP = "grove-notices"
+    const val EXTRA_BRIDGE = "bridge"
+    const val EXTRA_PANE = "pane"
+
+    fun allowed(context: Context) = Build.VERSION.SDK_INT < 33 || context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+
+    /** "Waiting on you" pops up (high importance); the rest arrive quietly in the shade. The phone's settings can change either. */
+    fun ensureChannels(context: Context) {
+        val nm = context.getSystemService(NotificationManager::class.java)
+        if (nm.getNotificationChannel(Channels.NEEDS_YOU) == null) nm.createNotificationChannel(NotificationChannel(Channels.NEEDS_YOU, "Waiting on you", NotificationManager.IMPORTANCE_HIGH).apply { description = "An agent is blocked until you answer it" })
+        if (nm.getNotificationChannel(Channels.UPDATES) == null) nm.createNotificationChannel(NotificationChannel(Channels.UPDATES, "Grove updates", NotificationManager.IMPORTANCE_DEFAULT).apply { description = "An agent finished, your PRs changing, review requests" })
+        if (nm.getNotificationChannel(Channels.OLD) != null) nm.deleteNotificationChannel(Channels.OLD)
+    }
+
+    fun show(context: Context, bridge: Bridge, notices: List<Notice>) {
+        if (notices.isEmpty() || !allowed(context)) return
+        ensureChannels(context)
+        val nm = NotificationManagerCompat.from(context)
+        for (p in planNotifications(bridge.id, notices)) {
+            val id = p.key.hashCode()
+            val b = build(context, p, id).setGroup(GROUP)
+            if (p.summary) b.setGroupSummary(true).setStyle(NotificationCompat.InboxStyle().also { st -> p.lines.forEach { st.addLine(it) } })
+            nm.notify(id, b.build())
+        }
+    }
+
+    /** The push alone, with no words: how many, and a tap that opens the app. */
+    fun showBare(context: Context, push: PushData) {
+        if (!allowed(context)) return
+        ensureChannels(context)
+        val pi = PendingIntent.getActivity(context, 0, Intent(context, AppActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val text = if (push.count == 1) "Something needs a look" else "${push.count} updates"
+        NotificationManagerCompat.from(context).notify("bare".hashCode(), NotificationCompat.Builder(context, Channels.of(push.tag)).setSmallIcon(android.R.drawable.stat_notify_chat).setContentTitle("Grove").setContentText("$text. The bridge couldn't be reached to say what; open the app.").setAutoCancel(true).setContentIntent(pi).setGroup(GROUP).build())
+    }
+
+    /** A tap opens the PR's page in the browser, or the app on that bridge (and the pane, when there is one). */
+    private fun build(context: Context, p: Planned, id: Int): NotificationCompat.Builder {
+        val intent = when (val t = p.tap) {
+            is Tap.Web -> Intent(Intent.ACTION_VIEW, Uri.parse(t.url))
+            is Tap.PaneOf -> Intent(context, AppActivity::class.java).putExtra(EXTRA_BRIDGE, t.bridge).putExtra(EXTRA_PANE, t.pane)
+            is Tap.BridgeOf -> Intent(context, AppActivity::class.java).putExtra(EXTRA_BRIDGE, t.bridge)
+        }
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        val pi = PendingIntent.getActivity(context, id, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val urgent = p.channel == Channels.NEEDS_YOU
+        return NotificationCompat.Builder(context, p.channel).setSmallIcon(android.R.drawable.stat_notify_chat).setContentTitle(p.shown.title).setContentText(p.shown.body).setStyle(NotificationCompat.BigTextStyle().bigText(p.shown.body))
+            .setAutoCancel(true).setContentIntent(pi)
+            .setCategory(if (urgent) Notification.CATEGORY_REMINDER else Notification.CATEGORY_STATUS)
+            .setPriority(if (urgent) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT) // Android 7, before channels
+    }
+}
+
+/**
+ * A data message wakes this with the app closed, and no service of ours is running. The push has no
+ * words, so for each bridge this phone asked to push to, connect over the tailnet, ask what it hasn't
+ * seen (`notices.watch` with `since`), show it, and hang up.
+ */
+class GroveMessagingService : FirebaseMessagingService() {
+    override fun onMessageReceived(message: RemoteMessage) {
+        val received = System.currentTimeMillis()
+        val push = PushData.parse(message.data)
+        val store = PrefsPushStore(this)
+        val bridges = BridgeList.decode(getSharedPreferences("grove-native", 0).getString("bridges", null)).filter { it.id in store.enabled() }
+        // Firebase allows a data message about 10 seconds of work, and a high-priority one lifts Doze only that
+        // long. So every bridge is asked at once (the push doesn't say which one sent it), each within 6 s to
+        // connect and 2.5 s to answer, and whatever hasn't answered by then counts as not reached.
+        val fetches = runBlocking(Dispatchers.IO) {
+            bridges.map { b -> async { withTimeoutOrNull(9_000) { fetch(b, store) } ?: WakeFetch(b.id, false, emptyList()) } }.awaitAll()
+        }
+        val outcome = wakeOutcome(fetches, AppVisible.now)
+        for ((id, got) in outcome.show) {
+            val b = bridges.first { it.id == id }
+            NoticeShower.show(this, b, got)
+            store.setLastSeen(id, newestAt(got, store.lastSeen(id)))
+        }
+        if (outcome.bare) NoticeShower.showBare(this, push)
+        store.lastWake = wakeReport(received, fetches, outcome, System.currentTimeMillis())
+    }
+
+    private suspend fun fetch(b: Bridge, store: PrefsPushStore): WakeFetch {
+        val link = BridgeLink(b, Net.client)
+        return try {
+            if (!link.open(6_000)) WakeFetch(b.id, false, emptyList())
+            else WakeFetch(b.id, true, link.missed(watchSince(store.lastSeen(b.id), System.currentTimeMillis()), store.subId(b.id)))
+        } finally {
+            link.close()
+        }
+    }
+
+    /** Firebase rotated the token: every bridge that pushes to this phone has to be told, or its notices stop arriving. */
+    override fun onNewToken(token: String) {
+        val store = PrefsPushStore(this)
+        val old = store.token
+        store.token = token
+        val label = deviceLabel()
+        val bridges = BridgeList.decode(getSharedPreferences("grove-native", 0).getString("bridges", null)).filter { it.id in store.enabled() }
+        runBlocking(Dispatchers.IO) {
+            for (b in bridges) {
+                val link = BridgeLink(b, Net.client)
+                try {
+                    if (link.open()) NotifyController.resubscribe(b.id, link, token, old, label, store)
+                } catch (_: BridgeError) {
+                } finally {
+                    link.close()
+                }
+            }
+        }
+    }
+}
+
+fun deviceLabel(): String = "Android · ${Build.MODEL}".take(60)

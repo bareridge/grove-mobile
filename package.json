@@ -1,0 +1,25 @@
+{
+  "name": "grove-mobile",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Phone app for herdr TUI sessions: agent inbox, live pane view, key bar and compose box.",
+  "type": "module",
+  "license": "Apache-2.0",
+  "scripts": {
+    "start": "bun node_modules/grove-bridge/bridge/main.ts",
+    "start:web": "GM_WEB_ROOT=web bun node_modules/grove-bridge/bridge/main.ts",
+    "pair": "bun node_modules/grove-bridge/bridge/mobile/pair.ts",
+    "dev": "GM_ALLOW_LOCAL=1 GM_WEB_ROOT=web bun --watch node_modules/grove-bridge/bridge/main.ts",
+    "test": "bun test",
+    "typecheck": "tsc --noEmit",
+    "e2e": "bun test/e2e/run.ts"
+  },
+  "dependencies": {
+    "grove-bridge": "git+ssh://git@github.com/JJRPF/grove-bridge.git#v1.1.0"
+  },
+  "devDependencies": {
+    "@types/bun": "1.2.17",
+    "ajv": "8.17.1",
+    "typescript": "5.8.3"
+  }
+}

@@ -1,0 +1,146 @@
+name: Edge release
+
+# Every push to the edge branch builds the Android APK and publishes it as a
+# GitHub pre-release, so a change can be tried on a real phone before it reaches
+# main. The flow is: integration branch -> edge (testing) -> main (release).
+#
+# An edge build is its own app beside the stable one (application id
+# com.jjrpf.grovemobile.edge, named "Grove Edge"), signed with the same release
+# key, so each edge APK installs over the older edge one. Its version is the patch
+# after the newest stable tag with the run number (0.4.1-edge.12), its tag
+# v0.4.1-edge.12 (which android-release.yml ignores), and it never becomes
+# "Latest". Only the newest few edge pre-releases are kept; older ones are deleted
+# with their tags. The naming and pruning live in scripts/edge-release.ts, tested
+# by `bun test`; run by hand with "dry run" it builds and prints what it would
+# publish and delete, and changes nothing.
+on:
+  push:
+    branches: [edge]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Build only: print the release it would make and what it would prune"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+# One edge release at a time, in push order; none is cancelled, so every commit gets its build.
+concurrency:
+  group: edge-release
+  cancel-in-progress: false
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && '1' || '' }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      # Full history with tags: the edge version counts from the newest stable tag.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.5"
+
+      - name: Version
+        run: |
+          version="$(bun scripts/edge-release.ts version "${{ github.run_number }}")"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "TAG=v$version" >> "$GITHUB_ENV"
+          echo "Edge build $version"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+
+      # The exact same release key as stable (android-release.yml): every published
+      # edge APK must be signed with it so in-place updates never hit a signature
+      # mismatch. Dry-run builds may fall back to a debug key when secrets are absent.
+      - name: Signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            echo "GM_KEYSTORE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+            echo "Signing with the release key."
+          elif [ -z "$DRY_RUN" ]; then
+            echo "::error::Missing Android signing secrets (ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD). Refusing to publish a debug-signed edge APK."
+            exit 1
+          else
+            echo "::warning::Signing secrets incomplete, so this dry-run APK is signed with a debug key."
+          fi
+
+      # Optional, like the signing key: push (Firebase Cloud Messaging) is compiled in only when
+      # android/app/google-services.json exists at build time, and it is never in the repo.
+      - name: Firebase config (push)
+        env:
+          GOOGLE_SERVICES_B64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
+        run: |
+          if [ -n "$GOOGLE_SERVICES_B64" ]; then
+            printf '%s' "$GOOGLE_SERVICES_B64" | base64 -d > android/app/google-services.json
+            echo "Push is compiled in: google-services.json written from the GOOGLE_SERVICES_JSON_BASE64 secret."
+          else
+            echo "::warning::No GOOGLE_SERVICES_JSON_BASE64 secret, so this APK has no push: notifications with the app closed won't work in it."
+          fi
+
+      # GM_CHANNEL=edge gives the app its own id and name (android/app/build.gradle.kts).
+      - name: Build
+        env:
+          GM_CHANNEL: edge
+          GM_REQUIRE_SIGNING: ${{ env.DRY_RUN == '' && '1' || '' }}
+          GM_RELEASE_REPO: ${{ github.repository }}
+          GM_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          GM_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          GM_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          # Monotonic per workflow for the edge app id (com.jjrpf.grovemobile.edge).
+          GM_VERSION_CODE: ${{ github.run_number }}
+          GM_VERSION_NAME: ${{ env.VERSION }}
+        run: |
+          gradle -p android --no-daemon assembleRelease
+          name="grove-mobile-edge-$VERSION.apk"
+          cp android/app/build/outputs/apk/release/app-release.apk "$name"
+          sha256sum "$name" > "$name.sha256"
+          echo "APK=$name" >> "$GITHUB_ENV"
+          echo "APK_SHA256=$name.sha256" >> "$GITHUB_ENV"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apk-edge
+          path: |
+            ${{ env.APK }}
+            ${{ env.APK_SHA256 }}
+
+      - name: Pre-release
+        run: |
+          subject="$(git log -1 --format=%s)"
+          notes="Edge build of ${GITHUB_SHA::7} on edge: ${subject}
+
+          For trying changes on a phone before they reach a stable release. It installs as **Grove Edge**, beside the stable app, and updates over older edge builds. Not a release: older edge builds are deleted as new ones come.
+
+          Commits since the last stable release: https://github.com/${GH_REPO}/compare/$(git describe --tags --abbrev=0 --match 'v*' --exclude 'v*-*' 2>/dev/null || echo main)...${GITHUB_SHA}"
+          if [ -n "$DRY_RUN" ]; then
+            echo "Dry run: would create pre-release $TAG at $GITHUB_SHA with $APK and $APK_SHA256:"
+            echo "$notes"
+          else
+            gh release create "$TAG" "$APK" "$APK_SHA256" --target "$GITHUB_SHA" --prerelease --latest=false \
+              --title "Grove Mobile $VERSION (edge)" --notes "$notes"
+          fi
+
+      - name: Prune old edge pre-releases
+        run: bun scripts/edge-release.ts prune ${DRY_RUN:+--dry-run}

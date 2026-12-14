@@ -1,0 +1,11 @@
+node_modules/
+bun.lock
+bun.lockb
+.DS_Store
+# Phone test screenshots show real panes; keep them local.
+screenshots-*/
+apk/
+test/e2e/shots/
+
+# The person's own Firebase project (see README, "Android push")
+android/app/google-services.json

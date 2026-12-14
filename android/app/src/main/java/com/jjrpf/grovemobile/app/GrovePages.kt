@@ -1,0 +1,292 @@
+package com.jjrpf.grovemobile.app
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+// The Grove and Tickets pages, drawn the way web/app.js draws them (the reference design):
+// a large title with + and the cog, a search box, filter chips, worktrees in rounded cards by
+// group, and a floating pill of pages. What goes where is Board.kt's; whether a worktree can be
+// removed or finished is grove's, answered after the tap.
+
+private val PAGE_TABS = mapOf(
+    "grove" to TabSpec("grove", "Grove", IconKind.Leaf),
+    "tickets" to TabSpec("tickets", "Tickets", IconKind.Ticket),
+    "repos" to TabSpec("repos", "Repos", IconKind.Repos),
+)
+
+/** The pages that sit in the bottom bar for each layout option. */
+fun layoutPages(layout: String): List<String> = when (layout) { "one" -> listOf("grove"); "three" -> listOf("grove", "tickets", "repos"); else -> listOf("grove", "tickets") }
+
+/** What Start work needs to reach every bridge (#48): their connections, each one's hidden groves, and how to open a bridge's page. */
+class StartWhere(val clients: List<BridgeClient>, val hiddenOf: (String) -> Set<String>, val openBridge: (String) -> Unit)
+
+@Composable
+fun GroveHome(client: BridgeClient, notify: NotifyController, onOpenPane: (Pane) -> Unit, hiddenGroves: Set<String>, layout: String, onSettings: () -> Unit, start: StartWhere, onBack: () -> Unit, updater: AppUpdateController? = null) {
+    var page by rememberSaveable { mutableStateOf("grove") }
+    var epicOpen by remember { mutableStateOf<EpicRef?>(null) }
+    var starting by remember { mutableStateOf(false) }
+    var continuing by remember { mutableStateOf<Row?>(null) }
+    var sheet by remember { mutableStateOf<Row?>(null) }
+    val conn by client.conn.collectAsState()
+    val grove by client.grove.collectAsState()
+    val session by client.session.collectAsState()
+    val g = grove?.without(hiddenGroves)
+    val panes = session?.panes.orEmpty()
+    val inBar = layoutPages(layout)
+    // A page the layout doesn't put in the bar is still reached from the header.
+    BackHandler(enabled = page != "grove") { page = "grove" }
+    epicOpen?.let { ref ->
+        BackHandler { epicOpen = null }
+        val several = (g?.groves?.size ?: 0) > 1
+        val info = g?.groves?.firstOrNull { it.id == ref.grove }
+        EpicScreen(client, ref, info?.takeIf { several }?.name, info?.epics, onBack = { epicOpen = null })
+        return
+    }
+    val badge = g?.let { needsYouCount(it.rows, panes) } ?: 0
+    val tabs = inBar.mapNotNull { PAGE_TABS[it] }.map { if (it.key == "grove") it.copy(badge = badge) else it }
+    val note = when (val c = conn) { is Conn.Offline -> "${client.bridge.name} · offline"; Conn.Connecting -> "${client.bridge.name} · connecting"; Conn.Online -> client.bridge.name }
+    val tools: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {
+        if (page == "grove" && "tickets" !in inBar) ToolButton("Tickets", { page = "tickets" }) { Icon(IconKind.Ticket, OnBg) }
+        if (page == "grove" && "repos" !in inBar) ToolButton("Repos", { page = "repos" }) { Icon(IconKind.Repos, OnBg) }
+        ToolButton("Start work", { starting = true }) { Icon(IconKind.Plus, OnBg) }
+        ToolButton("Settings", onSettings) { Icon(IconKind.Gear, OnBg) }
+    }
+    val backdrop = rememberBackdrop()
+    Box(Modifier.fillMaxSize().statusBarsPadding()) {
+        Column(Modifier.fillMaxSize().backdropSource(backdrop)) {
+            val title = PAGE_TABS[page]?.label ?: "Grove"
+            LargeHeader(title, note, noteBad = conn is Conn.Offline, onNote = onBack, tools = tools)
+            updater?.let { AppUpdateBanner(it) }
+            when (page) {
+                "tickets" -> TicketsPage(client, g) { sheet = it }
+                "repos" -> ReposPage(client, g?.groves.orEmpty())
+                else -> BoardPage(client, notify, g, panes, onOpenPane, onSheet = { sheet = it }, onEpic = { epicOpen = it })
+            }
+        }
+        FloatingTabBar(tabs, page, { page = it }, Modifier.align(Alignment.BottomCenter), backdrop)
+    }
+    sheet?.let { r ->
+        val info = g?.groves?.firstOrNull { it.id == r.grove }
+        RowSheet(client, r, panes, groveName = info?.name?.takeIf { (g?.groves?.size ?: 0) > 1 }, epicsOn = info?.epics?.available ?: false, onOpenPane = { sheet = null; onOpenPane(it) }, onEpic = { sheet = null; epicOpen = EpicRef(r.grove, r.epic) }, onClose = { sheet = null },
+            handoffOn = Handoffs.offered(r, info), onContinue = { sheet = null; continuing = r })
+    }
+    continuing?.let { r -> ContinueSheet(client, r, start, onClose = { continuing = null }) }
+    if (starting) StartSheet(client, start.clients, start.hiddenOf, start.openBridge, onClose = { starting = false })
+}
+
+internal fun groveColorOf(i: Int, info: GroveInfo): Color {
+    val parsed = info.color.takeIf { it.matches(Regex("#[0-9a-fA-F]{6}")) }?.let { runCatching { Color(android.graphics.Color.parseColor(it)) }.getOrNull() }
+    return parsed ?: Color(GROVE_COLORS[i % GROVE_COLORS.size])
+}
+
+@Composable
+private fun BoardPage(client: BridgeClient, notify: NotifyController, g: GroveState?, panes: List<Pane>, onOpenPane: (Pane) -> Unit, onSheet: (Row) -> Unit, onEpic: (EpicRef) -> Unit) {
+    val conn by client.conn.collectAsState()
+    val recent by client.notices.collectAsState()
+    val saved by client.saved.collectAsState()
+    var query by rememberSaveable { mutableStateOf("") }
+    var filter by rememberSaveable { mutableStateOf("all") }
+    val uri = LocalUriHandler.current
+    val buzz = rememberBuzz()
+    val several = (g?.groves?.size ?: 0) > 1
+    val colors = g?.groves?.withIndex()?.associate { (i, x) -> x.id to groveColorOf(i, x) }.orEmpty()
+    val names = g?.groves?.associate { it.id to it.name }.orEmpty()
+    val hasEpics = { id: String -> g?.groves?.firstOrNull { it.id == id }?.epics?.available ?: false }
+    val rows = g?.rows.orEmpty()
+    val groups = groupRows(rows, filter, query)
+    val all = filter == "all"
+    val reviews = g?.reviews.orEmpty().filter { query.isBlank() || "${it.repo} ${it.title} ${it.author}".contains(query.trim(), ignoreCase = true) }
+    val showReviews = (all || filter == "needs") && reviews.isNotEmpty()
+    val naming = LocalAgents.current
+    val bid = client.bridge.id
+    val matches = { p: Pane -> paneMatches(p, naming.book.label(bid, p), query) }
+    val pinned = panes.filter { it.agent.isNotEmpty() && naming.book.pinned(bid, it) && matches(it) }
+    val claimed = rows.flatMap { panesOf(it, panes) }.map { it.id }.toSet() + pinned.map { it.id }
+    val loose = panes.filter { it.id !in claimed && matches(it) }
+    val looseAgents = if (all) loose.filter { it.agent.isNotEmpty() } else emptyList()
+    val looseTerms = if (all && query.isNotBlank()) loose.filter { it.agent.isEmpty() } else emptyList()
+    val pruneNeeded = remember { mutableStateOf(false) }
+    SearchBox(query, { query = it }, "Search worktrees…")
+    FilterRow(BOARD_FILTERS, filter) { filter = it }
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 110.dp)) {
+        item { RunBanner(client) }
+        // Notifications are on here but the phone blocks them: said at the top, where it is seen.
+        item { DeviceProblems(notify, onlyBlocking = true) }
+        (conn as? Conn.Offline)?.let { item { Note(it.why, bad = true) } }
+        if (conn !is Conn.Online) savedChatsSection(saved, onOpenPane)
+        if (conn is Conn.Connecting && g == null) item { Note("Connecting…") }
+        g?.error?.takeIf { it.isNotEmpty() }?.let { item { Note(it, bad = true) } }
+        g?.groves?.filter { it.error.isNotEmpty() }?.forEach { x -> item { Note("${x.name} is unavailable: ${x.error}", bad = true) } }
+        g?.notes?.forEach { n -> item { Note(n) } }
+        if (pinned.isNotEmpty()) { item(key = "head-pinned") { GroupHeader("Pinned") }; item(key = "card-pinned") { PaneCard(pinned, bid, onOpen = onOpenPane) } }
+        groups.forEach { (key, list) ->
+            item(key = "head-$key") {
+                GroupHeader(groupLabel(key), action = if (key == "done" || (key == "reviewed" && groups.none { it.first == "done" })) ({ LinkButton("Clean up") { pruneNeeded.value = true } }) else null)
+            }
+            item(key = "card-$key") {
+                GroupCard {
+                    list.forEachIndexed { i, r ->
+                        if (i > 0) RowDivider()
+                        WorktreeRow(r, panes, nested = r.base.isNotEmpty() && !r.epicBranch && list.any { it.epicBranch && it.branch == r.base && it.repo == r.repo && it.grove == r.grove }, mark = if (several) colors[r.grove]?.let { MarkStyle(avatarLetter(names[r.grove] ?: r.grove), it.toArgb().toLong() and 0xFFFFFFFFL) } else null, markName = names[r.grove],
+                            epic = if (r.epicBranch && r.epic.isNotEmpty() && hasEpics(r.grove)) ({ onEpic(EpicRef(r.grove, r.epic)) }) else null, onOpenPane = onOpenPane, onSheet = onSheet)
+                    }
+                }
+            }
+            if (key == "needs" && showReviews) reviewItems(reviews, uri::openUri)
+        }
+        if (showReviews && groups.none { it.first == "needs" }) reviewItems(reviews, uri::openUri)
+        if (looseAgents.isNotEmpty()) { item(key = "head-agents") { GroupHeader("Other agents") }; item(key = "card-agents") { PaneCard(looseAgents, bid, onOpen = onOpenPane) } }
+        if (looseTerms.isNotEmpty()) { item(key = "head-terms") { GroupHeader("Other terminals") }; item(key = "card-terms") { PaneCard(looseTerms, bid, onOpen = onOpenPane) } }
+        if (groups.isEmpty() && !showReviews && looseAgents.isEmpty() && looseTerms.isEmpty() && pinned.isEmpty() && g != null) {
+            item { EmptyNote(if (query.isNotBlank() || !all) "Nothing matches." else "No worktrees open. Tap + to start work.") }
+        }
+        if (recent.isNotEmpty()) { item { GroupHeader("Just now") }; item { RecentNotices(recent) } }
+        item { Column(Modifier.padding(top = 18.dp)) { NotifyCard(notify, conn is Conn.Online, g?.groves.orEmpty()) } }
+    }
+    if (pruneNeeded.value) {
+        ConfirmDialog(
+            "Remove every finished worktree?", "Removes each done and reviewed worktree, one at a time, as grove remove does. grove refuses any that aren't merged and clean.", "Remove them", danger = true,
+            onYes = {
+                pruneNeeded.value = false
+                val targets = g?.groves.orEmpty().map { it.id }.ifEmpty { listOf("") }
+                var sent = true
+                targets.forEach { gid -> val id = client.newId(); sent = client.act(id, "prune", "finished worktrees", GroveDo.prune(id, gid)) && sent }
+                if (!sent) client.notOnline()
+            },
+            onNo = { pruneNeeded.value = false },
+        )
+    }
+}
+
+/** The review requests, in a "To review" group. */
+internal fun androidx.compose.foundation.lazy.LazyListScope.reviewItems(reviews: List<Review>, open: (String) -> Unit) {
+    item(key = "head-review") { GroupHeader("To review") }
+    item(key = "card-review") {
+        GroupCard {
+            reviews.forEachIndexed { i, r ->
+                if (i > 0) RowDivider(16.dp)
+                BoardRow(onClick = { if (r.url.isNotEmpty()) open(r.url) }, avatar = null, end = { SmallChip(if (r.draft) "draft" else "Review", accent = !r.draft) }) {
+                    RowName("${r.repo} #${r.number}")
+                    RowSub(r.title + if (r.author.isNotEmpty()) " · ${r.author}" else "")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun PaneCard(panes: List<Pane>, bridgeId: String, mark: MarkStyle? = null, markName: String? = null, onOpen: (Pane) -> Unit) = GroupCard {
+    val naming = LocalAgents.current
+    var editing by remember { mutableStateOf<Pane?>(null) }
+    panes.forEachIndexed { i, p ->
+        if (i > 0) RowDivider()
+        // An agent is called by its session's title, its workspace or its folder, or the name given it here; long-press names or pins it.
+        val label = if (p.agent.isEmpty()) p.name else naming.book.label(bridgeId, p)
+        BoardRow(onClick = { onOpen(p) }, onLong = if (p.agent.isNotEmpty()) ({ editing = p }) else null, avatar = { if (mark != null) MachineSquare(mark, markName, 46.dp) else Avatar(p.name.ifEmpty { "?" }, term = p.agent.isEmpty()) }, end = {
+            if (p.status == "blocked" && p.agent.isNotEmpty()) NeedsChip() else if (p.status == "working") WorkingSpinner()
+        }) {
+            RowName(label)
+            RowSub(if (p.agent.isEmpty()) p.workspace else agentSubline(p, label))
+        }
+    }
+    editing?.let { AgentDialog(bridgeId, it) { editing = null } }
+}
+
+@Composable
+internal fun WorktreeRow(r: Row, panes: List<Pane>, nested: Boolean, mark: MarkStyle?, markName: String?, epic: (() -> Unit)?, onOpenPane: (Pane) -> Unit, onSheet: (Row) -> Unit) {
+    val mine = panesOf(r, panes)
+    val chip = prChip(r.pr)
+    BoardRow(
+        onClick = { urgentPane(mine)?.let(onOpenPane) ?: onSheet(r) }, onLong = { onSheet(r) }, nested = nested,
+        // Where more than one machine (or grove) shares the page, the square says which; else the repo's letter.
+        avatar = { if (mark != null) MachineSquare(mark, markName, if (nested) 36.dp else 46.dp) else Avatar(r.repo.ifEmpty { "?" }, size = if (nested) 36.dp else 46.dp) },
+        end = {
+            val blocked = r.agentTop == "blocked" || r.needsYou
+            if (chip != null || blocked || r.agentTop == "working") Column(horizontalAlignment = Alignment.End, verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(5.dp)) {
+                if (chip != null) SmallChip(chip.text, chip.tone)
+                if (blocked) NeedsChip() else if (r.agentTop == "working") WorkingSpinner()
+            }
+        },
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
+            Box(Modifier.weight(1f, fill = false)) { RowName(r.folder) }
+            if (epic != null) SmallChip(r.epic, accent = true, onClick = epic)
+        }
+        RowSub(rowSubline(r))
+        RowSummary(r.summary)
+    }
+}
+
+// ---- Tickets ----
+
+@Composable
+private fun TicketsPage(client: BridgeClient, g: GroveState?, onWorktree: (Row) -> Unit) {
+    val list by client.tickets.collectAsState()
+    LaunchedEffect(Unit) { client.send(GroveDo.listTickets(null, true)) }
+    var query by rememberSaveable { mutableStateOf("") }
+    var source by rememberSaveable { mutableStateOf("all") }
+    var picked by remember { mutableStateOf<TicketRow?>(null) }
+    val several = (g?.groves?.size ?: 0) > 1
+    val names = g?.groves?.associate { it.id to it.name }.orEmpty()
+    val colors = g?.groves?.withIndex()?.associate { (i, x) -> x.id to groveColorOf(i, x) }.orEmpty()
+    val l = list
+    val sources = ticketSources(l?.tickets.orEmpty())
+    if (sources.isNotEmpty() && sources.none { it.first == source }) source = "all"
+    val onBoard = g?.rows.orEmpty().filter { it.ticket.isNotEmpty() }.associateBy { ticketAt(it.grove, it.repo, it.ticket) }
+    SearchBox(query, { query = it }, "Search tickets…")
+    FilterRow(sources, source) { source = it }
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 110.dp)) {
+        item { RunBanner(client) }
+        if (l == null) item { EmptyNote("Reading the trackers…") }
+        else {
+            l.errors.forEach { e -> item { Note(e, bad = true) } }
+            val groups = groupTickets(l.tickets, source, query)
+            groups.forEach { (key, items) ->
+                val (groveId, repo) = key
+                item(key = "head-$groveId/$repo") { GroupHeader(repo, grove = if (several) names[groveId] else null, groveColor = colors[groveId]) }
+                item(key = "card-$groveId/$repo") {
+                    GroupCard {
+                        items.forEachIndexed { i, t ->
+                            if (i > 0) RowDivider(16.dp)
+                            val started = onBoard[ticketAt(t.grove, t.repo, t.key)]
+                            BoardRow(onClick = { if (started != null) onWorktree(started) else picked = t }, avatar = null, end = {
+                                if (started != null) SmallChip("Started", Tone.Ok) else if (t.source == "jira" && t.status.isNotEmpty()) SmallChip(t.status)
+                            }) {
+                                Text(t.title, fontSize = 16.sp, color = OnBg, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                RowSub(t.key + if (t.labels.isNotEmpty()) " · " + t.labels.joinToString(", ") else "")
+                            }
+                        }
+                    }
+                }
+            }
+            if (groups.isEmpty()) item { EmptyNote(if (query.isNotBlank()) "No ticket matches." else "No open tickets without a worktree. Tap + to start something.") }
+            item { Box(Modifier.fillMaxWidth().padding(top = 14.dp), contentAlignment = Alignment.Center) { LinkButton("Refresh") { client.send(GroveDo.listTickets(null, true)) } } }
+        }
+    }
+    picked?.let { t -> TicketSheet(client, t, groveName = names[t.grove]?.takeIf { several }, onClose = { picked = null }) }
+}

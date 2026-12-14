@@ -1,0 +1,190 @@
+package com.jjrpf.grovemobile.app
+
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import org.json.JSONObject
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import java.util.concurrent.atomic.AtomicLong
+
+sealed class Conn {
+    data object Connecting : Conn()
+    data object Online : Conn()
+    data class Offline(val why: String) : Conn()
+}
+
+/**
+ * One bridge: a WebSocket kept open while the app is on screen, reconnecting with a growing wait.
+ * Who you are is Tailscale's business (the phone must be on the tailnet); the bridge answers
+ * 401 or 403 when it can't tell or won't allow, and that is what [Conn.Offline] says.
+ */
+class BridgeClient(val bridge: Bridge, private val http: OkHttpClient, private val scope: CoroutineScope, private val cache: ChatCache? = null) : Link {
+    private val connFlow = MutableStateFlow<Conn>(Conn.Connecting)
+    private val sessionFlow = MutableStateFlow<SessionView?>(null)
+    private val groveFlow = MutableStateFlow<GroveState?>(null)
+    private val ticketsFlow = MutableStateFlow<TicketList?>(null)
+    private val reposFlow = MutableStateFlow<RepoList?>(null)
+    private val runsFlow = MutableStateFlow<List<ActionRun>>(emptyList())
+    private val log = ActionLog()
+    private val nextId = AtomicLong(System.currentTimeMillis())
+    private val versionFlow = MutableStateFlow("")
+    private val updateFlow = MutableStateFlow<UpdateResult?>(null)
+    val conn: StateFlow<Conn> = connFlow
+    /** The bridge's build (a short commit), or empty until it has said. */
+    val version: StateFlow<String> = versionFlow
+    /** The answer to the last Check for updates, or null. */
+    val update: StateFlow<UpdateResult?> = updateFlow
+    val session: StateFlow<SessionView?> = sessionFlow
+    val grove: StateFlow<GroveState?> = groveFlow
+    /** Prompts written in a chat, typed into their panes in order once the bridge has the session. */
+    val outbox: Outbox? = cache?.let { c -> Outbox(bridge.id, c.store, { socket?.send(it) == true }) }
+    /** The open chat of this bridge (one pane at a time). */
+    val chat = ChatController(bridge, http, scope, cache, outbox) { socket?.send(it) == true }
+
+    private val savedFlow = MutableStateFlow<List<ThreadInfo>>(emptyList())
+    /** The chats this phone saved from this bridge, newest first: what can be read while it is away. */
+    val saved: StateFlow<List<ThreadInfo>> = savedFlow
+
+    /** Reads the saved chats again, off the main thread. */
+    private fun refreshSaved() {
+        val c = cache ?: return
+        scope.launch(kotlinx.coroutines.Dispatchers.IO) { savedFlow.value = c.recent(bridge.id) }
+    }
+
+    init { chat.onSaved = ::refreshSaved }
+
+    private val calls = Calls()
+    private val noticesFlow = MutableStateFlow<List<Notice>>(emptyList())
+    /** The notices that came while the app was open (`notices.watch`), newest first, one per thing. */
+    val notices: StateFlow<List<Notice>> = noticesFlow
+    /** Called with each batch as it comes, so the app can remember what it has shown. */
+    var onNotices: ((List<Notice>) -> Unit)? = null
+
+    override suspend fun call(type: String, fields: JSONObject): Msg.Ok = callOver(calls, { socket }, type, fields)
+
+    private val incomingFlow = MutableSharedFlow<String>(extraBufferCapacity = 1024)
+    /** Every text frame the bridge sends, as it came, for screens that read their own messages (see PaneLink). */
+    val incoming: SharedFlow<String> = incomingFlow
+    val tickets: StateFlow<TicketList?> = ticketsFlow
+    val repos: StateFlow<RepoList?> = reposFlow
+    /** Actions sent from this phone and what grove answered, newest first. */
+    val runs: StateFlow<List<ActionRun>> = runsFlow
+
+    private val epicsFlow = MutableStateFlow<Map<String, Msg.Epic>>(emptyMap())
+    /** The epic plans read so far, by [Epics.keyOf]. */
+    val epics: StateFlow<Map<String, Msg.Epic>> = epicsFlow
+
+    private var job: Job? = null
+    private var socket: WebSocket? = null
+
+    fun start() {
+        if (job?.isActive == true) return
+        refreshSaved()
+        job = scope.launch {
+            var wait = 1_000L
+            while (true) {
+                connFlow.value = Conn.Connecting
+                val ended = CompletableDeferred<String>()
+                val ws = http.newWebSocket(Request.Builder().url(BridgeAddress.wsUrl(bridge.url)).build(), object : WebSocketListener() {
+                    override fun onOpen(webSocket: WebSocket, response: Response) {
+                        wait = 1_000L
+                        connFlow.value = Conn.Online
+                        webSocket.send("""{"t":"grove.watch"}""")
+                        webSocket.send("""{"t":"notices.watch"}""") // notices while the app is open need no Firebase
+                        chat.connected()
+                    }
+
+                    override fun onMessage(webSocket: WebSocket, text: String) {
+                        incomingFlow.tryEmit(text)
+                        chat.onMessage(text)
+                        if (outbox?.onMessage(text) == true) return
+                        val m = parseMessage(text)
+                        if (m != null && calls.offer(m)) return
+                        when (m) {
+                            is Msg.Session -> {
+                                sessionFlow.value = m.view
+                                if (m.version.isNotEmpty()) versionFlow.value = m.version
+                                if (m.view.connected) outbox?.session(m.view.panes)
+                            }
+                            is Msg.Version -> versionFlow.value = m.version
+                            is Msg.Update -> updateFlow.value = m.result
+                            is Msg.Grove -> groveFlow.value = m.state
+                            is Msg.Notices -> {
+                                noticesFlow.value = NoticeText.latestPerTag(noticesFlow.value + m.notices).asReversed().take(20)
+                                onNotices?.invoke(m.notices)
+                            }
+                            is Msg.Epic -> epicsFlow.value = epicsFlow.value + (Epics.keyOf(m.grove, m.epic) to m)
+                            else -> when (val a = parseActionMessage(text)) {
+                                is ActionMsg.Result -> publish { log.answered(a.result) }
+                                is ActionMsg.Tickets -> ticketsFlow.value = a.list
+                                is ActionMsg.Repos -> reposFlow.value = a.list
+                                null -> {} // events and answers the app doesn't use yet
+                            }
+                        }
+                    }
+
+                    override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                        calls.failAll("The connection to the bridge closed.")
+                        ended.complete(connectionProblem(null, "the bridge closed the connection"))
+                    }
+
+                    override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                        val why = connectionProblem(response?.code, t.message) + (if (response == null) " (${bridge.url})" else "")
+                        calls.failAll(why)
+                        ended.complete(why)
+                    }
+                })
+                socket = ws
+                val why = try { ended.await() } finally { ws.cancel() }
+                connFlow.value = Conn.Offline(why)
+                outbox?.disconnected()
+                publish { log.connectionLost() }
+                delay(wait)
+                wait = (wait * 2).coerceAtMost(30_000L)
+            }
+        }
+    }
+
+    /** Sends one message; false when there is no open connection (the caller shows that). */
+    fun send(json: String): Boolean = socket?.send(json) ?: false
+
+    private fun publish(change: () -> Unit) = synchronized(log) { change(); runsFlow.value = log.runs }
+
+    fun newId(): String = nextId.incrementAndGet().toString()
+
+    /** Sends a `grove.do` built by [GroveDo] and keeps it on screen until grove answers. */
+    fun act(id: String, action: String, subject: String, frame: String): Boolean {
+        if (!send(frame)) return false
+        publish { log.started(id, action, actionLabel(action, subject)) }
+        return true
+    }
+
+    /** A tap that couldn't be sent: say so where the result would have shown. */
+    fun notOnline() = publish { log.answered(GroveResult(newId(), "", "", false, "Not connected to the bridge. Try again once it is online.")) }
+
+    fun dismissRun(id: String) = publish { log.dismiss(id) }
+
+    /** Settings → Check for updates: asks the bridge to update itself; the answer arrives as [update]. */
+    fun checkForUpdate() {
+        updateFlow.value = null
+        send("""{"t":"update.check"}""")
+    }
+
+    fun stop() {
+        outbox?.disconnected()
+        job?.cancel()
+        job = null
+        socket?.cancel()
+        socket = null
+    }
+}

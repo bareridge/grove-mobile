@@ -1,0 +1,188 @@
+package com.jjrpf.grovemobile.app
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.jjrpf.grovemobile.BuildConfig
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import okhttp3.OkHttpClient
+import java.io.File
+import java.util.UUID
+import java.util.concurrent.TimeUnit
+
+/** The bridges the phone knows and one live connection to each, kept while the app is on screen. */
+class AppModel(app: Application) : AndroidViewModel(app) {
+    private val prefs = app.getSharedPreferences("grove-native", 0)
+    private val http = OkHttpClient.Builder().pingInterval(20, TimeUnit.SECONDS).readTimeout(0, TimeUnit.MILLISECONDS).build()
+    private val clients = HashMap<String, BridgeClient>()
+    /** Chats saved on the phone and prompts waiting to be sent, for every bridge. */
+    private val chatCache = ChatCache(try { SqliteChatStore(app) } catch (e: Exception) { MemoryChatStore() })
+    private var started = false
+
+    private val bridgesFlow = MutableStateFlow(BridgeList.decode(prefs.getString("bridges", null)))
+    private val selectedFlow = MutableStateFlow<String?>(null)
+    private val groupsFlow = MutableStateFlow(LinkedGroups.decode(prefs.getString("groups", null), bridgesFlow.value))
+    private val settingsFlow = MutableStateFlow(Settings.decode(prefs.getString("settings", null)))
+    private val settingsOpenFlow = MutableStateFlow(false)
+    private val inputFlow = MutableStateFlow(InputPrefs.decode(prefs.getString("input", null)))
+    private val agentsFlow = MutableStateFlow(AgentBook.decode(prefs.getString("agents", null)))
+    /** Names given to agents on this phone, and the pinned ones. */
+    val agents: StateFlow<AgentBook> = agentsFlow
+    /** How each pane is typed into (direct or composed, Enter after or not), remembered per pane. */
+    val input: StateFlow<InputPrefs> = inputFlow
+    val bridges: StateFlow<List<Bridge>> = bridgesFlow
+    /** The phone's own choices: theme, groves shown, notification defaults. */
+    val settings: StateFlow<Settings> = settingsFlow
+    /** Whether the Settings page is open (it sits over the list or a bridge's page). */
+    val settingsOpen: StateFlow<Boolean> = settingsOpenFlow
+    /** The bridge whose Grove page is open, a linked group's [LinkedGroups.selectionOf], or null for the list. */
+    val selected: StateFlow<String?> = selectedFlow
+    /** The linked groups (#61): names for two or more bridges, each opened like one. */
+    val groups: StateFlow<List<LinkedGroup>> = groupsFlow
+
+    private val tokens = FirebaseTokens(app)
+    private val pushStore = PrefsPushStore(app)
+    private val controllers = HashMap<String, NotifyController>()
+
+    /** In-app APK updater: checks GitHub Releases (or falls back to a connected bridge) for this build's channel. */
+    val appUpdater = AppUpdateController(
+        currentVersion = appVersion(app),
+        channel = BuildConfig.RELEASE_CHANNEL,
+        repo = BuildConfig.RELEASE_REPO,
+        updatesDir = File(app.cacheDir, "updates"),
+        scope = viewModelScope,
+        transport = OkHttpUpdateTransport(http),
+        bridgeUrlsProvider = {
+            val all = bridgesFlow.value
+            val online = all.filter { clients[it.id]?.conn?.value == Conn.Online }.map { it.url }
+            val rest = all.map { it.url }.filterNot { it in online }
+            online + rest
+        },
+        lastCheckRead = { prefs.getLong("app_update_checked_at", 0L) },
+        lastCheckWrite = { ts -> prefs.edit().putLong("app_update_checked_at", ts).apply() },
+    )
+
+    fun client(b: Bridge): BridgeClient = clients.getOrPut(b.id) {
+        BridgeClient(b, http, viewModelScope, chatCache).also {
+            // What was shown while the app is open is not shown again when a push wakes it later.
+            it.onNotices = { got -> pushStore.setLastSeen(b.id, newestAt(got, pushStore.lastSeen(b.id))) }
+            if (started) it.start()
+        }
+    }
+
+    /** Notifications on one bridge: its switches and its subscription. */
+    fun notify(b: Bridge): NotifyController = controllers.getOrPut(b.id) {
+        // A device turning notifications on starts with the switches in Settings → Notifications.
+        NotifyController(b.id, client(b), tokens, pushStore, deviceLabel()) { NoticePrefs.from(settingsFlow.value.notifyPrefs()) }
+    }
+
+    fun start() {
+        started = true
+        bridgesFlow.value.forEach { client(it).start() }
+        appUpdater.checkIfDue()
+    }
+
+    fun stop() {
+        started = false
+        clients.values.forEach { it.stop() }
+    }
+
+    /** Returns why the bridge wasn't added, or null when it was. */
+    fun add(name: String, address: String): String? {
+        val (list, problem) = BridgeList.add(bridgesFlow.value, name, address) { UUID.randomUUID().toString() }
+        if (problem != null) return problem
+        save(list)
+        if (started) list.forEach { client(it).start() }
+        return null
+    }
+
+    fun remove(id: String) {
+        // Tell the bridge to stop pushing to this phone, if it is reachable; then forget it either way.
+        val client = clients.remove(id)
+        val controller = controllers.remove(id)
+        pushStore.setEnabled(id, false)
+        if (client != null && controller != null) viewModelScope.launch { try { controller.turnOff() } catch (_: Exception) {} finally { client.stop() } } else client?.stop()
+        if (selectedFlow.value == id) selectedFlow.value = null
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) { chatCache.forget(id) }
+        save(bridgesFlow.value.filterNot { it.id == id })
+        saveGroups(LinkedGroups.withoutBridge(groupsFlow.value, id))
+        updateAgents { it.withoutBridge(id) }
+    }
+
+    fun updateAgents(change: (AgentBook) -> AgentBook) {
+        val next = change(agentsFlow.value)
+        agentsFlow.value = next
+        prefs.edit().putString("agents", next.encode()).apply()
+    }
+
+    /** Sets a bridge's square (its symbol and fill). */
+    fun restyle(id: String, icon: String, color: Long?) = save(BridgeList.restyle(bridgesFlow.value, id, icon, color))
+
+    /** Makes a group ([id] null) or changes one; returns why it wasn't saved, or null when it was. */
+    fun saveGroup(id: String?, name: String, members: Collection<String>): String? {
+        val (list, problem) = LinkedGroups.save(groupsFlow.value, bridgesFlow.value, id, name, members) { UUID.randomUUID().toString() }
+        if (problem == null) saveGroups(list)
+        return problem
+    }
+
+    fun removeGroup(id: String) {
+        if (LinkedGroups.groupIdOf(selectedFlow.value) == id) selectedFlow.value = null
+        saveGroups(LinkedGroups.remove(groupsFlow.value, id))
+    }
+
+    private fun saveGroups(list: List<LinkedGroup>) {
+        groupsFlow.value = list
+        prefs.edit().putString("groups", LinkedGroups.encode(list)).apply()
+    }
+
+    fun rename(id: String, name: String) {
+        val list = BridgeList.rename(bridgesFlow.value, id, name)
+        save(list)
+    }
+
+    /** Moves a bridge up (-1) or down (+1) in the list. */
+    fun move(id: String, by: Int) = save(BridgeList.move(bridgesFlow.value, id, by))
+
+    fun open(id: String?) {
+        selectedFlow.value = id
+    }
+
+    private val paneToOpenFlow = MutableStateFlow<String?>(null)
+    /** A pane a tapped notification asked for, until its bridge's page opens it. */
+    val paneToOpen: StateFlow<String?> = paneToOpenFlow
+
+    /** A notification was tapped: that bridge, and its pane when the notice named one. */
+    fun openFromNotification(bridge: String, pane: String?) {
+        if (bridgesFlow.value.none { it.id == bridge }) return
+        selectedFlow.value = bridge
+        settingsOpenFlow.value = false
+        paneToOpenFlow.value = pane
+    }
+
+    fun paneOpened() {
+        paneToOpenFlow.value = null
+    }
+
+    fun openSettings(open: Boolean) {
+        settingsOpenFlow.value = open
+    }
+
+    fun updateSettings(change: (Settings) -> Settings) {
+        val next = change(settingsFlow.value)
+        settingsFlow.value = next
+        prefs.edit().putString("settings", next.encode()).apply()
+    }
+
+    fun updateInput(change: (InputPrefs) -> InputPrefs) {
+        val next = change(inputFlow.value)
+        inputFlow.value = next
+        prefs.edit().putString("input", next.encode()).apply()
+    }
+
+    private fun save(list: List<Bridge>) {
+        bridgesFlow.value = list
+        prefs.edit().putString("bridges", BridgeList.encode(list)).apply()
+    }
+}

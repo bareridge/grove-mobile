@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
+    <meta name="theme-color" content="#0e0f11" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <title>Grove Mobile</title>
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/icon.svg" />
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@xterm/xterm@5.5.0/css/xterm.css" />
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body>
+    <div id="inbox" class="screen">
+      <header class="large-bar">
+        <button id="page-back" class="tool-btn" aria-label="Back to Grove" hidden><svg viewBox="0 0 24 24"><path d="m14.5 5.5-6.5 6.5 6.5 6.5"/></svg></button>
+        <h1 id="home-title">Grove</h1>
+        <button id="grove-pick" class="grove-pick" aria-label="Which grove" hidden><i></i><span></span></button>
+        <span id="conn" class="conn" aria-live="polite"></span>
+        <span class="spacer"></span>
+        <button id="tix" class="tool-btn" aria-label="Tickets" hidden><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="1.6"/></svg></button>
+        <button id="add" class="tool-btn" aria-label="Start work"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+        <button id="gear" class="tool-btn" aria-label="Settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
+      </header>
+      <div class="search">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
+        <input id="search" type="search" placeholder="Jump to a terminal…" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" />
+      </div>
+      <div id="filters" class="filters" hidden></div>
+      <div id="machines" class="filters machines" role="group" aria-label="Which machine" hidden></div>
+      <main id="list" class="list"></main>
+      <nav id="tabbar" class="tabbar" aria-label="Sections">
+        <button data-tab="grove" aria-selected="true">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20.5v-9"/><path d="M12 11.5C12 7.5 9 5 5 5c0 4 2.5 6.5 7 6.5z"/><path d="M12 14.5c0-3.4 2.6-5.5 7-5.5 0 3.6-2.6 5.5-7 5.5z"/></svg>
+          <span>Grove</span><b id="badge" class="badge" hidden></b>
+        </button>
+        <button data-tab="tickets" aria-selected="false">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="1.6"/></svg>
+          <span>Tickets</span>
+        </button>
+        <button data-tab="repos" aria-selected="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6.5A2.5 2.5 0 0 1 6.5 4H20v13H6.5A2.5 2.5 0 0 0 4 19.5z"/><path d="M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5"/></svg>
+          <span>Repos</span>
+        </button>
+      </nav>
+    </div>
+
+    <div id="pane" class="screen" hidden>
+      <header class="bar">
+        <button id="back" class="icon" aria-label="Back to inbox">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 13.5 6 5.5h12l2.5 8v5h-17z"/><path d="M3.5 13.5h5.2a3.3 3.3 0 0 0 6.6 0h5.2"/></svg>
+        </button>
+        <div class="titles">
+          <div id="pane-name" class="pane-name"></div>
+          <div id="pane-sub" class="pane-sub"></div>
+        </div>
+        <span id="pane-status" class="pill"></span>
+      </header>
+      <nav id="modes" class="modes" role="tablist" hidden>
+        <button role="tab" data-mode="chat">Chat</button>
+        <button role="tab" data-mode="term">Terminal</button>
+      </nav>
+      <main id="chat" class="chat" hidden>
+        <div id="chat-note" class="chat-note" hidden></div>
+        <div id="chat-list" class="chat-list"></div>
+        <div id="queued" class="queued" hidden></div>
+        <div id="working" class="working" hidden><span class="spin"></span><span>Working</span><button id="stop" type="button">Stop</button></div>
+      </main>
+      <div id="term-wrap" class="term-wrap"><div id="term"></div></div>
+      <section id="prompt" class="prompt" hidden aria-live="polite">
+        <div class="prompt-head">Needs your answer</div>
+        <pre id="prompt-context" class="prompt-context"></pre>
+        <div id="prompt-options" class="prompt-options"></div>
+      </section>
+      <div id="closed" class="closed" hidden></div>
+      <footer class="dock">
+        <div id="pad" class="pad" hidden role="toolbar" aria-label="Arrows and text size">
+          <button data-key="up" aria-label="Up">↑</button>
+          <button data-key="down" aria-label="Down">↓</button>
+          <button data-key="left" aria-label="Left">←</button>
+          <button data-key="right" aria-label="Right">→</button>
+          <button id="zoom-out" class="zoom" aria-label="Smaller text">A−</button>
+          <button id="zoom-in" class="zoom" aria-label="Larger text">A+</button>
+        </div>
+        <div id="keys" class="keys" role="toolbar" aria-label="Keys">
+          <button data-key="esc">esc</button>
+          <button data-key="tab">tab</button>
+          <button data-key="shift+tab">⇧tab</button>
+          <button data-key="ctrl+c">^C</button>
+          <button id="pad-toggle" aria-label="Arrow keys" aria-expanded="false">✥</button>
+          <button data-key="enter" class="go" aria-label="Enter">⏎</button>
+        </div>
+        <div id="strip" class="strip" hidden>
+          <button id="model-chip" class="chip-btn" type="button" aria-label="Change model"><span id="model-name">Model</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></button>
+          <button id="usage-btn" class="usage-btn" type="button" aria-label="Usage and context">
+            <svg viewBox="0 0 28 28" aria-hidden="true"><circle class="ring-bg" cx="14" cy="14" r="11"/><circle id="ring" class="ring" cx="14" cy="14" r="11" transform="rotate(-90 14 14)"/></svg>
+            <span id="ring-pct">0%</span>
+          </button>
+        </div>
+        <div id="slash" class="slash" hidden role="listbox" aria-label="Commands"></div>
+        <div id="attachments" class="attachments" hidden></div>
+        <form id="compose" class="compose">
+          <button id="attach" class="attach" type="button" aria-label="Attach a photo or file"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m20 11-8.2 8.2a5 5 0 0 1-7-7L13 4a3.3 3.3 0 0 1 4.7 4.7l-8.3 8.2a1.7 1.7 0 0 1-2.4-2.4l7.5-7.5"/></svg></button>
+          <input id="file" type="file" multiple hidden />
+          <textarea id="text" rows="1" placeholder="Message" autocomplete="off" autocapitalize="sentences" enterkeyhint="send"></textarea>
+          <button id="send" type="submit" aria-label="Send">↑</button>
+        </form>
+      </footer>
+    </div>
+
+    <div id="sheet" class="sheet" hidden>
+      <div class="sheet-back" id="sheet-back"></div>
+      <div class="sheet-card" role="dialog" aria-modal="true" id="sheet-card"></div>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/@xterm/xterm@5.5.0/lib/xterm.js"></script>
+    <script src="/chat.js"></script>
+    <script src="/epic.js"></script>
+    <script src="/notify.js"></script>
+    <script src="/bridges.js"></script>
+    <script src="/app.js"></script>
+  </body>
+</html>

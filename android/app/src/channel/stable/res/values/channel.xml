@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What differs in the stable build (GM_CHANNEL=stable, or unset): its names, and the channel Settings shows. -->
+<resources>
+    <string name="app_name">Grove</string>
+    <string name="app_name_web">Grove (PWA)</string>
+    <string name="release_channel" translatable="false">stable</string>
+</resources>

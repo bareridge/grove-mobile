@@ -1,0 +1,356 @@
+package com.jjrpf.grovemobile.app
+
+import android.net.Uri
+import android.provider.OpenableColumns
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.withLink
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+
+/** A pane's conversation, the way the web app's chat draws it: the transcript, tool calls you can open, a dialog to answer, and a box to write in. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ChatScreen(client: BridgeClient, pane: Pane, onTerminal: () -> Unit, onBack: () -> Unit) {
+    val chat = client.chat
+    val st by chat.state.collectAsState()
+    androidx.compose.runtime.DisposableEffect(pane.id) { chat.open(pane.id, pane); onDispose { chat.close() } }
+    val conn by client.conn.collectAsState()
+    val pending by chat.pending.collectAsState(emptyList())
+    val sendingKey by (client.outbox?.sending ?: kotlinx.coroutines.flow.MutableStateFlow<String?>(null)).collectAsState()
+    val attachments by chat.attachments.collectAsState()
+    val notice by chat.notice.collectAsState()
+    val working = pane.status == "working"
+    val blocked = pane.status == "blocked"
+    var text by rememberSaveable { mutableStateOf("") }
+    val list = rememberLazyListState()
+    val backdrop = rememberBackdrop()
+    var dockHeight by remember { mutableStateOf(0.dp) }
+    var sheet by remember { mutableStateOf("") }
+    val density = androidx.compose.ui.platform.LocalDensity.current
+
+    // Follow the end of the conversation, unless you scrolled up to read: always on a new conversation.
+    val total = st.items.size + st.queued.size + pending.size
+    LaunchedEffect(st.resets) { if (total > 0) list.scrollToItem(list.layoutInfo.totalItemsCount) }
+    LaunchedEffect(total, st.items.lastOrNull(), working, st.prompt, dockHeight) {
+        val info = list.layoutInfo
+        val last = info.visibleItemsInfo.lastOrNull()?.index ?: -1
+        if (last >= info.totalItemsCount - 3) list.animateScrollToItem((info.totalItemsCount - 1).coerceAtLeast(0))
+    }
+
+    val context = LocalContext.current
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris: List<Uri> ->
+        for (u in uris) {
+            val name = context.contentResolver.query(u, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null } ?: "file"
+            chat.attach(name) { context.contentResolver.openInputStream(u)?.use { it.readBytes() } }
+        }
+    }
+
+    Column(Modifier.fillMaxSize().background(Bg).statusBarsPadding()) {
+        PaneHeader((if (pane.agent.isEmpty()) pane.name else LocalAgents.current.book.label(client.bridge.id, pane)).ifEmpty { "Terminal" }, paneSub(pane), pane.status, onBack)
+        PaneModes(terminal = false, onChat = {}, onTerminal = onTerminal)
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+        LazyColumn(Modifier.fillMaxSize().backdropSource(backdrop), state = list, contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = dockHeight + 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            offlineWords(conn !is Conn.Online, st.savedAt, System.currentTimeMillis(), client.bridge.name)?.let { w -> item(key = "offline") { Note(w) } }
+            if (st.note.isNotEmpty()) item(key = "note") { Text(st.note, color = Quiet, fontSize = 13.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) }
+            // Each item is its own selection (long-press, drag the handles, the system's Copy); one
+            // selection across a lazy list loses its ends when they scroll out of composition.
+            items(st.items, key = { it.id }) { SelectionContainer { ChatRow(it, running = working || blocked) } }
+            if (st.queued.isNotEmpty()) {
+                item(key = "queued-label") { Text("Queued", color = Quiet, style = MaterialTheme.typography.labelMedium) }
+                items(st.queued, key = { "q" + it.id }) { SelectionContainer { UserBubble(it.text, queued = true) } }
+            }
+            if (pending.isNotEmpty()) {
+                item(key = "pending-label") { Text("Not sent yet", color = Quiet, style = MaterialTheme.typography.labelMedium) }
+                items(pending, key = { "o" + it.key }) { e ->
+                    Column(horizontalAlignment = Alignment.End, modifier = Modifier.fillMaxWidth()) {
+                        SelectionContainer { UserBubble(e.text, queued = true) }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(pendingWords(e, sending = e.key == sendingKey, online = conn is Conn.Online), color = if (e.error.isNotEmpty()) Bad else Quiet, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f, fill = false))
+                            if (e.error.isNotEmpty()) LinkButton("Retry") { chat.retry(e.key) }
+                            if (e.key != sendingKey) LinkButton("Discard") { chat.discard(e.key) }
+                        }
+                    }
+                }
+            }
+            st.prompt?.let { p -> item(key = "prompt") { PromptCard(p, onChoose = chat::choose, onKeys = chat::keys) } }
+            if (working) item(key = "working") { Row(verticalAlignment = Alignment.CenterVertically) { CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = Accent); Spacer(Modifier.width(8.dp)); Text("Working…", color = Quiet) } }
+        }
+        Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().onSizeChanged { dockHeight = with(density) { it.height.toDp() } }) {
+        Box(Modifier.matchParentSize().backdropBlur(backdrop, androidx.compose.ui.graphics.RectangleShape, Panel2.copy(alpha = Palette.PROMPT_BAR_TINT), opaque = true))
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (notice.isNotEmpty()) Text(notice, color = Bad, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 4.dp))
+            if (attachments.isNotEmpty()) {
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (a in attachments) AttachmentChip(a) { chat.removeAttachment(a.id) }
+                }
+            }
+            st.meta?.let { m -> if (m.model.isNotEmpty() || m.context > 0) ChatStrip(modelName(m.model), contextPercent(m), onModel = { sheet = "model" }, onUsage = { sheet = "usage" }) }
+            Composer(text, { text = it }, "Message", canSend = text.isNotBlank() || attachments.isNotEmpty(), onAttach = { pick.launch("*/*") }, onSend = { if (chat.submit(text, pane.agent)) text = "" }, working = working, onStop = { chat.keys(listOf("esc")) })
+        }
+        }
+        }
+    }
+    when (sheet) {
+        "model" -> ModelSheet(busy = working, current = st.meta?.model.orEmpty(), onPick = { alias -> sheet = ""; chat.submit("/model $alias", pane.agent) }, onClose = { sheet = "" })
+        "usage" -> UsageSheet(st.meta, onCompact = { sheet = ""; chat.submit("/compact", pane.agent) }, onOpenUsage = { sheet = ""; chat.submit("/usage", pane.agent); onTerminal() }, onClose = { sheet = "" })
+    }
+}
+
+
+/**
+ * The line over a chat while its bridge is away: what you're reading is the phone's copy,
+ * and how old it is. Null while online.
+ */
+internal fun offlineWords(offline: Boolean, savedAt: Long, now: Long, bridge: String): String? {
+    if (!offline) return null
+    val saved = if (savedAt > 0) " Showing the copy saved on this phone ${ago(now - savedAt)}." else ""
+    return "Offline.$saved It refreshes when $bridge is back; what you send waits until then."
+}
+
+internal fun ago(ms: Long): String {
+    val min = ms / 60_000
+    return when {
+        min < 1 -> "just now"
+        min < 60 -> "$min min ago"
+        min < 48 * 60 -> "${min / 60} h ago"
+        else -> "${min / (24 * 60)} days ago"
+    }
+}
+
+/** Under a prompt not yet typed into its pane: why it is still here. */
+internal fun pendingWords(e: OutboxEntry, sending: Boolean, online: Boolean): String = when {
+    e.error.isNotEmpty() -> "Not sent: ${e.error}"
+    sending -> "Sending…"
+    online -> "Waiting to send"
+    else -> "Pending · sends when the bridge is back"
+}
+
+/** Where the pane lives, under its name: the worktree and, if the workspace has several, the tab. */
+internal fun paneSub(p: Pane): String = listOf(p.agent, listOf(p.workspace, p.tab).filter { it.isNotBlank() }.joinToString(" › ")).filter { it.isNotBlank() }.joinToString(" · ")
+
+/** "claude-sonnet-5-5" as "Sonnet 5.5", the way the web app shows a model. */
+internal fun modelName(id: String): String {
+    val m = Regex("claude-(opus|sonnet|haiku|fable)-(\\d+)(?:-(\\d+))?").find(id) ?: return id.ifEmpty { "Model" }
+    return m.groupValues[1].replaceFirstChar { it.uppercase() } + " " + m.groupValues[2] + (if (m.groupValues[3].isNotEmpty()) "." + m.groupValues[3] else "")
+}
+
+/** How much of the context window is used; the window is a million tokens unless the conversation already holds more. */
+internal fun contextPercent(m: ChatMeta, window: Long = 1_000_000): Int =
+    if (m.context <= 0) 0 else minOf(100, Math.round(m.context * 100.0 / maxOf(window, m.context)).toInt())
+
+internal fun metaLine(m: ChatMeta): String = listOfNotNull(m.model.ifEmpty { null }, if (m.context > 0) "${tokens(m.context)} in context" else null).joinToString(" · ")
+
+internal fun tokens(n: Long): String = if (n >= 1_000_000) String.format(java.util.Locale.US, "%.1fM", n / 1e6) else if (n >= 1000) "${(n + 50) / 1000}.${((n + 50) % 1000) / 100}k".replace(Regex("\\.0k"), "k") else n.toString()
+
+@Composable
+private fun AttachmentChip(a: Attachment, onRemove: () -> Unit) {
+    Row(Modifier.height(36.dp).border(1.dp, OnBg.copy(alpha = 0.14f), RoundedCornerShape(18.dp)).padding(start = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (a.state == Attachment.State.Uploading) { CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 2.dp, color = Accent); Spacer(Modifier.width(6.dp)) }
+        Text(if (a.state == Attachment.State.Failed) "${a.name}: ${a.error}" else a.name, color = if (a.state == Attachment.State.Failed) Bad else MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.bodySmall, maxLines = 1)
+        Box(Modifier.size(28.dp).clip(androidx.compose.foundation.shape.CircleShape).clickable(onClick = onRemove), contentAlignment = Alignment.Center) { Text("✕", color = Quiet) }
+    }
+}
+
+@Composable
+private fun ChatRow(it: ChatItem, running: Boolean) {
+    when (it.kind) {
+        "user" -> Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) { UserBubble(it.text); CopyButton(copyText(it), "Copy message", showLabel = false) }
+        "assistant" -> Column { Markdown(it.text); CopyButton(copyText(it), "Copy message", Modifier.padding(top = 2.dp), showLabel = false) }
+        "thinking" -> Folded("Thinking") { Markdown(it.text) }
+        "tool" -> ToolRow(it, running)
+        "card" -> CardView(it.card ?: ChatCard(""))
+        else -> Text(it.text.ifEmpty { it.summary }, color = Quiet, style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+@Composable
+private fun UserBubble(text: String, queued: Boolean = false) {
+    val shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomStart = 18.dp, bottomEnd = 4.dp)
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+        Box(
+            Modifier.fillMaxWidth(0.85f).then(if (queued) Modifier.border(1.5.dp, Line, shape) else Modifier.background(Pal.userBubble.color(), shape)).padding(horizontal = 13.dp, vertical = 9.dp),
+        ) {
+            if (queued) androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides Quiet) { Markdown(text) } else Markdown(text)
+        }
+    }
+}
+
+@Composable
+private fun Folded(title: String, content: @Composable () -> Unit) {
+    var open by rememberSaveable { mutableStateOf(false) }
+    Column {
+        Text((if (open) "▾ " else "▸ ") + title, color = Quiet, style = MaterialTheme.typography.labelLarge, modifier = Modifier.clickable { open = !open }.padding(vertical = 2.dp))
+        if (open) content()
+    }
+}
+
+@Composable
+private fun ToolRow(it: ChatItem, running: Boolean) {
+    var open by rememberSaveable(it.id) { mutableStateOf(false) }
+    val hasMore = it.detail.isNotEmpty() || it.resultText.isNotEmpty()
+    val (mark, color) = when (it.resultOk) { true -> "✓" to Accent; false -> "✕" to Bad; null -> (if (running) "…" else "·") to Quiet }
+    Column(Modifier.fillMaxWidth().background(Surface, RoundedCornerShape(8.dp)).clickable(enabled = hasMore) { open = !open }.padding(10.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(it.tool.ifEmpty { "tool" }, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.width(8.dp))
+            Text(it.summary, color = Quiet, style = MaterialTheme.typography.bodySmall, maxLines = 1, modifier = Modifier.weight(1f))
+            Text(mark, color = color)
+        }
+        if (open) {
+            if (it.detail.isNotEmpty()) CodeText(it.detail)
+            if (it.resultText.isNotEmpty()) CodeText(it.resultText, if (it.resultOk == false) Bad else null)
+        }
+    }
+}
+
+@Composable
+private fun CodeText(text: String, color: androidx.compose.ui.graphics.Color? = null) {
+    Column(Modifier.padding(top = 6.dp).fillMaxWidth().background(Pal.codeBg.color(), RoundedCornerShape(6.dp))) {
+        CopyButton(text, "Copy output", Modifier.align(Alignment.End))
+        Text(text, Modifier.horizontalScroll(rememberScrollState()).padding(start = 8.dp, end = 8.dp, bottom = 8.dp), color = color ?: MaterialTheme.colorScheme.onSurface, fontFamily = FontFamily.Monospace, fontSize = 12.sp, softWrap = false)
+    }
+}
+
+@Composable
+private fun CardView(c: ChatCard) {
+    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Surface)) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (c.title.isNotEmpty()) Text(c.title, fontWeight = FontWeight.SemiBold)
+            if (c.sub.isNotEmpty()) Text(c.sub, color = Quiet, style = MaterialTheme.typography.bodySmall)
+            c.pct?.let { LinearProgressIndicator(progress = { it / 100f }, Modifier.fillMaxWidth(), color = if (it >= 90) Bad else if (it >= 70) Warn else Accent) }
+            for ((k, v) in c.rows) Row { Text(k, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall); Text(v, color = Quiet, style = MaterialTheme.typography.bodySmall) }
+            if (c.text.isNotEmpty()) CodeText(c.text)
+        }
+    }
+}
+
+/** A permission ask or question on the agent's screen: its choices as buttons, or arrow keys when they couldn't be read. */
+@Composable
+private fun PromptCard(p: ScreenPrompt, onChoose: (PromptOption) -> Unit, onKeys: (List<String>) -> Unit) {
+    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Surface)) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (p.context.isNotEmpty()) SelectionContainer { Text(p.context, fontFamily = FontFamily.Monospace, fontSize = 12.sp) }
+            if (p.options.isNotEmpty()) {
+                for (o in p.options) OutlinedButton(onClick = { onChoose(o) }, Modifier.fillMaxWidth()) { Text(o.label, fontWeight = if (o.index == p.selected) FontWeight.Bold else FontWeight.Normal) }
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    for ((label, key) in listOf("↑" to "up", "↓" to "down", "Enter" to "enter")) OutlinedButton(onClick = { onKeys(listOf(key)) }) { Text(label) }
+                }
+            }
+            TextButton(onClick = { onKeys(listOf("esc")) }) { Text("Esc", color = Quiet) }
+        }
+    }
+}
+
+private val MODELS = listOf(Triple("Default", "default", "The model your account picks"), Triple("Opus", "opus", "Most capable"), Triple("Sonnet", "sonnet", "Fast and balanced"), Triple("Haiku", "haiku", "Fastest"))
+
+/** Switches the model by typing `/model <alias>` into the agent, which only works while it is idle (web's Model sheet). */
+@Composable
+internal fun ModelSheet(busy: Boolean, current: String, onPick: (String) -> Unit, onClose: () -> Unit) {
+    GroveSheet(onClose) {
+        SheetTitle("Model", if (busy) "The agent is working. Wait until it's idle to switch." else "Switches the model for this conversation.")
+        val buzz = rememberBuzz()
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Panel2)) {
+            MODELS.forEachIndexed { i, (label, alias, desc) ->
+                if (i > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(Line))
+                val now = alias != "default" && current.contains(alias)
+                Row(Modifier.fillMaxWidth().clickable(enabled = !busy) { buzz(); onPick(alias) }.padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(label, fontSize = 17.sp, color = if (busy) Quiet else OnBg, fontWeight = if (now) FontWeight.Bold else FontWeight.Normal)
+                        Text(desc, fontSize = 13.sp, color = Quiet)
+                    }
+                    if (now) Text("Current", fontSize = 13.sp, color = Accent)
+                }
+            }
+        }
+    }
+}
+
+/** What the context ring counts: tokens of the window, the conversation's totals, and the commands to compact or open /usage. */
+@Composable
+internal fun UsageSheet(meta: ChatMeta?, onCompact: () -> Unit, onOpenUsage: () -> Unit, onClose: () -> Unit) {
+    GroveSheet(onClose) {
+        val pct = meta?.let { contextPercent(it) } ?: 0
+        val window = meta?.let { maxOf(1_000_000L, it.context) } ?: 1_000_000L
+        SheetTitle("Usage", if (meta != null && meta.context > 0) "Context: ${tokens(meta.context)} of ${tokens(window)} tokens ($pct%)" else "No usage yet in this conversation.")
+        val color = if (pct >= 90) Bad else if (pct >= 70) Warn else Accent
+        Box(Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)).background(Panel2)) { Box(Modifier.fillMaxWidth(pct / 100f).fillMaxHeight().background(color)) }
+        if (meta != null) {
+            SheetKv("Model", modelName(meta.model))
+            meta.totals?.let { t ->
+                SheetKv("Responses", t.responses.toString())
+                SheetKv("Input", tokens(t.input))
+                SheetKv("Output", tokens(t.output))
+                SheetKv("Cache read", tokens(t.cacheRead))
+                SheetKv("Cache written", tokens(t.cacheCreate))
+            }
+        }
+        Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            PillButton("Open /usage", onOpenUsage, Modifier.weight(1f), primary = true)
+            PillButton("Compact", onCompact, Modifier.weight(1f))
+        }
+        Text("“Open /usage” runs the command in the terminal view. Press Esc there to close it.", fontSize = 13.sp, color = Quiet, modifier = Modifier.padding(top = 10.dp))
+    }
+}

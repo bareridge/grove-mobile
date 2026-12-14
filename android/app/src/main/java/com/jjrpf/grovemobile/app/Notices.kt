@@ -1,0 +1,263 @@
+package com.jjrpf.grovemobile.app
+
+import org.json.JSONObject
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CompletableDeferred
+
+// Notices, as docs/bridge-protocol.md ("Notifications") describes them. Plain Kotlin on org.json,
+// so it is all tested on the JVM. What changed is the bridge's to say; this file only reads it,
+// decides how a batch is shown, and keeps the bookkeeping of asking and answering.
+
+data class Notice(
+    val id: String,
+    val kind: String,
+    val what: String,
+    val grove: String,
+    val groveName: String,
+    val title: String,
+    val body: String,
+    val tag: String,
+    val pane: String?,
+    val url: String?,
+    val at: Long,
+)
+
+val NOTICE_KINDS = listOf("waiting", "finished", "pr", "review")
+
+/** A stretch of each day with no notices, on the phone's clock: minutes since midnight (`to` may be past midnight) and its time zone. */
+data class QuietHours(val from: Int, val to: Int, val tz: String) {
+    fun toJson(): JSONObject = JSONObject().put("from", from).put("to", to).put("tz", tz)
+
+    companion object {
+        fun from(o: JSONObject?): QuietHours? {
+            if (o == null) return null
+            val f = o.optInt("from", -1); val t = o.optInt("to", -1); val tz = o.s("tz")
+            return if (f in 0 until 1440 && t in 0 until 1440 && f != t && tz.isNotEmpty()) QuietHours(f, t, tz) else null
+        }
+
+        /** "22:00", "07:30". */
+        fun clock(minutes: Int): String = "%02d:%02d".format(minutes / 60, minutes % 60)
+
+        /** Moves a time by [steps] half hours, round the clock. */
+        fun step(minutes: Int, steps: Int): Int = Math.floorMod(minutes + steps * 30, 1440)
+    }
+}
+
+/**
+ * A subscription's switches (`Prefs` in the bridge protocol): the four kinds, the groves it hears
+ * from (a grove set to false is muted, one not listed is on), quiet hours and Quiet. A kind the
+ * bridge doesn't send is on, as the bridge's default says. The bridge applies them, not the phone.
+ */
+data class NoticePrefs(
+    val kinds: Map<String, Boolean> = NOTICE_KINDS.associateWith { true },
+    val quiet: Boolean = false,
+    val groves: Map<String, Boolean> = emptyMap(),
+    val quietHours: QuietHours? = null,
+) {
+    fun with(kind: String, on: Boolean) = copy(kinds = kinds + (kind to on))
+
+    fun groveOn(grove: String) = groves[grove] != false
+
+    /** Only muted groves are kept: a grove not listed is on. */
+    fun withGrove(grove: String, on: Boolean) = copy(groves = if (on) groves - grove else groves + (grove to false))
+
+    fun toJson(): JSONObject = JSONObject()
+        .put("kinds", JSONObject().also { o -> NOTICE_KINDS.forEach { o.put(it, kinds[it] != false) } })
+        .put("quiet", quiet)
+        .put("groves", JSONObject().also { o -> groves.forEach { (g, on) -> o.put(g, on) } })
+        .put("quietHours", quietHours?.toJson() ?: JSONObject.NULL)
+
+    companion object {
+        fun from(o: JSONObject?): NoticePrefs {
+            if (o == null) return NoticePrefs()
+            val k = o.optJSONObject("kinds")
+            val g = o.optJSONObject("groves")
+            val groves = g?.keys()?.asSequence()?.filter { g.opt(it) is Boolean }?.associateWith { g.getBoolean(it) }.orEmpty()
+            return NoticePrefs(NOTICE_KINDS.associateWith { k == null || k.isNull(it) || k.optBoolean(it, true) }, !o.isNull("quiet") && o.optBoolean("quiet", false), groves, QuietHours.from(o.optJSONObject("quietHours")))
+        }
+    }
+}
+
+/** This device's subscription on a bridge. The bridge never sends the target back. */
+data class Subscription(val id: String, val delivery: String, val label: String, val prefs: NoticePrefs)
+
+/** What `notify.get` (and the other `notify.*` answers) tell a client. [fcmProject] is null when the bridge can't deliver by Firebase. */
+data class NotifyInfo(val kinds: List<String>, val fcmProject: String?, val subscription: Subscription?)
+
+private fun JSONObject.s(k: String): String = if (isNull(k)) "" else optString(k, "")
+private fun JSONObject.sOrNull(k: String): String? = if (isNull(k)) null else optString(k, "").ifEmpty { null }
+
+fun parseNotice(o: JSONObject): Notice? {
+    val id = o.s("id").ifEmpty { return null }
+    return Notice(id, o.s("kind"), o.s("what"), o.s("grove"), o.s("groveName"), o.s("title"), o.s("body"), o.s("tag").ifEmpty { id }, o.sOrNull("pane"), o.sOrNull("url"), if (o.isNull("at")) 0L else o.optLong("at", 0L))
+}
+
+fun parseSubscription(o: JSONObject?): Subscription? {
+    if (o == null) return null
+    val id = o.s("id").ifEmpty { return null }
+    return Subscription(id, o.s("delivery"), o.s("label"), NoticePrefs.from(o.optJSONObject("prefs")))
+}
+
+fun parseNotifyInfo(m: JSONObject): NotifyInfo? {
+    if (!m.has("deliveries") && !m.has("subscription")) return null
+    val kinds = m.optJSONArray("kinds")?.let { a -> (0 until a.length()).map { a.optString(it) } } ?: NOTICE_KINDS
+    val fcm = m.optJSONObject("deliveries")?.optJSONObject("fcm")
+    return NotifyInfo(kinds, fcm?.let { it.s("project").ifEmpty { "firebase" } }, parseSubscription(m.optJSONObject("subscription")))
+}
+
+// ---- what is shown ----------------------------------------------------------------------
+
+/** One notification on the phone. */
+data class Shown(val title: String, val body: String, val tag: String, val pane: String?, val url: String?, val count: Int)
+
+object NoticeText {
+    /** The newest notice of each tag, oldest first: a newer notice about the same thing replaces an older one. */
+    fun latestPerTag(notices: List<Notice>): List<Notice> = notices.sortedBy { it.at }.associateBy { it.tag }.values.sortedBy { it.at }
+
+    /** A notice as one notification. With several groves the title starts with its grove, as the bridge's own Web Push text does. */
+    fun shown(n: Notice, withGrove: Boolean): Shown =
+        Shown(if (withGrove && n.groveName.isNotEmpty()) "${n.groveName} · ${n.title}" else n.title, n.body, n.tag, n.pane, n.url, 1)
+
+    /** The line over a group of notifications: how many, and up to four of their titles. */
+    fun summary(notices: List<Notice>): Shown {
+        val lines = notices.take(4).map { it.title } + if (notices.size > 4) listOf("and ${notices.size - 4} more") else emptyList()
+        return Shown("${notices.size} updates", lines.joinToString("\n"), "grove-mobile", null, null, notices.size)
+    }
+
+    /** True when a batch comes from more than one grove, so each title should say which. */
+    fun spansGroves(notices: List<Notice>) = notices.map { it.grove }.toSet().size > 1
+}
+
+// ---- notices to notifications ------------------------------------------------------------
+
+/** The phone's notification channels. Waiting on you is the urgent one (heads-up); the rest are updates. */
+object Channels {
+    const val NEEDS_YOU = "needs-you"
+    const val UPDATES = "updates"
+    /** The single channel of earlier builds, removed when the two above are made. */
+    const val OLD = "notices"
+
+    fun of(kind: String) = if (kind == "waiting") NEEDS_YOU else UPDATES
+}
+
+/** What a tap on a notification opens. */
+sealed class Tap {
+    data class Web(val url: String) : Tap()
+    data class PaneOf(val bridge: String, val pane: String) : Tap()
+    data class BridgeOf(val bridge: String) : Tap()
+}
+
+/** One notification to post: [key] makes its id (the same thing again replaces it), [channel], what it says and what a tap opens. */
+data class Planned(val key: String, val channel: String, val shown: Shown, val tap: Tap, val summary: Boolean = false, val lines: List<String> = emptyList())
+
+/**
+ * The event-to-notification mapping: a bridge's batch of notices as the notifications to post.
+ * One per thing (the newest notice of each tag), each on its kind's channel, a PR opening its page
+ * and an agent its pane; with more than one, a summary over the group, on the most urgent channel.
+ */
+fun planNotifications(bridge: String, notices: List<Notice>): List<Planned> {
+    val latest = NoticeText.latestPerTag(notices)
+    if (latest.isEmpty()) return emptyList()
+    val withGrove = NoticeText.spansGroves(latest)
+    val out = latest.map { n ->
+        val s = NoticeText.shown(n, withGrove)
+        val tap = when {
+            s.url?.startsWith("https://") == true -> Tap.Web(s.url)
+            s.pane != null -> Tap.PaneOf(bridge, s.pane)
+            else -> Tap.BridgeOf(bridge)
+        }
+        Planned("$bridge/${s.tag}", Channels.of(n.kind), s, tap)
+    }
+    if (latest.size == 1) return out
+    val sum = NoticeText.summary(latest)
+    val channel = if (latest.any { Channels.of(it.kind) == Channels.NEEDS_YOU }) Channels.NEEDS_YOU else Channels.UPDATES
+    return out + Planned("$bridge/summary", channel, sum, Tap.BridgeOf(bridge), summary = true, lines = latest.map { it.title })
+}
+
+/** What one bridge gave an app woken by a push: whether it could be reached, and what it hadn't seen. */
+data class WakeFetch(val bridge: String, val reached: Boolean, val notices: List<Notice>)
+
+/** What a wake-up ends in: the notices to show per bridge, and whether to say only that something happened. */
+data class WakeOutcome(val show: Map<String, List<Notice>>, val bare: Boolean)
+
+/**
+ * After a push: show what the bridges gave. Never silent when it matters: if nothing could be
+ * shown and a bridge couldn't be reached (no tailnet, machine off), say that something happened,
+ * unless the app is on screen. A bridge that answered with nothing means it was already seen in
+ * the app, or the device's switches kept it out: nothing to show.
+ */
+fun wakeOutcome(fetches: List<WakeFetch>, appVisible: Boolean): WakeOutcome {
+    val show = fetches.filter { it.reached && it.notices.isNotEmpty() }.associate { it.bridge to it.notices }
+    return WakeOutcome(show, show.isEmpty() && fetches.any { !it.reached } && !appVisible)
+}
+
+/**
+ * How a push went, in a line for the notifications card: when it came, what was shown, how long after
+ * the change (the bridge's clock against the phone's, so roughly), and how long the wake-up took.
+ */
+fun wakeReport(received: Long, fetches: List<WakeFetch>, outcome: WakeOutcome, done: Long, zone: java.util.TimeZone = java.util.TimeZone.getDefault()): String {
+    val at = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.ROOT).apply { timeZone = zone }.format(java.util.Date(received))
+    val shown = outcome.show.values.sumOf { NoticeText.latestPerTag(it).size }
+    val newest = outcome.show.values.flatten().maxOfOrNull { it.at }
+    val missed = fetches.count { !it.reached }
+    val what = when {
+        shown > 0 -> "$shown shown" + (newest?.let { val s = (received - it) / 1000.0; if (s in 0.0..600.0) ", %.1f s after the change".format(java.util.Locale.ROOT, s) else null } ?: "")
+        outcome.bare -> "no bridge could be reached, so only \"something needs a look\""
+        fetches.isEmpty() -> "no bridge has notifications on"
+        else -> "nothing new (already seen in the app, or held back by your switches)"
+    }
+    val unreached = if (missed > 0 && shown > 0) ", $missed bridge${if (missed > 1) "s" else ""} not reached" else ""
+    return "Last push $at: $what$unreached. Took %.1f s.".format(java.util.Locale.ROOT, (done - received) / 1000.0)
+}
+
+/** Where `notices.watch` should start from: the last time this bridge's notices were seen, or a minute back the first time. */
+fun watchSince(lastSeen: Long, now: Long): Long = if (lastSeen > 0) lastSeen else now - 60_000
+
+fun newestAt(notices: List<Notice>, floor: Long): Long = maxOf(floor, notices.maxOfOrNull { it.at } ?: 0L)
+
+// ---- the push itself --------------------------------------------------------------------
+
+/** What Firebase carries (docs/bridge-protocol.md, `notify.subscribe`): how many, what kind, a pane to open. No words. */
+data class PushData(val count: Int, val tag: String, val open: String?) {
+    /** The pane key of an `open` path like `/?pane=w1:p1`, or null for a list of several. */
+    val pane: String? get() = open?.substringAfter("pane=", "")?.substringBefore('&')?.ifEmpty { null }
+
+    companion object {
+        fun parse(data: Map<String, String>) = PushData(data["count"]?.toIntOrNull()?.coerceAtLeast(1) ?: 1, data["tag"].orEmpty(), data["open"]?.takeIf { it.startsWith("/") })
+    }
+}
+
+// ---- asking the bridge ------------------------------------------------------------------
+
+class BridgeError(message: String) : Exception(message)
+
+/** Numbers the requests sent on one connection and hands each answer (`ok` or `error`, by `id`) to whoever asked. */
+class Calls {
+    private val ids = AtomicInteger(1)
+    private val pending = ConcurrentHashMap<Int, CompletableDeferred<Msg>>()
+
+    fun begin(): Pair<Int, CompletableDeferred<Msg>> {
+        val id = ids.getAndIncrement()
+        return id to CompletableDeferred<Msg>().also { pending[id] = it }
+    }
+
+    fun forget(id: Int) {
+        pending.remove(id)
+    }
+
+    /** True when [m] answered a request. */
+    fun offer(m: Msg): Boolean {
+        val id = when (m) { is Msg.Ok -> m.id; is Msg.Error -> m.id; else -> null } ?: return false
+        return pending.remove(id)?.complete(m) ?: false
+    }
+
+    fun failAll(why: String) {
+        pending.keys.toList().forEach { id -> pending.remove(id)?.complete(Msg.Error(id, why)) }
+    }
+}
+
+/** What the notify screens ask through: one `{t, id, ...}` request, its `ok`, or a [BridgeError] with the bridge's own words. */
+interface Link {
+    suspend fun call(type: String, fields: JSONObject = JSONObject()): Msg.Ok
+}

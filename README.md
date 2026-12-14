@@ -1,0 +1,676 @@
+# Grove Mobile
+
+A phone app for your **herdr TUI** sessions. You get an agent inbox, a chat view for
+Claude Code, Antigravity (agy) and OpenCode panes with tap-to-answer approvals, a live view of
+any pane, a key bar for the keys a phone keyboard lacks, and a compose box. No SSH,
+and no `herdr session attach` squeezed onto a phone screen.
+
+Where it's going and how we work on it: [docs/how-we-work.md](docs/how-we-work.md).
+The bridge's WebSocket and HTTP protocol, the contract any app is built against:
+[docs/bridge-protocol.md](docs/bridge-protocol.md).
+
+It is three small pieces:
+
+- **grove-bridge** (standalone package [`JJRPF/grove-bridge`](https://github.com/JJRPF/grove-bridge), pinned at `v1.1.0` in `package.json`): a Bun server on your machine. It talks to herdr's socket API and streams panes with `herdr terminal session observe`.
+- **android/**: the app, a native Android app (Kotlin, Jetpack Compose). Its download is `grove-mobile-<version>.apk` on Releases.
+- **web/**: the legacy web app (PWA). It is off unless a bridge is told to serve it (`bun run start:web`, or `GM_WEB_ROOT`), and is kept only as a fallback: the Android app's **Add a bridge** dialog can open a bridge as the web app (**Open as web app (legacy)**). It will be removed.
+
+`main` is the repo's default branch.
+
+Your desktop layout never changes while you use it. The phone *observes* a pane,
+which is read-only and doesn't resize it, and it types through herdr's
+`pane.send_text` / `pane.send_keys` API.
+
+## Run it
+
+You need herdr 0.7 or newer (for `terminal session observe`), [Bun](https://bun.sh),
+and Tailscale on both the machine and the phone.
+
+```sh
+git clone https://github.com/bareridge/grove-mobile && cd grove-mobile
+bun install
+GM_ALLOW_USERS=you@example.com bun start   # your Tailscale login
+tailscale serve --bg 7341
+```
+
+Install the [Android app](#android-app) and add the bridge: scan the QR code it
+prints, or type the `https://<machine>.<tailnet>.ts.net` address `tailscale serve`
+prints. `bun start` serves the API only. `bun run start:web` also serves the legacy
+web app at that address, for a browser or the app's **Open as web app (legacy)**.
+
+The bridge listens on `127.0.0.1:7341` only. `tailscale serve` is the one way in,
+and the bridge trusts the `Tailscale-User-Login` header it adds. Requests without
+that header are refused. Because that header comes from the device, not the page, a
+browser page is also checked by its `Origin`: only the bridge's own page and the
+origins in `GM_TRUSTED_ORIGINS` get in ([More than one bridge](#more-than-one-bridge)).
+
+### Settings
+
+| Variable | Default | What it does |
+| --- | --- | --- |
+| `GM_ALLOW_USERS` | anyone on your tailnet | Comma-separated Tailscale logins allowed in |
+| `GM_PORT` | `7341` | Port on 127.0.0.1 |
+| `HERDR_SESSION` / `HERDR_SOCKET_PATH` | herdr's default | Which herdr server to use, resolved like herdr does |
+| `HERDR_BIN` | `herdr` | Path to the herdr binary |
+| `GM_ALLOW_LOCAL` | off | `1` skips the Tailscale check, for testing on the desktop at http://127.0.0.1:7341 |
+| `GM_PUBLIC_URL` | asked of Tailscale | The https address the pairing QR code holds, for a machine where `tailscale` can't be asked. See [Pairing a phone](#pairing-a-phone) |
+| `GM_GROVE` | `grove` | The grove command, when there is one grove |
+| `GM_GROVES` | unset: one grove, `GM_GROVE` | The groves this bridge serves, as JSON: see [More than one grove](#more-than-one-grove) |
+| `GM_WEB_ROOT` | unset: the API only | The legacy web app's folder (this repo's `web/`) to serve at `/`. `bun run start:web` sets it; `bun start` doesn't |
+| `GM_SERVE_WEB` | on | With `GM_WEB_ROOT` set, `0` still makes it the API only (`/ws`, `/upload`, `/healthz`; anything else is a 404), for a bridge only the native app uses |
+| `GM_FCM_KEY_FILE` | unset: no Android push | Path to a Firebase service-account key (JSON) on this machine, so notices also wake the native Android app with it closed. See [Notifications](#notifications) |
+| `GM_NOTIFY_DIR` | `~/.cache/grove-mobile/notify` | Where [notifications](#notifications) keep the bridge's push keys, the subscribed devices and what was last seen |
+| `GM_NOTIFY_FULL_MINUTES` | `5` | While a device is subscribed and no phone has the app open, a full grove read (PRs, review requests) this often |
+| `GM_NOTIFY_LOCAL_SECONDS` | `60` | The same, a quick read for a grove whose herdr the bridge doesn't show (`herdr: false`), the only way to see its agents; `0` never |
+| `GM_PUSH_CONTACT` | the project's URL | The contact Web Push services are given with each message (a `mailto:` or `https:` URL) |
+| `GM_TRUSTED_ORIGINS` | none | Comma-separated origins, besides its own, whose pages may use this bridge: the other bridges whose app talks to it. See [More than one bridge](#more-than-one-bridge) |
+| `GM_NAME` | the machine's name | What the app calls this bridge |
+| `GM_UPDATE_CHANNEL` | the checkout's branch: `edge` on the edge branch, else `stable` | Which branch the bridge [updates itself](#automatic-updates) from: `stable` follows `main`, `edge` follows `edge` (see [The edge channel](#the-edge-channel)) |
+
+### Windows
+
+The bridge runs on Windows too (checked with herdr 0.9.5 and Bun 1.4.5 on
+Windows 11).
+
+- herdr's default socket is `%APPDATA%\herdr\herdr.sock`, and inside herdr panes
+  `HERDR_SOCKET_PATH` already points there. herdr actually listens on the named
+  pipe `\\.\pipe\<that path>`; the file only holds its pid. The bridge connects
+  to the pipe itself, so give `HERDR_SOCKET_PATH` the plain path, as herdr's own
+  CLI expects.
+- In PowerShell, set variables before the command:
+  `$env:GM_ALLOW_LOCAL='1'; bun start`. `bun run dev` works as it is.
+- `jq` isn't installed by default (`winget install jqlang.jq`), and the `| head`
+  pipes below need Git Bash or WSL.
+
+### Run it at logon on Windows
+
+`scripts/windows/install-bridge-task.ps1` sets up a scheduled task that starts the
+bridge when you log on, with no console window:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\windows\install-bridge-task.ps1 -AllowUsers you@example.com -Start
+```
+
+**The run copy.** The bridge doesn't run from the checkout you work in. The script
+clones this repo's origin, on main (on edge for the [edge channel](#the-edge-channel)), into `%LOCALAPPDATA%\grove-mobile\run`
+(`-RunPath` picks another folder) and the task runs the bridge from there. Your own
+pulls, branches and worktrees then never change what your phone is served; the run
+copy moves only when an update moves it (below). An install from before run copies,
+running from a dev checkout, moves to one when you run the script again.
+
+It writes `%USERPROFILE%\.grove\grove-mobile-bridge.cmd`, which sets
+`GM_ALLOW_USERS`, sets `HERDR_SOCKET_PATH` to `%APPDATA%\herdr\herdr.sock`, and runs
+the `bun.exe` that was on PATH at install. That file is also the bridge's
+supervisor: when the bridge exits (after an update that changed bridge code, or a
+crash) it starts it again 3 seconds later, so the bridge runs with
+`GM_SUPERVISED=1` and only has to exit. Then the script registers the task
+"grove-mobile bridge", which runs that file through `conhost.exe --headless`.
+Your login only goes in that file, never in the repo.
+
+Running the script again updates both in place, keeps every setting you don't pass
+again (so `-AllowUsers` is only needed the first time), and restarts the bridge if it
+was running. `-Port`, `-RunPath`, `-BunPath` and `-TaskName` override the defaults;
+`-Groves '<json>'` writes `GM_GROVES` ([More than one grove](#more-than-one-grove)) and
+`-Groves none` removes it; `-TrustedOrigins '<origins>'` writes `GM_TRUSTED_ORIGINS` and
+`-Name '<name>'` writes `GM_NAME` (`none` removes either); `Get-Help .\scripts\windows\install-bridge-task.ps1 -Detailed`
+lists them all.
+
+**Choosing when it takes new code.** Each install picks for itself:
+
+- `-AutoUpdate on` (the default): the bridge follows origin/main by itself, as in
+  [Automatic updates](#automatic-updates). Merge, and the machine is on it within
+  half an hour.
+- `-AutoUpdate off`: the run copy stays where it is until you move it, from the
+  phone (Settings → Check for updates) or here:
+  - `... install-bridge-task.ps1 -Update` moves it to origin/main's newest commit,
+    prints the commits that came in, and restarts the bridge. `-Ref <commit or tag>`
+    moves it to that one instead.
+  - `... install-bridge-task.ps1 -Rollback` moves it back to where it was before its
+    last move (by `-Update`, `-Rollback` or the bridge's own update) and restarts.
+    Run it again to go forward again.
+- `-RequireChecks on` (green only; off by default): the bridge's own updates, timed or
+  from the phone, move only to the newest origin/main commit whose GitHub checks all
+  passed. `-Update` is you deciding, so it isn't held back.
+- `-Channel edge` (`stable`, following main, is the default): the run copy follows the
+  `edge` branch instead ([The edge channel](#the-edge-channel)), and everything above
+  reads origin/edge for origin/main. The script writes `GM_UPDATE_CHANNEL` into the
+  launcher, moves the run copy onto origin/edge's newest commit and restarts the
+  bridge if it was running. `-Channel stable` moves it back to origin/main's newest.
+  `-Rollback` goes back within a channel, never across one.
+
+```powershell
+.\scripts\windows\install-bridge-task.ps1 -AutoUpdate off   # this machine moves when I say
+.\scripts\windows\install-bridge-task.ps1 -Update           # now
+.\scripts\windows\install-bridge-task.ps1 -Rollback         # that was a mistake
+.\scripts\windows\install-bridge-task.ps1 -Channel edge     # try edge on this machine
+```
+
+With auto-update on, a `-Rollback` or an older `-Ref` only lasts until the next check;
+the script says so.
+
+- **Log**: `%USERPROFILE%\.grove\grove-mobile-bridge.log`. It gets a line each time
+  the bridge starts or exits, followed by the bridge's output.
+- **Restart**: `... install-bridge-task.ps1 -Restart` stops the launcher and whatever
+  listens on the port, and starts the task again.
+- **Uninstall**: `... install-bridge-task.ps1 -Uninstall` stops the bridge, then
+  removes the task and the `.cmd` file. The log and the run copy are kept.
+
+`tailscale serve --bg 7341` only has to be run once: Tailscale keeps it across
+reboots.
+
+### Run it at logon on Linux (systemd)
+
+A systemd user service can run the bridge from either checkout:
+
+- **This repo** (`bun start`): the pinned grove-bridge in `node_modules`.
+- **A grove-bridge base clone** (`<dev>/grove-bridge/main`, as grove-pack sets
+  machines up): the bridge alone.
+
+Either way the bridge is the API only, all the Android app needs. To serve the
+legacy web app too, add `Environment=GM_WEB_ROOT=%h/dev/grove-mobile/main/web`.
+
+```ini
+# ~/.config/systemd/user/grove-mobile-bridge.service
+[Unit]
+Description=Grove Mobile bridge
+After=network-online.target
+
+[Service]
+WorkingDirectory=%h/dev/grove-bridge/main
+ExecStart=%h/.bun/bin/bun bridge/main.ts
+Environment=PATH=%h/.bun/bin:%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+Environment=GM_ALLOW_USERS=you@example.com
+# The other bridges whose app uses this one (linked groups): their https origins.
+Environment=GM_TRUSTED_ORIGINS=https://other-machine.example.ts.net
+Environment=GM_SUPERVISED=1
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=default.target
+```
+
+`systemctl --user daemon-reload && systemctl --user enable --now grove-mobile-bridge`
+starts it; `loginctl enable-linger` keeps it running while you're logged out. The
+service's `PATH` has to hold everything grove runs: `grove`, `herdr`, and `gh`
+(without it, a grove says epics and PRs aren't available). Put a version manager's
+shims directory (mise, asdf) on it if that is where they live.
+
+### First check on a real herdr
+
+Before trusting the phone view, compare one pane's frame size with what herdr shows:
+
+```sh
+herdr terminal session observe <pane_id> --cols 100 --rows 30 | head -c 300
+```
+
+The first `terminal.frame` line's `width` and `height` should match the pane.
+`herdr api snapshot` lists pane ids.
+
+To see how long a keystroke takes to reach the terminal view, point this at a
+scratch pane sitting at a shell prompt. It types a space and a backspace 8 times
+and prints the time to herdr's API reply and to the next frame:
+
+```sh
+bun scripts/latency.ts <pane_id>
+bun scripts/latency.ts --wsl <pane_id>   # a pane of WSL's own herdr, through the relay
+```
+
+herdr only sends a frame when the screen changes, so long gaps between frames on
+an idle pane are expected and aren't lag.
+
+## The Grove, Tickets and Repos pages
+
+The phone mirrors `grove tui`. **Grove** lists every worktree with its agent, ticket and PR, grouped by what needs you; tap one to open its agent, or open its sheet for Finish, Switch model, Nudge reviewers, Park, Stop, Open workspace and Remove (grove's own checks apply, never `--force`). **+** starts work: a quick change, a ticket, a ticket picked from the tracker (or a new GitHub issue filed and started), or a PR to review. **Tickets** lists open GitHub issues and Jira tickets of every repo grove tracks. **Repos** shows each repo's policy, edits it, and adds a repo. Every action runs `grove` on the bridge's machine.
+
+**Epics.** An epic's integration branch has a chip with the epic's key, and the worktrees cut from it sit indented under it. The chip opens the epic page, read from `grove epic <EPIC> --json`: the branch against main, the integration PR, each step with its status, agent, PR and what it waits on, and the next step to start. From there a step is started, its PR merged into the branch, or marked done, and a step is added by its summary, each through `grove epic` after a confirmation. When grove refuses something it would do with `--anyway`, its refusal shows first, then the offer to go ahead anyway.
+
+Layouts: Settings → Layout picks One page (Tickets and Repos from the header and Settings), Grove + Tickets (default) or all three in the bottom bar. `?layout=one|two|three` sets it for a visit.
+
+Jira needs `JIRA_SITE`, `JIRA_EMAIL` and `JIRA_API_TOKEN` in the bridge's environment. GitHub uses `gh`.
+
+### More than one grove
+
+One bridge can serve several groves on its machine. The common case is a Windows PC with WSL: Windows and WSL each have their own grove, with their own repos and worktrees, and the same repo can be in both. `GM_GROVES` lists them as JSON:
+
+```powershell
+$env:GM_GROVES = '[{"id":"windows","name":"Windows"},{"id":"wsl","name":"WSL","wsl":true}]'
+```
+
+On Windows, `install-bridge-task.ps1 -Groves '<that JSON>'` writes it into the launcher and keeps it when you run the script again.
+
+Each grove has:
+
+| Field | What it is |
+| --- | --- |
+| `id` | Required. Letters, digits, `-` and `_`. Every row and action is keyed by it |
+| `name` | What the app calls it. A grove that names itself in its board JSON (its `grove` object) is called that instead; with neither, the id |
+| `command` | How to run it, the program first: `["grove"]` (the default), or `["C:\\tools\\grove.exe"]` |
+| `wsl` | Instead of `command`: `true` (or a distro's name) runs WSL's grove from Windows, as `wsl.exe --cd ~ -e bash -lc 'exec grove "$@"' grove ...`. It starts in the WSL home folder, because a Windows folder WSL can't enter fails. A login shell puts `~/.local/bin`, where grove installs, on PATH |
+| `herdr` | Which herdr its workspaces are in. `true`: the bridge's own (the default without `wsl`). `"wsl"`: a herdr server inside its WSL distro (the default with `wsl`), which the bridge reaches through a relay, below. `false`: none the bridge shows; its rows show their agent's state from grove but open no pane |
+| `color` | `#rrggbb` for its badge; by default the app picks one |
+
+What changes in the app with more than one grove:
+- **The header says which grove** a page shows. Tap it to pick one, or "All groves".
+- **Rows carry a grove badge** wherever groves are mixed: worktrees on the Grove page, repos' tickets on the Tickets page. Repos are grouped by grove.
+- **Every action goes to its row's grove.** Every sheet and confirm says where it runs ("Remove quick-X in WSL?"). The bridge checks the worktree, epic or repo against that grove only, so a folder that only one grove has is refused for the other.
+- **Starting work asks which grove first.** The Start sheet and Add a repo pick a grove before anything else.
+- **A grove that can't be read** shows as unavailable, with grove's reason, and the others keep working.
+- **A WSL grove's agents open from the phone**, from its own herdr: the terminal view, the key bar, compose and the chat view, as for the bridge's own panes. Its panes carry its badge, and the pane view's header starts with its name.
+- **A grove whose own herdr can't be reached** keeps its rows, with the reason in their sheet; its panes are gone until it comes back, and everything else keeps working.
+
+With one grove (`GM_GROVES` unset) the app looks exactly as before: no picker, no badges.
+
+#### WSL's own herdr, from a bridge on Windows
+
+WSL's grove reads a herdr server inside WSL, not the Windows one: two servers, each numbering its workspaces and panes itself (both can have a `w8:p1`). The bridge on Windows can't open WSL's socket (WSL 2 has no Unix socket interop), and starting `wsl.exe` costs a quarter to a full second, too slow for each keystroke. So the bridge starts `bridge/wsl-relay.py` once, through one long-lived `wsl.exe --cd ~ -e bash -lc 'exec python3 ...'` (in the grove's distro, `-d <distro>` when `wsl` names one), and talks to it over its stdin and stdout. The relay opens herdr's socket (`~/.config/herdr/herdr.sock`, as herdr resolves it) and runs `herdr terminal session observe` for the live view, each on a channel of its own; nothing else. It needs `python3` in WSL (Ubuntu has it) and herdr on the login shell's PATH (`~/.local/bin`). When the bridge exits, the relay's stdin closes and it ends, with every observer it started. If it can't start (no WSL, no python3), the reason shows on that grove's rows and the bridge tries again every few seconds.
+
+Measured on one PC (Windows 11, herdr 0.9.5 on both sides): through the relay a keystroke's API reply takes 1 to 2 ms and its frame 2 to 3 ms (`bun scripts/latency.ts --wsl <pane>`), against 0.25 to 1.2 s per keystroke for running `wsl.exe ... herdr pane send-keys` each time and about 0.5 to 1 s for `herdr --machine WSL ...`; the relay starts in about 150 ms. The chat view reads a WSL agent's transcript from WSL's home through `\\wsl.localhost\<distro>\home\<you>`, read-only.
+
+#### What the bridge sends about panes and herdrs
+
+A pane of a grove's own herdr is keyed by its grove (`wsl/w1:p1`, its workspace `wsl/w1`), so it never mixes with the bridge's own herdr's `w1:p1`. Panes carry their `herdr` and `grove`, `session` lists every herdr's state, and each grove says why its own herdr can't be reached (`herdrError`). The exact fields are in [docs/bridge-protocol.md](docs/bridge-protocol.md#sessions-and-panes), the contract every client is built against.
+
+### Features light up per grove
+
+A grove says who it is and what it can do in the `grove` object at the top of its `grove board --json` (the same object `grove info --json` prints). The bridge reads it from every board and the app shows a feature only for the rows of a grove that has it:
+
+- **Epics**: the epic chip, the epic page and its actions only where the grove's `epics` is available. Elsewhere a row that belongs to an epic says why its plan can't be shown ("epics aren't available in WSL (no JIRA_EMAIL / JIRA_API_TOKEN)"), and the bridge refuses `epic.get` and the `epic-*` actions there with the same reason.
+- **Tickets**: the Tickets filter chips offer only the trackers of the groves shown (no Jira chip for a grove without Jira). Start work offers Ticket and From tracker only in a grove with a tracker, and filing a new GitHub issue only in one with GitHub. A grove whose repos track nothing says so on the Tickets page.
+- **Stop** follows the row: it shows where grove's board says something is running there. A grove's `tasks` and `serve` features are passed on but gate nothing yet: a checkout can run its own way even where no repo has a `serve` task.
+- **A grove whose board the bridge can't read** (its `contracts` don't include `board` 1) shows as unsupported, with the reason, instead of half-working: no rows, tickets, repos or actions from it. One whose `epic` contract isn't 1 has epics off, with that reason.
+- **Continue on another machine**: offered in a worktree's sheet only where its grove's `handoff` is available, and only groves with it are offered to continue in (below). It came later than the others, so an older grove (no `features`, or none listing `handoff`) doesn't have it.
+- **An older grove** with no `grove` object (or one with no `features`) has everything else, exactly as before.
+
+#### The `grove` message: each grove and its features
+
+Each grove's entry in the `grove` message carries its `features` (`trackers`, and `epics`, `herdr`, `tasks`, `serve`, `handoff`, each `{available, why}`) and `unsupported`. A feature the grove's `features` object leaves out is not available (grove's own rule: "absent or false rather than guessed"); a grove with no `grove` object has everything. The exact fields, and the refusals a grove without a feature gets, are in [docs/bridge-protocol.md](docs/bridge-protocol.md#the-grove-board).
+
+### Plugins
+
+A grove's pack can declare plugins (grove plugin contract 1): programs that add something of their own to the Grove page. grove lists them in `features.plugins` of its `grove` object and never runs one; the bridge does, per grove, and the app draws what they say. Nothing in grove-mobile knows any particular plugin, so a new one needs no change here.
+
+- **On a worktree:** a plugin's badges show on the row (amber for `attention`, red for `warn`), its links as buttons in the row's sheet, and its `row` actions in the sheet's menu.
+- **Its panel:** a section of its own on the Grove page (under **All**, without a search), its items each opening a sheet with their link and actions, and its `global` actions in the section's header.
+- **Its actions** ask for their arguments in a sheet and ask first when the plugin gives a `confirm`; the plugin's answer (or refusal) shows as it said it, with its link to open if it returned one.
+- **A plugin that isn't installed** (or speaks another contract) says why where its panel would be. **A grove without plugins** looks exactly as before.
+
+The bridge runs `<command> grove-plugin status --json` with the board while the Grove page is open (at most every 15 s), and `<command> grove-plugin action <id> --json [--row <repo>/<folder>] [--arg name=value]...` when you tap an action: no shell, a timeout, and only actions the plugin's latest status declared, their row on the board and their args checked. A WSL grove's plugins run inside WSL, as its grove does. The messages are in [docs/bridge-protocol.md](docs/bridge-protocol.md#plugins). The native Android app doesn't draw plugins yet.
+
+### More than one bridge
+
+A bridge is a machine: it serves the groves on that machine. With groves on several machines (a work PC, a home machine), the app talks to every bridge directly, one connection each; no bridge relays another, so a machine that's off takes only its own groves with it.
+
+**Adding a bridge.** Open the app from any bridge, then Settings → Bridges → **Add a bridge** with the other bridge's address (`https://<machine>.<tailnet>.ts.net`, or just the machine's name there). The list is this phone's own (kept in the browser's storage); the bridge the app was loaded from is always in it, as "this bridge". **Remove** takes one out.
+
+**The other bridge must trust this app's address.** A bridge accepts a browser page only from its own origin and from the origins in its `GM_TRUSTED_ORIGINS`, so a bridge you add needs the address you open the app from. With the app opened from `https://desk.<tailnet>.ts.net` and a second machine `lab`:
+
+```powershell
+# on lab (Windows)
+.\scripts\windows\install-bridge-task.ps1 -TrustedOrigins 'https://desk.<tailnet>.ts.net'
+```
+```sh
+# on lab (elsewhere)
+GM_TRUSTED_ORIGINS=https://desk.<tailnet>.ts.net bun start
+```
+
+To open the app from either machine and see both, each trusts the other. A bridge that never answers says what to check in Settings: it may be off, or not trust this app's address yet. The Origin check doesn't replace the login check: `GM_ALLOW_USERS` on each bridge still decides who gets in.
+
+What changes in the app with more than one bridge:
+- **Every bridge's groves together.** Rows, tickets and repos of all of them, each grove badged by name; two groves with the same name say which bridge (`local (Lab)`). The grove picker groups groves under their bridge, with its state, and keeps "All groves". The Grove tab's badge counts what needs you on every bridge.
+- **Every action goes to its row's bridge and grove**, and nowhere else.
+- **Health.** Settings → Bridges lists each bridge (online, offline with when it was last seen, or too old), its build and herdr, and each grove's state, grove version and the contracts it speaks.
+- **A bridge that goes down** leaves the others working: its rows and panes go, its groves stay in the list saying it is offline, and it reconnects on its own. **A bridge too old** to say who it is (no `bridge` message) is shown as too old, not half used.
+
+With one bridge the app looks as before.
+
+### Linked groups
+
+A **linked group** (#61) is a name for two or more of the phone's bridges (*Home lab*, *Work + personal*), opened like one machine: their worktrees, agents, panes and notices on one page, each row marked with its machine's square (in the native app; badged with its grove and machine in the web app). A group is only a way of looking. Every bridge keeps its own connection, an offline member doesn't hold up the others, and every action still goes to its row's own bridge and grove. Groups are the phone's own, like the bridge list (browser storage in the web app, the app's settings in the native one). Nothing about them is sent to a bridge, so there is nothing to set up on a machine.
+
+- **Make one.** Web app: Settings → Linked groups → **New linked group**, a name and the bridges in it; each group's **Edit** changes them or deletes the group. Native app: **New linked group** in the bridge list; each group's **⋮** edits or deletes it. Deleting a group leaves its bridges as they were. Removing a bridge takes it out of its groups; a group left with one bridge says so until it is edited.
+- **Open one.** Web app: the header's grove picker lists the groups under **Linked groups**, between All groves and the single groves. The header then says the group's name, with how many of its machines are online when not all are (`Home lab (1/2 online)`). Native app: tap the group's card in the bridge list.
+- **One machine at a time.** A view that spans more than one bridge (a group, or All groves with several bridges) has a chip for each machine under the filters, with its state (`Lab · offline`). A chip narrows the page to that machine; **All machines** shows them all again.
+- **Machines that are down** stay in the group: their chip and a note at the top say so, their rows and panes go until they're back, and the rest stays fully usable.
+- **Start work** from a group lists the group's groves first. With a machine chip picked, or a group that has only one grove, it starts in that grove; otherwise you choose, because the same repo can be on two machines. **Clean up** removes finished worktrees only on the machines in view.
+- **The native app's group page** is the Grove page. Tickets and Repos stay on each bridge's own page for now.
+
+### Machine squares, agent names and pins (native app)
+
+- **A machine's square.** Each bridge has a square: a Material icon, an emoji or one or two letters on a colour. On a linked group's page it is the avatar of every row and agent of that machine (in place of the repo's or agent's letter), and it marks the machine's chip and its card in the bridge list. By default it is the name's first letter on the colour of the bridge's place in the list. **⋮ → Edit** on a bridge offers ten icons; its search finds the rest of [Material Icons](https://fonts.google.com/icons) (the font ships in the app, Apache 2.0) and emoji by name, or takes letters or an emoji as typed. **Use the default square** goes back.
+- **Agents are named for what they're doing.** An agent outside a worktree (**Other agents**) is called by its conversation's title, which Claude Code and OpenCode set and herdr passes on (`title`); a stock or shell-style title (`Claude Code`, `me@host:~/dir`) is skipped for its herdr workspace, then its folder. The line under it says the agent, its state and where it runs. The open pane's header uses the same name.
+- **Rename and pin.** Long-press an agent: give it a name (blank goes back to its own) and pin it. A worktree's agent is pinned from its sheet (**Pin its agent to the top**). Pinned agents sit in **Pinned** at the top of the Grove page, on any filter. Names and pins are the phone's own, kept per bridge, and follow the agent by its session id (`session.value`) or its pane, so a resumed session or a new session in the same pane keeps them.
+
+### Continuing work on another machine
+
+A change started on one machine can go on on another (#48): a desk PC and a small always-on box, say. Its branch travels through origin; no process or folder moves. In a worktree's sheet, **Continue on another machine…**:
+
+1. Write what is left, if you like: the next agent is told. **Check it can move** runs `grove handoff <repo> <folder> --json` in the worktree's own grove. It commits, pushes and stops nothing. If the worktree has uncommitted changes, or commits origin doesn't have, grove refuses and the sheet shows grove's words as printed: commit and push, then check again.
+2. Pick the grove to go on in, from any bridge in the list, and **Continue in …**. That grove runs the command grove printed (`grove new-ticket|new-quick <repo> ... --from-branch [--base ...] [--note ...]`): it checks out the pushed branch as a worktree and starts its agent with the hand-over (the branch's commits and your note) as its brief. In the native app, continuing on another bridge opens that bridge's page, where the result shows.
+
+It needs grove with `grove handoff` on both machines (grove's `features.handoff`, `contracts.handoff` 1); the action appears only where the worktree's grove has it, and only groves with it are offered. The other grove must have the repo (`grove add-repo` there first). The first machine's worktree is left as it is: leave it idle, park its agent, and remove it once the PR merges. The bridge never runs the printed command as is: it passes on only `new-ticket` / `new-quick` with `--from-branch`, `--base`, `--note` and `--agent`, each checked ([docs/bridge-protocol.md](docs/bridge-protocol.md#continuing-on-another-machine)).
+
+**For any client.** What a bridge sends and accepts for this (the Origin rule, the `bridge` message that comes first on every connection and `GET /info`, which ids are unique across bridges, uploads from another origin) is in [docs/bridge-protocol.md](docs/bridge-protocol.md#connecting). `web/bridges.js` is the reference client: one connection per bridge, every bridge's messages merged and each ask sent to its own bridge.
+
+### Automatic updates
+
+The bridge checks `origin/main` every `GM_UPDATE_MINUTES` (default 30), or `origin/edge` on the [edge channel](#the-edge-channel) (a checkout on the `edge` branch, or `GM_UPDATE_CHANNEL=edge`; everything below holds for either, with `edge` for `main`). With a clean checkout it fast-forwards, runs `bun install --frozen-lockfile` if the lockfile moved, and restarts itself if bridge code changed (it exits instead when `GM_SUPERVISED=1`, for a service that restarts it). It notes the commit it moved from in the checkout's git config (`grove-mobile.previous`), which is what the Windows script's `-Rollback` goes back to. The web app is served by the bridge, so open apps reload to the new build once nothing is open; Settings has Check for updates. The Android shell loads the bridge's pages, so only a change to the shell itself needs a new APK.
+
+Each machine chooses how closely it follows main:
+
+- **Follow main** (the default): merge, and every bridge is on it within `GM_UPDATE_MINUTES`.
+- **Only when asked**: `GM_AUTO_UPDATE=0`. The bridge never moves by itself; Settings → Check for updates still moves it, and on Windows so does `install-bridge-task.ps1 -Update`. Right for a machine you depend on during the day.
+- **Green only**: `GM_UPDATE_REQUIRE_CHECKS=1`, on top of either. An update, timed or from Settings, moves only to the newest `origin/main` commit whose GitHub checks all passed (the test workflow runs on every push to main), skipping newer commits still being checked or that failed. It reads them with `gh`, so the machine needs `gh auth login`; if the checks can't be read (no `gh`, not logged in, offline) it doesn't update, and says why in Settings and in the log.
+
+On Windows, `install-bridge-task.ps1 -AutoUpdate on|off -RequireChecks on|off -Channel stable|edge` (and `-WebApp on|off`, off by default: the legacy web app) writes these into the launcher, and the bridge runs from its own run copy rather than a checkout you work in; see [Run it at logon on Windows](#run-it-at-logon-on-windows).
+
+## Notifications
+
+The phone tells you about the moments that need you, with the app closed:
+
+- **An agent is waiting on you** (its pane went blocked) or **has finished** (working, then done or idle).
+- **A PR of yours changed**: approved, changes requested, checks failing, merged.
+- **A PR asks for your review**.
+
+Tapping one opens that agent's pane, or the PR. Several at once arrive as one ("3 updates") that opens the app. With more than one grove, each says which grove ("WSL · Waiting on you: ...").
+
+**Turn it on** in Settings → Notifications on this device, then **Send a test notification**. Each device has its own switches: one per kind, which groves it hears from, quiet hours (on the device's own clock), and Quiet (nothing for now). The bridge applies them, so a muted grove or a notice in quiet hours is never sent to that device; the native app sets groves and quiet hours today, the web app kinds and Quiet.
+
+**What each way of running the app gets:**
+
+| Running the app as | Notifications |
+| --- | --- |
+| The web app installed from Chrome or Edge (Android, desktop) | Yes, with the app closed (Web Push) |
+| The web app on iPhone, added to the Home Screen (iOS 16.4 or newer) | Yes, with the app closed (Web Push). Not in Safari's tabs |
+| The Android shell in `android/` (a WebView) | No: a WebView doesn't get Web Push. Install the web app from Chrome alongside it |
+| The native Android app in `android/` | Yes, with the app closed, through Firebase Cloud Messaging once the bridge has `GM_FCM_KEY_FILE` (below) |
+
+**How it works.** The bridge decides what to tell; devices only show it.
+- **Only while someone listens.** With no device subscribed (or every one on Quiet) the bridge reads nothing extra. With one, it keeps reading while no phone has the app open: herdr's events for the agents of every herdr it shows, its own and a WSL grove's (free: it watches them anyway), a full `grove board --json` every `GM_NOTIFY_FULL_MINUTES` for PRs and review requests, and, only for a grove whose herdr it doesn't show (`herdr: false`), a quick `--local` read every `GM_NOTIFY_LOCAL_SECONDS` for its agents. While a phone has the app open, its reads serve both.
+- **What changed** is one read of grove's JSON compared with the last read of the same field: an agent's state, `my_prs[].review` and `failing`, a worktree's `pr.state`, `review_requests[].url`. No workflow rule is worked out here.
+- **The first read announces nothing**; it's only remembered. **One notice per change**: what was seen is kept in `GM_NOTIFY_DIR/memory.json`, so a bridge restart neither repeats old news nor loses what changed while it was down. A grove that can't be read, a herdr that can't be reached, or a read that didn't get the review requests or my PRs, changes nothing, so nothing is told twice when it comes back. The same PR change seen by two groves (one GitHub account) is told once. Remembered state older than a day, or from before notifications were last switched off everywhere, isn't trusted: the next read is a first read again.
+- **Web Push** needs no account with Google, Apple or Mozilla. The bridge makes its own key pair (VAPID) the first time a device asks, in `GM_NOTIFY_DIR/vapid.json`, readable only by you, and encrypts each message for the one device it's for (RFC 8291), so the push service can't read it. Devices are kept in `GM_NOTIFY_DIR/subscriptions.json`. Delete the folder and devices just subscribe again. A device the push service says is gone is dropped.
+
+**Android push (Firebase Cloud Messaging).** A second delivery beside Web Push, for the native app. It takes two things from one Firebase project, both yours and neither ever in the repo: **`google-services.json`**, compiled into the app (without it the APK has no push at all, and the bridge's page says so), and a **service-account key**, kept on each bridge's machine (without it the bridge can't send). Set it up once:
+
+1. **Make the Firebase project.** At [console.firebase.google.com](https://console.firebase.google.com), Add project (Google Analytics isn't needed). Its Cloud Messaging uses the *Firebase Cloud Messaging API (V1)*, on by default in a new project; if Project settings > Cloud Messaging says it is disabled, enable it there.
+2. **Add both Android apps** to that project (Project settings > General > Add app > Android): one with the package name `com.jjrpf.grovemobile` (stable releases) and one with `com.jjrpf.grovemobile.edge` (edge pre-releases, "Grove Edge"). Nickname as you like; the SHA-1 isn't needed.
+3. **Download `google-services.json`** (Project settings > General, either app's Download button). Downloaded after both apps exist, the one file lists both. Check: it has two `"package_name"` entries, these two. A file missing the one a build is for stops that build with a message saying so, rather than making an APK without push.
+4. **For CI builds** (Android release and Edge release), put it in a repository secret, base64 on one line:
+   ```sh
+   base64 -w0 google-services.json            # Linux; on macOS: base64 -i google-services.json
+   ```
+   Repository Settings > Secrets and variables > Actions > New repository secret, named `GOOGLE_SERVICES_JSON_BASE64`, with that output as the value. Or with `gh`: `base64 -w0 google-services.json | gh secret set GOOGLE_SERVICES_JSON_BASE64`. The workflows write it to `android/app/google-services.json` before the build; without the secret they still build, with a warning, and that APK has no push. **For your own builds**, copy the file to `android/app/google-services.json` (`.gitignore` keeps it out of git).
+5. **Make the bridge's key.** Project settings > Service accounts > Firebase Admin SDK > Generate new private key. That JSON is what the bridge needs (`bridge/fcm.ts` reads `project_id`, `client_email` and `private_key` from it, and `token_uri` if present); the default `firebase-adminsdk` account it belongs to may already send through Cloud Messaging. It is a password: keep it on the bridge's machine readable only by you (`chmod 600`), never commit it, paste it anywhere or put it in a secret of this repo. One key can serve every bridge, or make one per machine.
+6. **Start the bridge with it:** `GM_FCM_KEY_FILE=/path/to/key.json` (on Windows, in the launcher the install script writes). The bridge needs outbound HTTPS to `oauth2.googleapis.com` and `fcm.googleapis.com`. If the file is unreadable or isn't a key, the bridge says so in its log (`Push: Firebase is off: ...`) and runs without Android push. With it, `notify.get` lists an `fcm` delivery.
+7. **On the phone**, install an APK built with the file, open the bridge's page and turn on **With the app closed** (Android 13 or newer asks to allow notifications first), then **Send a test**. If the page says *This build of the app has no push compiled in*, the APK was built without `google-services.json`: set step 4 up and take the next build. The bridge's key and the app's file must come from the same Firebase project, or the test fails with Firebase's error.
+
+What the app does with a push: Firebase wakes it with no service of ours running; it connects to every bridge it was turned on for at once, asks for what it hasn't seen and its switches let through (`notices.watch` with `since` and `sub`), shows one notification per thing (a newer one replaces an older one about the same agent or PR), grouped, and hangs up, all within Firebase's ten seconds. If no bridge can be reached it says only that something happened (not while the app is on screen, and not when a bridge answered that there was nothing new: it was already seen in the app). A tap on a PR opens it in the browser; a tap on an agent opens its pane. Firebase rotating the token re-subscribes every bridge by itself.
+
+An agent waiting on you comes on the **Waiting on you** channel, which pops up; finished agents, PRs and review requests come on **Grove updates**, quietly. Each can be changed in the phone's settings.
+
+**When notifications come late or not at all**, the bridge's page in the app says what the phone is doing about it, with a button to the setting that fixes it: notifications not allowed (Android 13+), switched off for the app or for Waiting on you, battery use Restricted, or battery optimisation on (Doze can then hold a wake-up back while the screen is off). Set both Grove and **Tailscale** to not optimised: a woken app reaches the bridge over the tailnet, so Tailscale has to be awake too. Under the switches, **Last push** says when the last one came, what it showed and roughly how long after the change, which is the way to check delivery on a real phone.
+
+Unlike Web Push, a push through Firebase isn't end-to-end encrypted, so it carries no words: only how many updates, what kind of thing, and the pane a tap opens. The app wakes and asks the bridge for the rest over the tailnet. The bridge keeps the last 50 notices of the last hour for that. Without the key file the bridge works as before, and the native app gets notices while it is connected (`notices.watch`).
+
+The messages a client uses for all this (subscribing, switches, the test, and the `notices` event a client can listen to) are in [the bridge protocol](docs/bridge-protocol.md#notifications).
+
+## Android app
+
+### Pairing a phone
+
+The bridge shows its own `https://<machine>.<tailnet>.ts.net` address as a QR code when it starts, and again whenever you run `bun run pair` on its machine. In the native app tap **+**, then **Scan QR**, and point the camera at it: the bridge is added, one scan per machine. The code holds only the address (the one `tailscale serve` gives the machine), never a secret, because who gets in is Tailscale's business: the phone must be on the tailnet, and `GM_ALLOW_USERS` still decides which logins are let in. If `tailscale serve` isn't set up yet, `bun run pair` says to run `tailscale serve --bg 7341`. `GM_PUBLIC_URL` gives the address by hand when `tailscale` can't be asked.
+
+The camera permission is asked when you tap Scan, and nowhere else; refuse it and typing the address still works. In the list, each bridge's **⋮** menu renames it, moves it up or down, or removes it (the bridge keeps running, the phone only forgets it), and its card says in words whether it is reachable or why not: no Tailscale sign-in (401), this login not allowed (403), or not a bridge.
+
+The APK is one app, **Grove**, the native app ([#12](https://github.com/bareridge/grove-mobile/issues/12)). The old web shell has no icon any more: **Add a bridge → Open as web app (legacy)** opens a bridge's legacy web app in it, a fallback for a bridge that serves one (`bun run start:web`). Nobody should need it, and it will go. The app is drawn to the web app's design (large titles, filter chips, rounded cards, a floating tab bar and bottom sheets): a list of bridges (add one by scanning its QR code or typing its `https` address, rename, reorder and remove them; each shows whether it is reachable and how many things need you), its [linked groups](#linked-groups) (each opening its bridges' Grove pages as one page), and each bridge's Grove page (what needs you, review requests, worktrees, and every herdr pane by workspace). Tap an agent that has a chat ([#29](https://github.com/bareridge/grove-mobile/issues/29)) and it opens as a conversation: the transcript with tool calls you can open (any of it selectable with a long-press, every code block and tool output with a **Copy** button, every message with a copy icon), a working indicator, a dialog's choices as buttons, and a box to write in, with photos and files attached through the picker (`POST /upload`, then `@<path>`); **Terminal** switches to its live screen, **Chat** back. Chats work offline ([#45](https://github.com/bareridge/grove-mobile/issues/45)): the app saves each conversation you open, so with the bridge out of reach (a train, a lift, flaky Wi-Fi) the Grove page lists **Saved chats** and each opens with its full history, marked as the phone's copy and refreshed when the bridge is back. What you write meanwhile waits under the transcript as **Not sent yet** and is typed into the agent once, in order, when the bridge returns (a prompt the bridge refuses stays there with Retry and Discard). The phone keeps the newest 400 items of a chat, up to 30 chats and about 8 MB, for 14 days. Tap any other pane for its live screen: the terminal as the desktop draws it (fitted to the phone), a key bar that fits without scrolling (Esc, Tab, Ctrl and Alt that stick to the next key, Ctrl+C, Ctrl+D, |, ~, /, Shift+Tab, Enter, arrows, and ⋯ for Home, End, Page Up/Down, Delete, Backspace, Ctrl+Z, Ctrl+L), and two ways to type, remembered per pane ([#54](https://github.com/bareridge/grove-mobile/issues/54)): **Direct**, every key straight to the terminal as typed, or **Text**, a normal box with the keyboard's autocorrect and swipe typing, sent on Send with Enter after it or not (the ⏎ toggle), and, when an agent is blocked on a dialog, its choices as buttons, so you can answer it from the phone. Tap a worktree to finish it (types `/finish-ticket` into its agent), park, open, stop or remove it, nudge its reviewers, or continue it on another machine ([Continuing work on another machine](#continuing-work-on-another-machine)); the **+** begins a quick change, a ticket, one picked from the tracker or a PR review, in any grove of any bridge in the list (grove first, labelled with its machine once there are two; the app then opens that bridge's page for the result); **Tickets** lists the open tickets of every repo to start one from; **Repos** shows each repo's policy and changes it, and adds a repo. Tap a worktree that is an epic's integration branch for **Epic …: its plan** ([#31](https://github.com/bareridge/grove-mobile/issues/31)): its steps, the next one to start and the integration PR, with start, merge, mark done and add a step run through grove, and a refusal grove would lift with `--anyway` offered once. It is drawn only for a grove whose `features` say `epics`. Slow actions stay on screen until grove answers, and grove's refusals are shown as it printed them. It talks to the bridge only through [`docs/bridge-protocol.md`](docs/bridge-protocol.md), over HTTPS only, and needs no permission but the internet, and the camera only while you scan a code. It keeps a connection only while it is on screen. **Settings** (the cog at the top right) holds the phone's own choices: the look (follow the phone, dark or light), which pages sit in the bottom bar (Grove only, Grove and Tickets, or all three), how firmly it buzzes (off, light, medium, strong), which of a bridge's groves the Grove page shows, which notices a new device asks for to begin with, each bridge's build with **Check for updates** (the bridge updates itself; this is `update.check`), and the app's own version. On a tablet or a phone on its side the page keeps a readable width, centred; controls are at least 48dp and status dots carry text for a screen reader. The app itself updates by installing a newer APK from Releases (an edge build, from the edge pre-releases: see [The edge channel](#the-edge-channel)). Bridges serve the API only unless told to serve the web app (`GM_WEB_ROOT`).
+
+The APK is on the repo's [Releases](https://github.com/bareridge/grove-mobile/releases)
+page. The repo is private, so sign in to GitHub on the phone to download it.
+
+1. Install the Tailscale app on the phone and connect it to your tailnet.
+2. Download `grove-mobile-<version>.apk` from the newest release and open it. Android
+   asks you to allow installs from your browser the first time.
+3. Open Grove, tap **+**, and scan the bridge's QR code or type the
+   `https://<machine>.<tailnet>.ts.net` address that `tailscale serve` printed.
+
+**Open as web app (legacy)**, in the same dialog, opens the typed address in a thin
+shell around the bridge's web app instead. It works only on a bridge that serves it
+(`bun run start:web`, or `GM_WEB_ROOT`); otherwise it shows the bridge's 404. Links to
+other sites open in your browser. If the bridge can't be reached, it goes back to an
+address screen and says why.
+
+### Releasing a new APK
+
+In the repo's Actions tab, open **Android release**, choose **Run workflow**, pick the
+branch and enter a version like `0.2.1`. It builds the APK, computes a `.sha256` checksum,
+tags that commit `v0.2.1` and attaches both files to a new release. Pushing a `v*` tag does
+the same. Leave the version empty to only build, and the APK is kept as a workflow artifact.
+
+Published releases (both **Android release** and **Edge release**) require all four release
+signing secrets below and fail the build rather than silently falling back to a throwaway
+debug key, so every stable and edge APK shares the exact same signature and installs in place
+without signature mismatches. Build-only / dry-run runs still allow a debug key when secrets
+aren't set. To set up the signing key once, make a keystore and add four repository secrets:
+
+```sh
+keytool -genkeypair -v -keystore grove-release.jks -alias grove \
+  -keyalg RSA -keysize 4096 -validity 10000
+base64 -w0 grove-release.jks   # the value for ANDROID_KEYSTORE_BASE64
+```
+
+| Secret | Value |
+| --- | --- |
+| `ANDROID_KEYSTORE_BASE64` | the base64 of the `.jks` file |
+| `ANDROID_KEYSTORE_PASSWORD` | the keystore password |
+| `ANDROID_KEY_ALIAS` | `grove`, or the alias you chose |
+| `ANDROID_KEY_PASSWORD` | the key password |
+| `GOOGLE_SERVICES_JSON_BASE64` | optional: `base64 -w0` of your `google-services.json`, so the APK has push ([Android push](#notifications)). Without it the APK builds with push off |
+
+Keep the `.jks` file somewhere safe and out of the repo. Losing it means users
+uninstall once to move to a new key.
+
+To build and release from your own machine (Android SDK, Gradle 8.11, Java 17). The
+keystore stays outside the repo; its path and passwords come from the environment:
+
+```sh
+export GM_KEYSTORE=~/keys/grove-release.jks      # path to the .jks, never inside the repo
+export GM_KEYSTORE_PASSWORD=... GM_KEY_ALIAS=grove GM_KEY_PASSWORD=...
+export GM_VERSION_NAME=0.2.1 GM_VERSION_CODE=21   # the code must grow with every release
+gradle -p android --no-daemon assembleRelease
+cp android/app/build/outputs/apk/release/app-release.apk grove-mobile-0.2.1.apk
+gh release create v0.2.1 grove-mobile-0.2.1.apk --target main --title "Grove Mobile v0.2.1" --generate-notes
+```
+
+Without `GM_KEYSTORE` the release build is signed with the debug key, so it builds
+anywhere but a phone must uninstall the app before installing a build signed with a
+different key. Check which key an APK has with `apksigner verify --print-certs <apk>`.
+
+### In-app Android updates
+
+The native Android app checks for updates periodically (every 6 hours) and on demand in
+**Settings → Updates**, matching its own release channel (stable checks non-prerelease `v*`
+tags; edge checks `*-edge.*` pre-releases). When a newer build is available, an unobtrusive
+banner appears in-app and **Settings → Updates** offers **Update**, which downloads the APK,
+verifies its size and `.sha256` checksum (when published), and opens Android's package
+installer via `FileProvider` (guiding you to allow installs from the app the first time).
+
+- **Private repo support:** The app tries GitHub Releases directly first (using an optional
+  read-only fine-grained GitHub token in **Settings → Updates**, `Contents: Read-only`), and
+  automatically falls back to a connected bridge's `GET /app-release` and
+  `GET /app-release/apk` endpoints, which use the bridge machine's existing `gh` login over
+  Tailscale.
+- **Direct APK download:** Both the web app's Settings menu and the Android app's menu /
+  Settings → Updates include a **Download latest APK** link for direct download.
+
+### The edge channel
+
+A change is tried on a real phone before it reaches a stable release. The flow is:
+
+**integration branch → `edge` (testing) → `main` (release)**
+
+- **Get edge.** Every push to the `edge` branch builds the APK (`.github/workflows/edge-release.yml`) and publishes it on the Releases page as a **pre-release**, named like `Grove Mobile 0.4.1-edge.12 (edge)` with the tag `v0.4.1-edge.12`: the patch after the newest stable release, numbered by the workflow run. `Latest` stays the stable release. Install the APK from the newest edge pre-release; the next one installs over it. Only the newest five edge pre-releases are kept, older ones (and their tags) are deleted.
+- **Beside stable, not instead of it.** An edge build is its own app: id `com.jjrpf.grovemobile.edge`, called **Grove Edge**, with its own bridges, settings and saved chats. So you can keep the stable app for work and try edge next to it, and drop edge by uninstalling it. Settings → Updates says `This app: 0.4.1-edge.12 (edge)`. It is signed with the same release key as stable, so each edge APK updates the last one.
+- **Bridges.** A bridge on the `edge` branch (or with `GM_UPDATE_CHANNEL=edge`) updates itself from `origin/edge` instead of `origin/main`, so the web app it serves is edge too. Settings shows each bridge's channel (`bridge a1b2c3d (edge)`, `Up to date (a1b2c3d, edge channel)`). On Windows, `install-bridge-task.ps1 -Channel edge` puts the bridge's run copy on edge, and `-Channel stable` back on main ([Run it at logon on Windows](#run-it-at-logon-on-windows)).
+- **Get a change onto edge.** Merge its PR (an integration branch, or a single change) into `edge` instead of `main`. The tests run on PRs into `edge` and on every push to it, as for `main`.
+- **Promote.** When edge has been tried on a phone and is good, open a PR from `edge` into `main` and merge it, then release as above (**Android release**, a version like `0.4.1`). A fix that went straight to `main` is merged back into `edge` so edge never falls behind.
+- **Build an edge APK yourself:** the same as a release with `GM_CHANNEL=edge` set (`GM_CHANNEL=edge gradle -p android assembleRelease`). With your own `google-services.json` for push, it must list the app `com.jjrpf.grovemobile.edge` too ([Android push](#notifications), step 2), or the build stops and says so.
+- **Try the release logic without publishing:** `bun scripts/edge-release.ts version 12` prints the version an edge run would get, and `bun scripts/edge-release.ts prune --dry-run` lists the edge pre-releases it would delete (with `gh` logged in). In the Actions tab, **Edge release → Run workflow** with "dry run" builds the APK and prints what it would publish.
+
+## Status
+
+| Part | State |
+| --- | --- |
+| Bridge, inbox, terminal view, key bar, compose | Checked on herdr 0.9.5 over the WebSocket; the page itself not yet seen in a phone-size browser |
+| Claude chat view | Checked against a real 50k-line transcript |
+| agy chat view | Checked against two real transcripts |
+| OpenCode chat view | Checked against sessions OpenCode 2.4 wrote (no model turn yet); not yet seen on a phone |
+| Approval cards | Claude's checked on a real permission dialog; agy's not yet tried; OpenCode's show as the screen's last lines (no buttons yet) |
+| Terminal view speed | Under check: run `scripts/latency.ts` (below) |
+| Android app | Built in GitHub Actions and used on a Pixel 9 Pro (edge builds, #67): bridges over Tailscale, a linked group of two machines, machine squares, agent names and pins, and the in-app update from one edge build to the next |
+
+## Check it on your machine
+
+Work through these in order. Use scratch panes for anything that types or answers
+a dialog, not a pane doing real work.
+
+1. **Tests**: `bun test` passes.
+2. **herdr**: `herdr --version` is 0.7 or newer. `herdr integration status` shows
+   `claude` and `antigravity-cli`. If not, run `herdr integration install claude`
+   and `herdr integration install antigravity-cli`, then restart those agents.
+3. **Sessions**: `herdr api snapshot | jq '.result.snapshot.panes[] | {pane_id, agent, agent_status, agent_session}'`
+   shows an `agent_session` for each Claude and agy pane.
+4. **Frame size**: run the observe command under "First check" and confirm the size.
+5. **Desktop run**: `bun run dev` (or `GM_ALLOW_LOCAL=1 bun run start:web`), then open http://127.0.0.1:7341 in
+   a browser in its phone-size view.
+   - The inbox lists your panes, with the same status herdr shows.
+   - The terminal view matches the pane, and the key bar and compose type into it.
+6. **Claude chat**: open a Claude pane. Messages, thinking and tool rows match the
+   session. Make a scratch Claude session ask for permission (for example, a
+   command it has no rule for) and check that the card's buttons match the dialog.
+   Answer No first.
+7. **agy chat**: the same as step 6 for an agy pane. If rows look wrong, compare
+   them with the record shapes in its `transcript.jsonl` (`jq -c 'keys' transcript.jsonl | sort | uniq -c`).
+8. **Phone**: `GM_ALLOW_USERS=<your Tailscale login> bun start`, then
+   `tailscale serve --bg 7341`. Install the APK from Releases, add the bridge, and
+   check the same there: the keyboard doesn't cover the compose box and Back
+   returns to the list.
+
+When a parser needs fixing, add the real record shape to `test/chat.test.ts` with
+the text replaced by made-up content, so private work never lands in the repo.
+
+## Using it
+
+- **Inbox**: panes grouped as Needs you, Done, Working, Idle, then plain terminals.
+  It updates live from herdr's events.
+- **Chat** (Claude, agy and OpenCode panes): the conversation as messages, with tool calls as
+  rows you can open for the command, diff and result. When the agent stops to ask,
+  its question shows as a card with one button per choice, plus Esc. Stop sends Esc
+  while it's working.
+- **Terminal**: the live pane, scaled to your screen. Use A− / A+ to zoom.
+- **Key bar**: Esc, Tab, Shift+Tab, arrows, Ctrl+C and Enter, for menus and approvals.
+- **Compose**: type a message and press Send. It goes in as text followed by Enter.
+
+### How the chat view finds a conversation
+
+herdr's agent integrations report each pane's session to herdr, and the bridge reads
+that session's transcript from disk, read-only:
+
+- **Claude Code**: `~/.claude/projects/<folder>/<session-id>.jsonl` (or under
+  `CLAUDE_CONFIG_DIR`). herdr's Claude integration (`herdr integration install claude`)
+  gives the exact session. Without it, the bridge falls back to the newest
+  transcript for the pane's folder and says so.
+- **agy**: `~/.gemini/antigravity-cli/brain/<conversation-id>/.system_generated/logs/transcript.jsonl`
+  (or under `ANTIGRAVITY_CLI_ROOT`). Google documents where this file lives but not
+  what's in it, so the reader is built from the records people have published and
+  shows any step it doesn't recognize as a plain row. It needs herdr's integration,
+  which you install with `herdr integration install antigravity-cli`. agy reports its
+  conversation only when a prompt is sent, so until then (a pane just started or
+  resumed) the bridge shows the folder's newest conversation from agy's prompt
+  history (`history.jsonl` beside `brain/`) and says so.
+- **OpenCode** (2.x): no transcript file; every session is in one SQLite database,
+  `$XDG_DATA_HOME/opencode/opencode.db` (else `~/.local/share/opencode/opencode.db`;
+  `opencode debug paths db` prints it). The bridge opens it read-only and polls the
+  pane's session (its `session_message` rows, each the API's `Session.Message.Info`
+  without id and type, updated in place while it streams; `session_inbox` for messages
+  sent but not yet delivered). It needs herdr's integration (`herdr integration install opencode`),
+  which reports the `ses_…` id. OpenCode 1.x's JSON storage isn't read. A WSL pane's
+  database would be opened from Windows over `\\wsl.localhost`, which SQLite may refuse;
+  that case is untested. OpenCode's permission dialog puts its choices on one
+  row, picked by colour, which the dialog reader doesn't read yet: it shows as a card
+  with the screen's last lines, and you answer it in the terminal view.
+
+Approval cards come from reading the blocked pane's screen, so they work without any
+hooks. Your pick is sent as arrow keys and Enter, and the bridge reads the screen
+again first so it never answers a dialog that has changed.
+
+## Develop
+
+```sh
+bun install           # installs the pinned grove-bridge (v1.1.0) and test tools
+bun test              # web client, protocol contract and tooling tests
+bun run dev           # local mode with reload
+```
+
+The bridge daemon lives in [`JJRPF/grove-bridge`](https://github.com/JJRPF/grove-bridge) (pinned at `v1.1.0` in `package.json`), and the web app loads xterm.js 5.5.0 from jsDelivr.
+
+```
+web/
+  index.html, app.js, chat.js, epic.js, notify.js, style.css, sw.js, manifest.webmanifest
+  bridges.js       one WebSocket per bridge: ids made unique, messages merged and routed
+android/           Android: the native app (Kotlin, Jetpack Compose, app/) and the legacy web shell (Java, MainActivity)
+.github/workflows/
+  android-release.yml   builds the APK and publishes it as a release
+  test.yml              runs the tests on every PR and push to main
+scripts/
+  latency.ts       keystroke-to-frame timing on a real pane
+  statusline.ts    Claude Code status line helper (plan limits, context window)
+  windows/         Windows logon scheduled task installer
+test/
+  fake-herdr.ts    stand-in herdr socket and CLI
+  fake-herdr-cli.ts  the stand-in observe CLI, compiled with bun build --compile
+  fake-relay.ts    stand-in WSL relay for multi-herdr e2e tests
+  bridges.test.ts  the app's connection layer against fake bridges
+  cdp.test.ts      headless Chromium launcher checks
+  edge-release.test.ts  edge release naming and retention checks
+  protocol.test.ts checks web/ and live mobile extension against pinned grove-bridge protocol/v1
+  e2e/run.ts       browser tests: the real app in headless Chromium over CDP
+```
+
+## Tests
+
+GitHub Actions runs these on every pull request and every push to main
+(`.github/workflows/test.yml`), and a PR shows the result as a check:
+
+| Runner  | Runs |
+|---------|------|
+| Linux   | `bun test`, `bun run typecheck`, `bun run e2e` |
+| Linux   | Android: `gradle -p android testDebugUnitTest assembleDebug`, and the edge build |
+| Windows | `bun test` |
+
+The same, on your machine:
+
+```sh
+bun install
+bun test              # unit and bridge tests
+bun run typecheck     # tsc --noEmit
+bun run e2e           # browser tests; set CHROME=/path/to/chrome if it isn't found
+```
+
+The browser tests start Chrome with `--password-store=basic`: on a Linux desktop
+whose keyring never answers (a locked one, or a session over SSH), Chrome otherwise
+waits on it before its first request and every page load hangs. A DevTools call
+Chrome doesn't answer fails its check after 30 seconds, and a run that is stopped
+(Ctrl+C, a timeout) takes its Chrome with it.
+
+The Android tests need an x86-64 machine (the Android build tools' `aapt2` is
+x86-64 only on Linux); on an arm64 one, CI's Android job runs them.
+
+`bun run e2e [dir]` saves screenshots to `dir` (default `test/e2e/shots`), including
+one for each failed check. On GitHub, a failed run keeps them as the
+`e2e-screenshots` artifact on the run's page.
+
+## Next
+
+What's planned lives in the [open issues](https://github.com/bareridge/grove-mobile/issues),
+such as [multiple groves (#7)](https://github.com/bareridge/grove-mobile/issues/7).
