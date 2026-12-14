@@ -437,6 +437,12 @@ Each bridge answers for its own machine (`usage.summary`, in grove-bridge's [bri
 
 ## Android app
 
+### Servers and previews (native app)
+
+**Servers: preview a dev server** on a worktree's sheet lists the ports that worktree's processes listen on (`preview.list`: the process's name and script, like `node vite`, never its arguments). Tap one, then **Open here** to see the page in the app's own browser (hot reload works) or **In browser** for the system's. The page is the dev server's own, shown through the bridge's preview listener behind your Tailscale login; one preview at a time per browser, opening another replaces it.
+
+Nothing changes for a machine that hasn't turned it on: the bridge needs `GM_PREVIEW=1` and `tailscale serve --bg --https=8443 http://127.0.0.1:7342` (grove-bridge's [Previews](https://github.com/JJRPF/grove-bridge/blob/quick-Canopy/docs/bridge-protocol.md#previews)); otherwise the page says previews aren't on for that machine. The bridge sends the address when it knows it; if not, the app uses the bridge's host on the preview's https port.
+
 ### Pairing a phone
 
 The bridge shows its own `https://<machine>.<tailnet>.ts.net` address as a QR code when it starts, and again whenever you run `bun run pair` on its machine. In the native app tap **+**, then **Scan QR**, and point the camera at it: the bridge is added, one scan per machine. The code holds only the address (the one `tailscale serve` gives the machine), never a secret, because who gets in is Tailscale's business: the phone must be on the tailnet, and `GM_ALLOW_USERS` still decides which logins are let in. If `tailscale serve` isn't set up yet, `bun run pair` says to run `tailscale serve --bg 7341`. `GM_PUBLIC_URL` gives the address by hand when `tailscale` can't be asked.
