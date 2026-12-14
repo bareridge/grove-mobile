@@ -55,7 +55,12 @@ data class Row(
     val dirty: Int = 0,
     val base: String = "",
     val removing: Boolean = false,
+    /** grove's per-agent permission modes for this worktree (`modes`); empty when this grove doesn't send them. */
+    val modes: List<AgentMode> = emptyList(),
 )
+
+/** One entry of a row's `modes`: [agent] kind, its [mode] now, and what [native] setting it maps to and [from] where it was read. */
+data class AgentMode(val agent: String, val mode: String, val native: String = "", val from: String = "")
 
 /** My open PR waiting on reviewers (the row's `nudge`). */
 data class Nudge(val number: Int, val reviewers: List<String>, val review: String, val waitingDays: Int)
@@ -107,6 +112,7 @@ private fun row(o: JSONObject) = Row(
     epic = o.str("epic"), epicBranch = o.bool("epicBranch"),
     branch = o.str("branch"), path = o.str("path"), agentTop = o.str("agentTop"), agentText = o.str("agent"), ticketStatus = o.str("ticketStatus"),
     ticketUrl = o.str("ticketUrl"), ahead = o.int("ahead"), behind = o.int("behind"), dirty = o.int("dirty"), base = o.str("base"), removing = o.bool("removing"),
+    modes = o.optJSONArray("modes").mapObjects { AgentMode(it.str("agent"), it.str("mode"), it.str("native"), it.str("from")) }.filter { it.mode.isNotEmpty() },
 )
 
 /** One text frame from the bridge, or null for anything this version doesn't use. */

@@ -78,6 +78,7 @@ fun ConfirmDialog(title: String, body: String, yes: String, danger: Boolean = fa
 fun RowSheet(client: BridgeClient, r: Row, panes: List<Pane>, groveName: String?, epicsOn: Boolean, onOpenPane: (Pane) -> Unit, onEpic: () -> Unit, onClose: () -> Unit,
     handoffOn: Boolean = false, onContinue: () -> Unit = {}, secrets: SecretsController? = null) {
     var confirm by remember { mutableStateOf<RowAction?>(null) }
+    var picking by remember { mutableStateOf<RowActionKind?>(null) }
     val uri = LocalUriHandler.current
     val mine = panesOf(r, panes)
     val urgent = urgentPane(mine)
@@ -89,6 +90,7 @@ fun RowSheet(client: BridgeClient, r: Row, panes: List<Pane>, groveName: String?
         val id = client.newId()
         val ok = when (a.kind) {
             RowActionKind.Finish -> urgent != null && client.send(GroveDo.finish(id, urgent.id))
+            RowActionKind.SwitchAgent, RowActionKind.Mode -> false // sent by the dialogs below, which know what was picked
             RowActionKind.Park -> client.act(id, "close", subject(r), GroveDo.worktree(id, "close", r.grove, r.repo, r.folder))
             RowActionKind.Open -> client.act(id, "open", subject(r), GroveDo.worktree(id, "open", r.grove, r.repo, r.folder))
             RowActionKind.Stop -> client.act(id, "stop", subject(r), GroveDo.worktree(id, "stop", r.grove, r.repo, r.folder))
@@ -99,6 +101,19 @@ fun RowSheet(client: BridgeClient, r: Row, panes: List<Pane>, groveName: String?
         onClose()
     }
 
+    when (picking) {
+        RowActionKind.SwitchAgent -> SwitchAgentDialog(r.folder, modeOf(r, urgent?.agent.orEmpty())?.agent ?: urgent?.agent.orEmpty(), onNo = { picking = null }) { agent, model ->
+            val id = client.newId()
+            if (!client.act(id, "switch-agent", subject(r), GroveDo.switchAgent(id, r.grove, r.repo, r.folder, agent, model))) client.notOnline()
+            picking = null; onClose()
+        }
+        RowActionKind.Mode -> ModeDialog(r.folder, modeOf(r, urgent?.agent.orEmpty())?.mode.orEmpty(), onNo = { picking = null }) { mode ->
+            val id = client.newId()
+            if (!client.act(id, "mode", subject(r), GroveDo.mode(id, r.grove, r.repo, r.folder, mode))) client.notOnline()
+            picking = null; onClose()
+        }
+        else -> {}
+    }
     confirm?.let { a ->
         when (a.kind) {
             RowActionKind.Nudge -> TextPrompt("Nudge on #${r.nudge?.number}", r.nudge?.let(::nudgeDraft).orEmpty(), "Post comment", "Posts this as a comment on the PR, which notifies the reviewers.", onDone = { run(a, it) }, onClose = { confirm = null })
@@ -125,7 +140,8 @@ fun RowSheet(client: BridgeClient, r: Row, panes: List<Pane>, groveName: String?
             actions.forEach { a ->
                 // Finish, Remove and Nudge ask first (finish and remove change things, a nudge notifies people).
                 val asks = a.kind == RowActionKind.Finish || a.kind == RowActionKind.Remove || a.kind == RowActionKind.Nudge
-                add(Triple(a.label, a.danger) { if (asks) confirm = a else run(a) })
+                val picks = a.kind == RowActionKind.SwitchAgent || a.kind == RowActionKind.Mode
+                add(Triple(a.label, a.danger) { if (picks) picking = a.kind else if (asks) confirm = a else run(a) })
             }
             if (r.epic.isNotEmpty() && epicsOn) add(Triple("Epic ${r.epic}: its plan", false, onEpic))
             // Its tokens, cache hits and estimated cost, on every machine that ran it.
@@ -141,6 +157,46 @@ fun RowSheet(client: BridgeClient, r: Row, panes: List<Pane>, groveName: String?
         SheetMenu(items)
         PillButton("Close", onClose, Modifier.fillMaxWidth().padding(top = 12.dp))
     }
+}
+
+/** Switch agent: pick the other agent, optionally its model, then confirm. Sent as grove switch-agent, never forced. */
+@Composable
+private fun SwitchAgentDialog(folder: String, current: String, onNo: () -> Unit, onYes: (agent: String, model: String) -> Unit) {
+    val targets = switchTargets(current)
+    var agent by remember { mutableStateOf(targets.firstOrNull()?.id.orEmpty()) }
+    var model by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onNo, containerColor = Panel, shape = RoundedCornerShape(22.dp),
+        title = { Text("Switch agent of $folder?", color = OnBg, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Choices(targets.map { it.id to it.label }, agent) { agent = it }
+                OutlinedTextField(model, { model = it }, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("Model (optional)") })
+                Text(switchAgentBody(folder, agent, model), color = Quiet, style = MaterialTheme.typography.bodySmall)
+            }
+        },
+        confirmButton = { TextButton(enabled = agent.isNotEmpty(), onClick = { onYes(agent, model.trim()) }) { Text("Switch", color = Accent, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold) } },
+        dismissButton = { TextButton(onClick = onNo) { Text("Cancel", color = Quiet) } },
+    )
+}
+
+/** Permission mode: the four modes, the current one marked; the safest-to-loosest order is grove's. */
+@Composable
+private fun ModeDialog(folder: String, current: String, onNo: () -> Unit, onYes: (mode: String) -> Unit) {
+    var mode by remember { mutableStateOf(current.takeIf { c -> PERMISSION_MODES.any { it.id == c } } ?: PERMISSION_MODES.first().id) }
+    val picked = PERMISSION_MODES.first { it.id == mode }
+    AlertDialog(
+        onDismissRequest = onNo, containerColor = Panel, shape = RoundedCornerShape(22.dp),
+        title = { Text("Permission mode of $folder", color = OnBg, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Choices(PERMISSION_MODES.map { it.id to (it.label + if (it.id == current) " (now)" else "") }, mode) { mode = it }
+                Text(modeBody(picked), color = if (picked.danger) Bad else Quiet, style = MaterialTheme.typography.bodySmall)
+            }
+        },
+        confirmButton = { TextButton(enabled = mode != current, onClick = { onYes(mode) }) { Text("Set ${picked.label.lowercase()}", color = if (picked.danger) Bad else Accent, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold) } },
+        dismissButton = { TextButton(onClick = onNo) { Text("Cancel", color = Quiet) } },
+    )
 }
 
 @Composable

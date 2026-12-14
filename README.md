@@ -435,6 +435,12 @@ Not in a linked group's page yet: open the bridge itself. The messages are in [t
 
 Each bridge answers for its own machine (`usage.summary`, in grove-bridge's [bridge protocol](https://github.com/JJRPF/grove-bridge/blob/quick-Canopy/docs/bridge-protocol.md#usage)) and the app adds the answers up: counts and costs are summed, rows with the same name (a day, agent, model, repo or `<repo>/<folder>`) are one row, and the cache hit rate is worked out from the sums. Plan limits belong to an account, so two machines signed in to the same one (the same windows) show one set of bars naming both. A machine that is offline, too old to report usage (it needs a grove-bridge with `usage.summary`, from the Canopy branch on) or whose read failed is listed under By machine with why, and isn't counted. Costs are estimates at the API's list prices, never a bill: a subscription isn't billed per token. Only agents that record token counts are counted (Claude Code, OpenCode; not agy), each machine lists its 50 busiest worktrees, and plan limits appear once Claude Code's status line has run on that machine (`bun scripts/install-statusline.ts` there, once).
 
+### Switch agent and permission mode (native app)
+
+A worktree's sheet has **Switch agent…** (Claude, OpenCode or Codex, and a model if you give one) and **Permission mode…** (ask, edits, auto or full), each after a confirmation, and the worktree's row shows its mode (for example `auto mode`). Both run grove's own `grove switch-agent` and `grove mode`, so grove's refusals (the agent is working, the pack doesn't offer that agent, a restart a platform can't do) come back as it printed them. Nothing is forced.
+
+They appear only on a grove that sends a worktree's `modes` on the board, so a grove without them looks exactly as before. The bridge messages (`switch-agent`, `mode`, and the rows' `modes`) are in grove-bridge `v1.2.0-edge.3` or newer, the pinned release; an older bridge doesn't send `modes`, so these stay hidden.
+
 ## Android app
 
 ### Pairing a phone
