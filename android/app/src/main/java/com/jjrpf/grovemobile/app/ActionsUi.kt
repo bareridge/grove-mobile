@@ -85,6 +85,7 @@ fun RowSheet(client: BridgeClient, r: Row, panes: List<Pane>, groveName: String?
     val naming = LocalAgents.current
     val actions = rowActions(r, urgent != null)
     val openUsage = LocalOpenUsage.current
+    val openPreview = LocalOpenPreview.current
 
     fun run(a: RowAction, text: String? = null) {
         val id = client.newId()
@@ -146,6 +147,8 @@ fun RowSheet(client: BridgeClient, r: Row, panes: List<Pane>, groveName: String?
             if (r.epic.isNotEmpty() && epicsOn) add(Triple("Epic ${r.epic}: its plan", false, onEpic))
             // Its tokens, cache hits and estimated cost, on every machine that ran it.
             openUsage?.let { open -> add(Triple("Usage: tokens and cost", false) { onClose(); open(UsageFocus(Usage.worktreeOf(r.repo, r.folder), r.folder)) }) }
+            // Its dev servers, and the page of one in the app: the bridge says which ports there are and whether it can show them.
+            if (r.kind != "review") openPreview?.let { open -> add(Triple("Servers: preview a dev server", false) { onClose(); open(PreviewFocus(client.bridge.id, r.grove, r.repo, r.folder)) }) }
             // Only where the row's grove says it has handoff (#48); grove checks the rest after the tap.
             if (handoffOn) add(Triple("Continue on another machine…", false, onContinue))
             // Its agent pinned to the top of the Grove page, like any other agent.

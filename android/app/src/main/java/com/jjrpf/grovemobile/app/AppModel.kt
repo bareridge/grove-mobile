@@ -184,6 +184,14 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         usageOpenFlow.value = focus
     }
 
+    private val previewOpenFlow = MutableStateFlow<PreviewFocus?>(null)
+    /** A worktree's Servers page, when it is open, and which worktree on which bridge. */
+    val previewOpen: StateFlow<PreviewFocus?> = previewOpenFlow
+
+    fun openPreview(focus: PreviewFocus?) {
+        previewOpenFlow.value = focus
+    }
+
     fun openSettings(open: Boolean) {
         settingsOpenFlow.value = open
     }

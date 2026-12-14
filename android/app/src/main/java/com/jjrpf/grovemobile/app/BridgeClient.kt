@@ -92,6 +92,13 @@ class BridgeClient(val bridge: Bridge, private val http: OkHttpClient, private v
     val usage: StateFlow<UsageState?> = usageFlow
     @Volatile private var usageId = ""
 
+    private val previewFlow = MutableStateFlow<PreviewState?>(null)
+    /** The Servers page's state for the worktree it last asked about (`preview.list`, `preview.open`), or null before it asked. */
+    val preview: StateFlow<PreviewState?> = previewFlow
+    @Volatile private var previewId = ""
+    /** What the pending `preview.open` was for: its port. */
+    @Volatile private var previewOpening: Int? = null
+
     private var job: Job? = null
     private var socket: WebSocket? = null
 
@@ -116,6 +123,7 @@ class BridgeClient(val bridge: Bridge, private val http: OkHttpClient, private v
                     override fun onMessage(webSocket: WebSocket, text: String) {
                         incomingFlow.tryEmit(text)
                         Usage.answerOf(text, usageId)?.let { usageId = ""; usageFlow.value = it; return }
+                        Preview.answerOf(text, previewId)?.let { onPreview(it); return }
                         chat.onMessage(text)
                         if (outbox?.onMessage(text) == true) return
                         val m = parseMessage(text)
@@ -158,6 +166,7 @@ class BridgeClient(val bridge: Bridge, private val http: OkHttpClient, private v
                 socket = ws
                 val why = try { ended.await() } finally { ws.cancel() }
                 connFlow.value = Conn.Offline(why)
+                if (previewFlow.value is PreviewState.Asking || previewId.isNotEmpty()) { previewId = ""; previewFlow.value = PreviewState.Missing("Offline: $why") }
                 if (usageFlow.value == UsageState.Asking) usageFlow.value = UsageState.Missing("Offline: $why")
                 secretsFlow.value = emptyList() // what was waiting can no longer be answered from here
                 outbox?.disconnected()
@@ -201,6 +210,47 @@ class BridgeClient(val bridge: Bridge, private val http: OkHttpClient, private v
         if (!send(Usage.summary(id, days, force))) {
             usageId = ""
             usageFlow.value = UsageState.Missing((connFlow.value as? Conn.Offline)?.why?.let { "Offline: $it" } ?: "Not connected yet.")
+        }
+    }
+
+    /** Asks which ports [r]'s worktree listens on; the answer (or why there is none) arrives as [preview]. */
+    fun askPreview(grove: String, repo: String, folder: String) {
+        val id = "preview-" + newId()
+        previewId = id
+        previewOpening = null
+        previewFlow.value = PreviewState.Asking
+        if (!send(Preview.list(id, grove, repo, folder))) failPreview()
+    }
+
+    /** Asks the bridge for a link to [port] of that worktree; it arrives in [preview]'s `link`. */
+    fun openPreview(grove: String, repo: String, folder: String, port: Int) {
+        val ports = (previewFlow.value as? PreviewState.Ports) ?: return
+        val id = "preview-" + newId()
+        previewId = id
+        previewOpening = port
+        previewFlow.value = ports.copy(opening = port, link = null, note = "")
+        if (!send(Preview.open(id, grove, repo, folder, port))) failPreview()
+    }
+
+    /** Takes a link off the bridge once the page is done with it (`preview.close`); it answers ok, which nothing waits for. */
+    fun closePreview(path: String) { send(Preview.close("preview-" + newId(), path)) }
+
+    private fun failPreview() {
+        previewId = ""
+        previewOpening = null
+        previewFlow.value = PreviewState.Missing((connFlow.value as? Conn.Offline)?.why?.let { "Offline: $it" } ?: "Not connected yet.")
+    }
+
+    private fun onPreview(a: Preview.Answer) {
+        val opening = previewOpening
+        previewId = ""
+        previewOpening = null
+        val was = previewFlow.value as? PreviewState.Ports
+        previewFlow.value = when (a) {
+            is Preview.Answer.Ports -> PreviewState.Ports(a.ports)
+            is Preview.Answer.Opened -> (was ?: PreviewState.Ports(emptyList())).copy(opening = null, link = a.link, note = "")
+            // A refusal to open keeps the list: the port may have gone, and the bridge says so.
+            is Preview.Answer.Failed -> if (opening != null && was != null) was.copy(opening = null, note = a.why) else PreviewState.Missing(a.why)
         }
     }
 
