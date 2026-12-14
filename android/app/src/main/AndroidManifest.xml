@@ -51,6 +51,19 @@
             </intent-filter>
         </service>
 
+        <!-- The home-screen widget (#76): agents needing you, working and done, per machine. Shown only if the person adds it. -->
+        <receiver
+            android:name=".app.OngoingWidget"
+            android:exported="false"
+            android:label="@string/widget_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/ongoing_widget_info" />
+        </receiver>
+
         <!-- Shares downloaded update APKs in cacheDir/updates/ with Android's package installer. -->
         <provider
             android:name="androidx.core.content.FileProvider"

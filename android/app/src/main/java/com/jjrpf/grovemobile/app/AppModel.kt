@@ -4,7 +4,15 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.jjrpf.grovemobile.BuildConfig
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import okhttp3.OkHttpClient
@@ -90,14 +98,35 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private var ongoingJob: Job? = null
+
+    /**
+     * While the app is open every bridge's panes are already arriving, so the ongoing notification and the widget are
+     * drawn from them (#76). With the app closed they move on each push (GroveMessagingService) and show when they were read.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
+    private fun watchOngoing() {
+        ongoingJob?.cancel()
+        ongoingJob = viewModelScope.launch {
+            bridgesFlow.flatMapLatest { list ->
+                if (list.isEmpty()) flowOf(emptyList<BridgePanes>() to list)
+                else combine(list.map { b -> client(b).session.map { v -> if (v != null && v.connected) BridgePanes(b, v.panes) else null } }) { it.filterNotNull() }.map { it to list }
+            }.combine(settingsFlow) { (read, list), settings -> Triple(read, list, settings) }.debounce(300).collect { (read, list, settings) ->
+                OngoingUi.refresh(getApplication(), read, { settings.hidden(it) }, list, settings.ongoing)
+            }
+        }
+    }
+
     fun start() {
         started = true
+        watchOngoing()
         bridgesFlow.value.forEach { client(it).start() }
         appUpdater.checkIfDue()
     }
 
     fun stop() {
         started = false
+        ongoingJob?.cancel()
         clients.values.forEach { it.stop() }
     }
 

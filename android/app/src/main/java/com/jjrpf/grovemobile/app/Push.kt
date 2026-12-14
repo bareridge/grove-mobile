@@ -84,6 +84,8 @@ class BridgeLink(private val bridge: Bridge, private val http: OkHttpClient) : L
     private var socket: WebSocket? = null
     private val opened = CompletableDeferred<Unit>()
     val notices = ArrayList<Notice>()
+    /** The panes the bridge reported on connecting, for the ongoing notification and the widget (#76). */
+    @Volatile var session: SessionView? = null
 
     suspend fun open(timeoutMs: Long = 8_000): Boolean {
         socket = http.newWebSocket(Request.Builder().url(BridgeAddress.wsUrl(bridge.url)).build(), object : WebSocketListener() {
@@ -92,6 +94,7 @@ class BridgeLink(private val bridge: Bridge, private val http: OkHttpClient) : L
                 val m = parseMessage(text) ?: return
                 if (calls.offer(m)) return
                 if (m is Msg.Notices) synchronized(notices) { notices += m.notices }
+                if (m is Msg.Session) session = m.view
             }
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) { calls.failAll("The connection to the bridge closed.") }
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
@@ -117,6 +120,13 @@ class BridgeLink(private val bridge: Bridge, private val http: OkHttpClient) : L
             kotlinx.coroutines.delay(100)
         }
         return synchronized(notices) { notices.toList() }
+    }
+
+    /** Waits up to [waitMs] for the bridge's panes; null if they didn't come (or herdr isn't reachable). */
+    suspend fun panes(waitMs: Long = 400): List<Pane>? {
+        val end = System.currentTimeMillis() + waitMs
+        while (session == null && System.currentTimeMillis() < end) kotlinx.coroutines.delay(100)
+        return session?.takeIf { it.connected }?.panes
     }
 
     fun close() { socket?.close(1000, null); socket?.cancel() }
@@ -209,8 +219,15 @@ class GroveMessagingService : FirebaseMessagingService() {
         // Firebase allows a data message about 10 seconds of work, and a high-priority one lifts Doze only that
         // long. So every bridge is asked at once (the push doesn't say which one sent it), each within 6 s to
         // connect and 2.5 s to answer, and whatever hasn't answered by then counts as not reached.
+        val read = java.util.concurrent.ConcurrentHashMap<String, List<Pane>>()
         val fetches = runBlocking(Dispatchers.IO) {
-            bridges.map { b -> async { withTimeoutOrNull(9_000) { fetch(b, store) } ?: WakeFetch(b.id, false, emptyList()) } }.awaitAll()
+            bridges.map { b -> async { withTimeoutOrNull(9_000) { fetch(b, store, read) } ?: WakeFetch(b.id, false, emptyList()) } }.awaitAll()
+        }
+        // The ongoing notification and the widget move with each push too, from the panes the same connection saw.
+        val settings = Settings.decode(getSharedPreferences("grove-native", 0).getString("settings", null))
+        val all = BridgeList.decode(getSharedPreferences("grove-native", 0).getString("bridges", null))
+        if (settings.ongoing || OngoingUi.hasWidgets(this)) {
+            OngoingUi.refresh(this, all.mapNotNull { b -> read[b.id]?.let { BridgePanes(b, it) } }, { settings.hidden(it) }, all, settings.ongoing)
         }
         val outcome = wakeOutcome(fetches, AppVisible.now)
         for ((id, got) in outcome.show) {
@@ -222,11 +239,13 @@ class GroveMessagingService : FirebaseMessagingService() {
         store.lastWake = wakeReport(received, fetches, outcome, System.currentTimeMillis())
     }
 
-    private suspend fun fetch(b: Bridge, store: PrefsPushStore): WakeFetch {
+    private suspend fun fetch(b: Bridge, store: PrefsPushStore, read: MutableMap<String, List<Pane>>): WakeFetch {
         val link = BridgeLink(b, Net.client)
         return try {
             if (!link.open(6_000)) WakeFetch(b.id, false, emptyList())
-            else WakeFetch(b.id, true, link.missed(watchSince(store.lastSeen(b.id), System.currentTimeMillis()), store.subId(b.id)))
+            else WakeFetch(b.id, true, link.missed(watchSince(store.lastSeen(b.id), System.currentTimeMillis()), store.subId(b.id))).also {
+                link.panes()?.let { panes -> read[b.id] = panes }
+            }
         } finally {
             link.close()
         }
