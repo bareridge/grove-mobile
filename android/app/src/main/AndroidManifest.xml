@@ -30,6 +30,20 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- A prompt link (docs/bridge-protocol.md, Share links): the app's own form, and the bridge's page.
+                 Opening one only shows a draft once its bridge has read it back; nothing is sent. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="grove-mobile" android:host="prompt" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="*" android:path="/share/prompt" />
+            </intent-filter>
         </activity>
 
         <!-- The legacy web shell around the bridge's web app: no icon of its own. The native app's

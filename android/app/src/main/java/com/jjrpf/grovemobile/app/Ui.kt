@@ -112,6 +112,9 @@ fun AppRoot(model: AppModel) {
                     start = StartWhere(bridges.map { model.client(it) }, { settings.hidden(it) }, { model.open(it) })) { model.open(null) }
             }
         }
+        // A prompt link opened on the phone shows over whatever is open.
+        val opened by model.prompt.collectAsState()
+        opened?.let { PromptLinkSheet(model, it) }
     } } }
 }
 
@@ -133,7 +136,9 @@ private fun BridgeRoot(model: AppModel, client: BridgeClient, notify: NotifyCont
     if (pane != null) {
         last = pane
         BackHandler { openId = null; terminal = false }
-        if (pane.chat && !terminal) ChatScreen(client, pane, onTerminal = { terminal = true }) { openId = null }
+        val draft by model.draft.collectAsState()
+        val mine = draft?.takeIf { it.bridge == client.bridge.id && it.pane == pane.id }
+        if (pane.chat && !terminal) ChatScreen(client, pane, onTerminal = { terminal = true }, draft = mine?.text.orEmpty(), onDraftUsed = model::draftUsed) { openId = null }
         else {
             val input by model.input.collectAsState()
             val key = InputPrefs.paneKey(client.bridge.id, pane.id)

@@ -76,7 +76,7 @@ import androidx.compose.ui.unit.sp
 /** A pane's conversation, the way the web app's chat draws it: the transcript, tool calls you can open, a dialog to answer, and a box to write in. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ChatScreen(client: BridgeClient, pane: Pane, onTerminal: () -> Unit, onBack: () -> Unit) {
+fun ChatScreen(client: BridgeClient, pane: Pane, onTerminal: () -> Unit, draft: String = "", onDraftUsed: () -> Unit = {}, onBack: () -> Unit) {
     val chat = client.chat
     val st by chat.state.collectAsState()
     androidx.compose.runtime.DisposableEffect(pane.id) { chat.open(pane.id, pane); onDispose { chat.close() } }
@@ -88,6 +88,13 @@ fun ChatScreen(client: BridgeClient, pane: Pane, onTerminal: () -> Unit, onBack:
     val working = pane.status == "working"
     val blocked = pane.status == "blocked"
     var text by rememberSaveable { mutableStateOf("") }
+    // A prompt link's draft goes in the box for the person to read and send; whatever they had written stays above it.
+    LaunchedEffect(draft) {
+        if (draft.isNotEmpty()) {
+            text = if (text.isBlank()) draft else text.trimEnd() + "\n\n" + draft
+            onDraftUsed()
+        }
+    }
     val list = rememberLazyListState()
     val backdrop = rememberBackdrop()
     var dockHeight by remember { mutableStateOf(0.dp) }

@@ -12,6 +12,12 @@ import java.io.File
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 
+/** A prompt link and the bridge it names on this phone (null: none it can ask). */
+data class OpenedPrompt(val ref: PromptRef, val bridge: Bridge?)
+
+/** A prompt for [pane] of [bridge], waiting to be put in its chat's box. */
+data class DraftFor(val bridge: String, val pane: String, val text: String)
+
 /** The bridges the phone knows and one live connection to each, kept while the app is on screen. */
 class AppModel(app: Application) : AndroidViewModel(app) {
     private val prefs = app.getSharedPreferences("grove-native", 0)
@@ -176,6 +182,35 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     fun paneOpened() {
         paneToOpenFlow.value = null
+    }
+
+    private val promptFlow = MutableStateFlow<OpenedPrompt?>(null)
+    /** The prompt link the phone was opened with, until its sheet is closed. */
+    val prompt: StateFlow<OpenedPrompt?> = promptFlow
+    private val draftFlow = MutableStateFlow<DraftFor?>(null)
+    /** A prompt waiting to be put in a chat's box (never sent), until that chat has taken it. */
+    val draft: StateFlow<DraftFor?> = draftFlow
+
+    /** A link was opened (`grove-mobile://prompt?...`, or the bridge's `/share/prompt` page); anything else is ignored. The bridge reads it back before anything shows. */
+    fun openPromptLink(link: String?) {
+        val ref = Share.promptRef(link) ?: return
+        promptFlow.value = OpenedPrompt(ref, Share.bridgeFor(bridgesFlow.value, ref))
+    }
+
+    fun closePrompt() {
+        promptFlow.value = null
+    }
+
+    /** Opens [pane]'s chat on [bridge] with [text] in its box, for the person to read and send. */
+    fun openWithDraft(bridge: String, pane: String, text: String) {
+        draftFlow.value = DraftFor(bridge, pane, text)
+        usageOpenFlow.value = null
+        promptFlow.value = null
+        openFromNotification(bridge, pane)
+    }
+
+    fun draftUsed() {
+        draftFlow.value = null
     }
 
     private val usageOpenFlow = MutableStateFlow<UsageFocus?>(null)
