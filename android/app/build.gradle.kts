@@ -26,7 +26,7 @@ if (requireSigning || keystorePath != null) {
 // one: its id ends in .edge, it is called "Grove Edge", and src/channel/edge/res holds what differs.
 val channel: String = System.getenv("GM_CHANNEL")?.takeIf { it.isNotBlank() } ?: "stable"
 require(channel == "stable" || channel == "edge") { "GM_CHANNEL must be stable or edge, not '$channel'" }
-val releaseRepo: String = System.getenv("GM_RELEASE_REPO")?.takeIf { it.isNotBlank() } ?: "JJRPF/grove-mobile"
+val releaseRepo: String = System.getenv("GM_RELEASE_REPO")?.takeIf { it.isNotBlank() } ?: "bareridge/grove-mobile"
 val appId = "com.jjrpf.grovemobile" + if (channel == "edge") ".edge" else ""
 
 // Push needs the person's own Firebase project: its google-services.json stays out of the repo
