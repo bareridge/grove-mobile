@@ -4,6 +4,7 @@ import android.Manifest
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -43,7 +44,7 @@ internal const val NO_PUSH_TITLE = "This build of the app has no push compiled i
 internal const val NO_PUSH_BODY = "Notifications with the app closed can't work in it, whatever the bridge does. You still see updates here while the app is open. " +
     "A build needs the Firebase file google-services.json (in CI, the GOOGLE_SERVICES_JSON_BASE64 secret): see the README's Android push."
 
-private val KIND_LABELS = listOf("waiting" to "An agent waits on you", "finished" to "An agent finished", "pr" to "My PRs change", "review" to "Review requests")
+private val KIND_LABELS = listOf("waiting" to "An agent waits on you", "finished" to "An agent finished", "pr" to "My PRs change", "review" to "Review requests", "agent" to "Agent messages")
 
 /** Notices that came while the app is open (`notices.watch`), so they show without Firebase. */
 @Composable
@@ -54,6 +55,41 @@ fun RecentNotices(notices: List<Notice>) {
                 Column(Modifier.padding(12.dp)) {
                     Text(n.title, fontWeight = FontWeight.SemiBold)
                     if (n.body.isNotEmpty()) Text(n.body, color = Quiet, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+    }
+}
+
+/**
+ * What agents and scripts told the user (`grove notify`): the bridge's own history, newest first. A tap opens the
+ * sender's chat, else the link; Mute silences that worktree's messages on this device (the bridge applies it).
+ */
+@Composable
+fun AgentMessagesCard(controller: NotifyController, online: Boolean, panes: List<Pane>, onOpenPane: (Pane) -> Unit, openUrl: (String) -> Unit) {
+    val ui by controller.ui.collectAsState()
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(online) { if (online) controller.loadMessages() }
+    // Nothing to draw until the bridge has said there is something: a bridge without agent messages shows no card.
+    if (ui.messages.isEmpty()) return
+    val prefs = ui.subscription?.prefs
+    val several = ui.messages.map { it.machine }.filter { it.isNotEmpty() }.toSet().size > 1
+    val now = System.currentTimeMillis()
+    GroupHeader("Agent messages")
+    GroupCard {
+        ui.messages.take(20).forEachIndexed { i, n ->
+            if (i > 0) RowDivider(16.dp)
+            val pane = n.pane?.let { id -> panes.firstOrNull { it.id == id } }
+            val link = n.url?.takeIf { it.startsWith("https://") }
+            Column(Modifier.fillMaxWidth().then(if (pane != null || link != null) Modifier.clickable { if (pane != null) onOpenPane(pane) else openUrl(link!!) } else Modifier).padding(horizontal = 16.dp, vertical = 10.dp)) {
+                Text((if (n.priority == "urgent" || n.priority == "high") "${n.priority.uppercase()} · " else "") + n.title, fontWeight = FontWeight.SemiBold)
+                if (n.body.isNotEmpty()) Text(n.body, color = Quiet, style = MaterialTheme.typography.bodySmall, maxLines = 4)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text((agentSource(n, several).takeIf { it.isNotEmpty() }?.plus(" · ") ?: "") + agoText(n.at, now), Modifier.weight(1f), color = Quiet, style = MaterialTheme.typography.bodySmall)
+                    if (prefs != null && n.worktree.isNotEmpty()) {
+                        val on = prefs.worktreeOn(n.worktree)
+                        TextButton(onClick = { scope.launch { controller.setWorktree(n.worktree, !on) } }, enabled = !ui.busy) { Text(if (on) "Mute" else "Unmute") }
+                    }
                 }
             }
         }
@@ -132,6 +168,12 @@ fun NotifyCard(controller: NotifyController, online: Boolean, groves: List<Grove
                         if (groves.size > 1) {
                             Text("From", color = Quiet, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp))
                             groves.forEach { g -> ToggleRow(g.name, sub.prefs.groveOn(g.id), !ui.busy) { scope.launch { controller.setGrove(g.id, it) } } }
+                        }
+                        // Agent messages, per worktree: only worktrees that have sent one (or are muted already) are offered.
+                        val worktrees = muteChoices(ui.messages, sub.prefs)
+                        if (worktrees.isNotEmpty()) {
+                            Text("Agent messages from", color = Quiet, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp))
+                            worktrees.forEach { w -> ToggleRow(w, sub.prefs.worktreeOn(w), !ui.busy) { scope.launch { controller.setWorktree(w, it) } } }
                         }
                         QuietHoursRows(sub.prefs.quietHours, !ui.busy) { scope.launch { controller.setQuietHours(it) } }
                         ToggleRow("Quiet (nothing for now)", sub.prefs.quiet, !ui.busy) { scope.launch { controller.setQuiet(it) } }

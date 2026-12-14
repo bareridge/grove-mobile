@@ -53,12 +53,13 @@ data class Settings(
         /** The notice kinds the bridge knows (`Prefs.kinds`), with the words a person reads. */
         val LAYOUTS = listOf("one", "two", "three")
         val HAPTIC_LEVELS = listOf("off", "light", "medium", "strong")
-        val NOTICE_KINDS = listOf("waiting", "finished", "pr", "review")
+        val NOTICE_KINDS = listOf("waiting", "finished", "pr", "review", "agent")
         fun kindLabel(kind: String) = when (kind) {
             "waiting" -> "An agent is waiting on me"
             "finished" -> "An agent finished"
             "pr" -> "My pull requests change"
             "review" -> "Someone asks me to review"
+            "agent" -> "Agent messages (grove notify)"
             else -> kind
         }
 

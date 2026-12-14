@@ -371,10 +371,22 @@ The phone tells you about the moments that need you, with the app closed:
 - **An agent is waiting on you** (its pane went blocked) or **has finished** (working, then done or idle).
 - **A PR of yours changed**: approved, changes requested, checks failing, merged.
 - **A PR asks for your review**.
+- **An agent or script tells you something** (`grove notify "Tests pass" "42 of 42" --priority high`), see [Agent messages](#agent-messages).
 
 Tapping one opens that agent's pane, or the PR. Several at once arrive as one ("3 updates") that opens the app. With more than one grove, each says which grove ("WSL · Waiting on you: ...").
 
 **Turn it on** in Settings → Notifications on this device, then **Send a test notification**. Each device has its own switches: one per kind, which groves it hears from, quiet hours (on the device's own clock), and Quiet (nothing for now). The bridge applies them, so a muted grove or a notice in quiet hours is never sent to that device; the native app sets groves and quiet hours today, the web app kinds and Quiet.
+
+### Agent messages
+
+What an agent or script sends with `grove notify` arrives as its own kind of notice, `agent`, through the bridge's push (no other account or service). In the native Android app:
+
+- **Its own channels, by priority.** Android fixes how loudly a channel shows, so there is one per priority, in an "Agent messages" group in the phone's notification settings: `low` is silent (in the shade, no sound), `default` is a normal notification, `high` pops up, `urgent` pops up and vibrates. A sender that gives no priority, or one this app doesn't know, gets `default`. You can change any channel in the phone's settings. They are made the first time the app posts a notification and never replace "Waiting on you" or "Grove updates".
+- **A tap opens the sender's chat**, else the message's link (https only), else the app on that bridge. A newer message with the same tag from the same worktree replaces the older one.
+- **An Agent messages list** on the bridge's Grove page: the last 50 of what the bridge keeps (7 days, up to 200), newest first, with the worktree, agent and how long ago (the machine too, with more than one). Tap one to open its chat or link. It appears only once the bridge has some; a bridge from before agent messages shows nothing and nothing else changes.
+- **Mute per worktree.** **Mute** on a message, or the worktree's switch under Notifications ("Agent messages from"), silences that worktree's messages on this device; the bridge applies it (`prefs.worktrees`), so nothing is sent to the phone. Only a worktree that has sent a message, or one already muted, is offered. "Agent messages" is also a switch of its own among the kinds, and quiet hours, Quiet and the grove switches apply to these like to every notice.
+
+The web app's service worker already shows the bridge's push for them; the list, channels and mute are native-only so far.
 
 **What each way of running the app gets:**
 

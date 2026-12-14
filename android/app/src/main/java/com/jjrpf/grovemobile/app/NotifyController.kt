@@ -31,6 +31,9 @@ data class NotifyUi(
     val bridgeCanPush: Boolean = false,
     val subscription: Subscription? = null,
     val busy: Boolean = false,
+    /** The agent messages the bridge keeps (`notices.history`), newest first. Empty until [NotifyController.loadMessages] answers. */
+    val messages: List<Notice> = emptyList(),
+    val messagesLoaded: Boolean = false,
     /** The last thing that went wrong, or a short confirmation, in words for a person. */
     val message: String? = null,
 )
@@ -94,6 +97,20 @@ class NotifyController(private val bridgeId: String, private val link: Link, pri
         val sub = state.value.subscription ?: return@guarded
         val reply = link.call("notify.prefs", JSONObject().put("sub", sub.id).put("prefs", change(sub.prefs).toJson()))
         update { copy(subscription = reply.notify?.subscription ?: sub.copy(prefs = change(sub.prefs)), message = null) }
+    }
+
+    /** An agent's worktree (`<repo>/<folder>`) muted or heard again: its messages stop or start arriving on this device. */
+    suspend fun setWorktree(worktree: String, on: Boolean) = setPrefs { it.withWorktree(worktree, on) }
+
+    /** The agent messages the bridge kept (7 days, up to 200), for the Agent messages list. Needs no subscription: it reads the bridge's history. */
+    suspend fun loadMessages() {
+        try {
+            val got = link.call("notices.history", JSONObject().put("kind", "agent").put("limit", 50)).notices
+            update { copy(messages = got.filter { it.kind == "agent" }.sortedByDescending { it.at }, messagesLoaded = true) }
+        } catch (e: BridgeError) {
+            // A bridge from before agent messages doesn't know the request: no list, and nothing else is affected.
+            update { copy(messages = emptyList(), messagesLoaded = true) }
+        }
     }
 
     suspend fun test() = guarded {
