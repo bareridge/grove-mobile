@@ -11,7 +11,7 @@ The bridge's WebSocket and HTTP protocol, the contract any app is built against:
 
 It is three small pieces:
 
-- **grove-bridge** (standalone package [`JJRPF/grove-bridge`](https://github.com/JJRPF/grove-bridge), pinned at `v1.2.0-edge.1` in `package.json`): a Bun server on your machine. It talks to herdr's socket API and streams panes with `herdr terminal session observe`.
+- **grove-bridge** (standalone package [`JJRPF/grove-bridge`](https://github.com/JJRPF/grove-bridge), pinned at `v1.2.0-edge.3` in `package.json`): a Bun server on your machine. It talks to herdr's socket API and streams panes with `herdr terminal session observe`.
 - **android/**: the app, a native Android app (Kotlin, Jetpack Compose). Its download is `grove-mobile-<version>.apk` on Releases.
 - **web/**: the legacy web app (PWA). It is off unless a bridge is told to serve it (`bun run start:web`, or `GM_WEB_ROOT`), and is kept only as a fallback: the Android app's **Add a bridge** dialog can open a bridge as the web app (**Open as web app (legacy)**). It will be removed.
 
@@ -427,6 +427,17 @@ An agent that needs an API key or password asks the bridge's `secrets` extension
 
 An agent can also ask for a value **you type or paste** (`grove secret run --env NAME -- <command>`), for example from your password manager's app on the same phone. Its card says **Secret needed**, with the variable, the agent's reason and the request's **fingerprint**: send only if it matches the one the agent printed in its terminal. Type or paste into the field (hidden, no suggestions, the keyboard told not to learn from it, the screen kept out of screenshots and recents while it shows; **Show** reveals it) and tap **Send**: the phone asks for your fingerprint (or screen lock), seals the value to that one process's key (X25519, HKDF-SHA256, AES-256-GCM: `grove-input-v1`, in grove-bridge's protocol), signs the request with the same Keystore key as an approval, clears the field and sends **ciphertext only**. The bridge relays it without being able to read it; nothing stores the value, and "Recent requests" shows the variable's name and "sent", never the value. **Deny** needs no fingerprint. It needs a bridge with typed input (grove-bridge `v1.2.0-edge.2` or newer, the pinned release; `secrets.pending` kind `input`); an older bridge only sends 1Password requests. What it does not protect against: a process of the same user on the bridge's machine, which could read the command's environment. The value does pass through the phone's memory as text while you type (a JVM string can't be wiped); it is dropped on Send, Deny or leaving the card, and never saved in the app's state.
 
+#### The Grove vault (remember a secret)
+
+A secret you type can be **remembered** in a sealed [OpenBao](https://openbao.org) vault on the bridge's machine, and read back for an agent later, each time only by your approval. It needs a bridge with the vault turned on (`GM_VAULT=on`, grove-bridge `v1.2.0-edge.3` or newer, the pinned release) and this phone paired. A bridge without it shows none of this.
+
+- **Set up** (Settings → Secrets → **Grove vault** → **Set up the vault**): the bridge makes the vault's one key and hands it back sealed to a one-time key of this phone. The phone keeps it **wrapped under a Keystore key that needs a fingerprint or face for every use** (strong biometrics only, no screen-lock fallback, no "recently unlocked" window; it is locked for good if the enrolled biometrics change), and shows it **once** to save as the backup: **Copy** (marked sensitive, cleared when you close the dialog) or **Send to 1Password** (the system share sheet). The bridge never keeps the key, and the screen can't be captured while it shows.
+- **Remember a secret:** on the **Secret needed** card, **Remember in Grove vault** (off unless you tick it, for that one secret). On Send the phone asks for your fingerprint to open its key, seals the key and the value to the request's one-time key (`grove-vault-v1`: X25519, HKDF-SHA256, AES-256-GCM), signs the request with the same device key as an approval, and the bridge unseals, stores under `grove/<name>` and seals again. If remembering fails, **nothing is sent** to the agent and the card says how to send without it.
+- **An agent reads a stored secret:** a card **Stored secret requested** with **Approve** (a fingerprint to open the key, one to sign) and **Deny** (none). Approving unseals the vault for that one read; the value goes to the asking process only.
+- **Remembered secrets** (names only) and **Forget** are in the same Settings section, each a fingerprint approval.
+- **If the key is lost** (a new phone, or new fingerprints locked it), the section offers **Restore the key**: paste the backup from 1Password; the vault is asked to list its names with it, so a wrong key keeps nothing. **Remove the key from this phone** deletes only this phone's copy.
+- It needs Android 13+ like approving does (an older phone says so). What no test covers: a real Keystore wrap and a real fingerprint. The value passes through the phone's memory as text while you type (as for typed input); the vault key is wiped from byte arrays after each use, though a JVM string made from the backup text can't be.
+
 Not in a linked group's page yet: open the bridge itself. The messages are in [the bridge protocol](docs/bridge-protocol.md) (`secrets.*`, from grove-bridge's Secrets section).
 
 ### Usage across machines (native app)
@@ -627,12 +638,12 @@ again first so it never answers a dialog that has changed.
 ## Develop
 
 ```sh
-bun install           # installs the pinned grove-bridge (v1.2.0-edge.1) and test tools
+bun install           # installs the pinned grove-bridge (v1.2.0-edge.3) and test tools
 bun test              # web client, protocol contract and tooling tests
 bun run dev           # local mode with reload
 ```
 
-The bridge daemon lives in [`JJRPF/grove-bridge`](https://github.com/JJRPF/grove-bridge) (pinned at `v1.2.0-edge.1` in `package.json`), and the web app loads xterm.js 5.5.0 from jsDelivr.
+The bridge daemon lives in [`JJRPF/grove-bridge`](https://github.com/JJRPF/grove-bridge) (pinned at `v1.2.0-edge.3` in `package.json`), and the web app loads xterm.js 5.5.0 from jsDelivr.
 
 ```
 web/

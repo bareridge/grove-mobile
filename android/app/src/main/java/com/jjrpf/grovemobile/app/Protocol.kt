@@ -77,6 +77,12 @@ sealed class Msg {
     data class Update(val result: UpdateResult) : Msg()
     data class Version(val version: String) : Msg()
     data class SecretsPending(val requests: List<PendingSecret>) : Msg()
+    /** `vault.status`: whether the vault's binary is there and whether the vault was set up here. Answers a request, by `id`. */
+    data class VaultStatus(val id: Int?, val installed: Boolean, val setup: Boolean) : Msg()
+    /** `vault.requested`: the request a phone opened (null when the bridge's one didn't hold what is needed to answer it). */
+    data class VaultRequested(val id: Int?, val request: PendingSecret?) : Msg()
+    /** `vault.result`: how an unseal ended. A value never comes here; a `setup` brings the new key, sealed. */
+    data class VaultResult(val id: Int?, val request: String, val op: String, val ok: Boolean, val name: String, val names: List<String>, val key: String, val error: String) : Msg()
 }
 
 private fun JSONObject.str(k: String): String = if (isNull(k)) "" else optString(k, "")
@@ -109,6 +115,8 @@ private fun row(o: JSONObject) = Row(
     ticketUrl = o.str("ticketUrl"), ahead = o.int("ahead"), behind = o.int("behind"), dirty = o.int("dirty"), base = o.str("base"), removing = o.bool("removing"),
 )
 
+private fun callId(m: JSONObject): Int? = if (m.isNull("id")) null else m.optInt("id")
+
 /** One text frame from the bridge, or null for anything this version doesn't use. */
 fun parseMessage(text: String): Msg? {
     val m = try { JSONObject(text) } catch (e: Exception) { return null }
@@ -136,6 +144,10 @@ fun parseMessage(text: String): Msg? {
         "notices" -> Msg.Notices(m.optJSONArray("notices").mapObjects { it }.mapNotNull(::parseNotice))
         "update" -> Msg.Update(describeUpdate(m.bool("updated"), m.str("reason"), m.str("version"), m.str("from"), m.str("to"), m.bool("restart"), m.str("channel")))
         "secrets.pending" -> Msg.SecretsPending(parsePendingSecrets(m))
+        "vault.status" -> Msg.VaultStatus(callId(m), m.bool("installed"), m.bool("setup"))
+        "vault.requested" -> Msg.VaultRequested(callId(m), m.obj("request")?.let(::parsePendingSecret))
+        "vault.result" -> Msg.VaultResult(callId(m), m.str("request"), m.str("op"), m.bool("ok"), m.str("name"),
+            m.optJSONArray("names")?.let { a -> (0 until a.length()).map { a.optString(it) }.filter { it.isNotEmpty() } } ?: emptyList(), m.str("key"), m.str("error"))
         "version" -> m.str("version").takeIf { it.isNotEmpty() }?.let { Msg.Version(it) }
         else -> null
     }

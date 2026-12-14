@@ -19,6 +19,9 @@ import javax.crypto.spec.SecretKeySpec
 
 const val INPUT_VERSION = "grove-input-v1"
 
+/** The vault's seal: the same shape under its own label, so a ciphertext of one can never be taken for the other. */
+const val VAULT_VERSION = "grove-vault-v1"
+
 /** The longest value (bytes) the bridge accepts. */
 const val MAX_INPUT_BYTES = 4096
 
@@ -46,9 +49,9 @@ internal fun sha256(bytes: ByteArray): ByteArray = MessageDigest.getInstance("SH
 
 internal fun hex(bytes: ByteArray): String = bytes.joinToString("") { "%02x".format(it) }
 
-/** The key an input is sealed under: shared with the asker's key, bound to this request. */
-internal fun inputKey(shared: ByteArray, epk: ByteArray, pubkey: ByteArray, requestId: String): ByteArray =
-    hkdf32(shared, epk + pubkey, "$INPUT_VERSION\n$requestId".toByteArray(Charsets.UTF_8))
+/** The key a value is sealed under: shared with the asker's key, bound to this request (and to [label], which kind of seal it is). */
+internal fun inputKey(shared: ByteArray, epk: ByteArray, pubkey: ByteArray, requestId: String, label: String = INPUT_VERSION): ByteArray =
+    hkdf32(shared, epk + pubkey, "$label\n$requestId".toByteArray(Charsets.UTF_8))
 
 /** The raw 32 bytes of a base64 X25519 public key, or null when it isn't one. */
 fun rawRequesterKey(b64: String): ByteArray? {
@@ -67,12 +70,49 @@ fun inputFingerprint(raw: ByteArray): String =
  */
 fun sealInput(
     value: ByteArray, pubkey: ByteArray, requestId: String, nonce: String,
-    ephemeral: ByteArray = ByteArray(32).also { SecureRandom().nextBytes(it) },
-    iv: ByteArray = ByteArray(12).also { SecureRandom().nextBytes(it) },
-): ByteArray {
+    ephemeral: ByteArray = randomBytes(32),
+    iv: ByteArray = randomBytes(12),
+): ByteArray = sealWith(INPUT_VERSION, value, pubkey, requestId, nonce, ephemeral, iv)
+
+/** The same, for the vault ("grove-vault-v1"): the unseal key or a value to remember, sealed to the request's one-time [vaultKey]. */
+fun sealVault(
+    value: ByteArray, vaultKey: ByteArray, requestId: String, nonce: String,
+    ephemeral: ByteArray = randomBytes(32),
+    iv: ByteArray = randomBytes(12),
+): ByteArray = sealWith(VAULT_VERSION, value, vaultKey, requestId, nonce, ephemeral, iv)
+
+/**
+ * Opens a vault seal made to the public key [publicRaw] whose private half is [privateRaw]: what the
+ * bridge sends back at setup (sealed to the one-time key this phone gave). Null when it isn't this
+ * request's, or was altered. The same derivation the bridge uses to open what the phone sealed.
+ */
+fun openVault(sealed: ByteArray, privateRaw: ByteArray, publicRaw: ByteArray, requestId: String, nonce: String): ByteArray? {
+    if (sealed.size < 32 + 12 + 16) return null
+    return try {
+        val epk = sealed.copyOfRange(0, 32)
+        val iv = sealed.copyOfRange(32, 44)
+        val key = inputKey(x25519(privateRaw, epk), epk, publicRaw, requestId, VAULT_VERSION)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(128, iv))
+        cipher.updateAAD("$requestId\n$nonce".toByteArray(Charsets.UTF_8))
+        cipher.doFinal(sealed, 44, sealed.size - 44)
+    } catch (e: Exception) {
+        null
+    }
+}
+
+/** A fresh X25519 key pair as raw bytes: (private, public). */
+fun newX25519(): Pair<ByteArray, ByteArray> {
+    val sk = randomBytes(32)
+    return sk to x25519(sk, BASE_POINT)
+}
+
+private fun randomBytes(n: Int): ByteArray = ByteArray(n).also { SecureRandom().nextBytes(it) }
+
+private fun sealWith(label: String, value: ByteArray, pubkey: ByteArray, requestId: String, nonce: String, ephemeral: ByteArray, iv: ByteArray): ByteArray {
     require(value.size <= MAX_INPUT_BYTES) { "That value is too long to send." }
     val epk = x25519(ephemeral, BASE_POINT)
-    val key = inputKey(x25519(ephemeral, pubkey), epk, pubkey, requestId)
+    val key = inputKey(x25519(ephemeral, pubkey), epk, pubkey, requestId, label)
     val cipher = Cipher.getInstance("AES/GCM/NoPadding")
     cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(128, iv))
     cipher.updateAAD("$requestId\n$nonce".toByteArray(Charsets.UTF_8))

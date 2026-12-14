@@ -1,0 +1,515 @@
+package com.jjrpf.grovemobile.app
+
+import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.util.Base64
+
+// The vault conversation with a fake bridge that plays the vault's side (it holds each request's one-time
+// key and opens what the phone sealed), a fake Keystore key and a fake device key. Every value is made up.
+// The seal is also checked byte for byte against vectors made by grove-bridge's own seal code.
+// What no test covers: a real Keystore wrap and a real fingerprint.
+
+private val b64e = Base64.getEncoder()
+private val b64d = Base64.getDecoder()
+
+private const val FAKE_UNSEAL_KEY = "fakeFakeFakeFakeFakeFakeFakeFakeFakeFake00=="
+
+private class FakeVaultBridge : Link {
+    val sent = ArrayList<Pair<String, JSONObject>>()
+    var installed = true
+    var setup = true
+    var noVault = false
+    var denyUnseal: String? = null
+    var names = mutableListOf("API_TOKEN")
+    /** What the bridge opened in the last unseal: what the phone sealed to it. */
+    var openedKey: String? = null
+    var openedValue: String? = null
+    var signatureOk = true
+    var wrongKey = false
+    var clock = 1_000_000L
+    var tamperFingerprint = false
+    var counter = 0
+    val requests = HashMap<String, Triple<PendingSecret, ByteArray, ByteArray>>()
+
+    fun newRequest(op: String, name: String): PendingSecret {
+        val (sk, pk) = newX25519()
+        val id = "req-${++counter}"
+        val fp = if (tamperFingerprint) "0000-0000-0000-0000" else inputFingerprint(pk)
+        val r = PendingSecret(id, "", "", "nonce-$id", clock + 300_000, "build-box", "", "", "", "vault", name, "", "", fp, op, b64e.encodeToString(pk))
+        requests[id] = Triple(r, sk, pk)
+        return r
+    }
+
+    override suspend fun call(type: String, fields: JSONObject): Msg.Ok {
+        sent += type to fields
+        return Msg.Ok(1, false)
+    }
+
+    override suspend fun ask(type: String, fields: JSONObject, timeoutMs: Long): Msg {
+        sent += type to fields
+        if (noVault) throw BridgeError("unknown message vault.status")
+        return when (type) {
+            "vault.status" -> Msg.VaultStatus(1, installed, setup)
+            "vault.request" -> Msg.VaultRequested(2, newRequest(fields.getString("op"), fields.optString("name", "")))
+            "vault.unseal" -> unseal(fields)
+            else -> throw BridgeError("unknown message $type")
+        }
+    }
+
+    private fun unseal(f: JSONObject): Msg {
+        denyUnseal?.let { return Msg.VaultResult(3, f.getString("request"), "", false, "", emptyList(), "", it) }
+        val (r, sk, pk) = requests[f.getString("request")] ?: throw BridgeError("That request isn't waiting.")
+        val key = if (f.has("key")) b64d.decode(f.getString("key")) else null
+        val value = if (f.has("value")) b64d.decode(f.getString("value")) else null
+        val recipient = f.optString("recipient", "")
+        // The signature text is what the bridge would rebuild from the request itself.
+        val expected = vaultText(r, key, value, recipient)
+        lastSigned = expected
+        if (!signatureOk) throw BridgeError("The signature doesn't match this request.")
+        openedKey = key?.let { openVault(it, sk, pk, r.id, r.nonce)?.toString(Charsets.UTF_8) }
+        openedValue = value?.let { openVault(it, sk, pk, r.id, r.nonce)?.toString(Charsets.UTF_8) }
+        if (key != null && openedKey == null) throw BridgeError("The key couldn't be opened.")
+        if (wrongKey) return Msg.VaultResult(3, r.id, r.op, false, "", emptyList(), "", "The vault wouldn't unseal with that key.")
+        return when (r.op) {
+            "setup" -> Msg.VaultResult(3, r.id, r.op, true, "", emptyList(), b64e.encodeToString(sealVault(FAKE_UNSEAL_KEY.toByteArray(), b64d.decode(recipient), r.id, r.nonce)), "")
+            "list" -> Msg.VaultResult(3, r.id, r.op, true, "", names.toList(), "", "")
+            "store" -> { names.add(r.name); Msg.VaultResult(3, r.id, r.op, true, r.name, emptyList(), "", "") }
+            "forget" -> { names.remove(r.name); Msg.VaultResult(3, r.id, r.op, true, r.name, emptyList(), "", "") }
+            else -> Msg.VaultResult(3, r.id, r.op, true, r.name, emptyList(), "", "")
+        }
+    }
+
+    var lastSigned: String = ""
+}
+
+private class VaultFakeSigner : SecretSigner {
+    override val supported = true
+    override val why = ""
+    val signed = ArrayList<String>()
+    var cancel = false
+    override fun publicKey(): ByteArray? = ByteArray(32) { it.toByte() }
+    override suspend fun sign(text: String): ByteArray {
+        if (cancel) throw SignerError("Cancelled: nothing was approved.")
+        signed += text
+        return "sig".toByteArray()
+    }
+    override fun delete() {}
+}
+
+private class FakeHolder : VaultKeyHolder {
+    override val supported = true
+    override val why = ""
+    var kept: ByteArray? = null
+    var opens = 0
+    var cancel = false
+    var failSave = false
+    override fun has() = kept != null
+    override suspend fun save(key: ByteArray) {
+        if (failSave) throw SignerError("Cancelled.")
+        kept = key.copyOf()
+    }
+    override suspend fun open(): ByteArray {
+        if (cancel) throw SignerError("Cancelled: nothing was unsealed.")
+        opens++
+        return kept?.copyOf() ?: throw SignerError("No key.")
+    }
+    override fun forget() { kept = null }
+}
+
+private class VaultMem : SecretStore {
+    var device: String? = "phone-test"
+    var history: List<SecretEntry> = emptyList()
+    override fun deviceId(bridge: String) = device
+    override fun setDeviceId(bridge: String, id: String?) { device = id }
+    override fun history(bridge: String) = history
+    override fun setHistory(bridge: String, list: List<SecretEntry>) { history = list }
+}
+
+class VaultTest {
+    private val bridge = FakeVaultBridge()
+    private val signer = VaultFakeSigner()
+    private val holder = FakeHolder()
+    private val mem = VaultMem()
+    private fun vault() = VaultController("b1", bridge, signer, holder, mem, now = { bridge.clock })
+    private fun secrets(v: VaultController) = SecretsController("b1", bridge, signer, mem, now = { bridge.clock }, vault = v)
+    private fun withKey() = holder.apply { kept = FAKE_UNSEAL_KEY.toByteArray() }
+    private fun ready(): VaultController = vault().also { runBlocking { it.refresh() } }
+
+    // ---- the seal, against the bridge's own code ----
+
+    private val vsk = b64d.decode("AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=")
+    private val vpk = b64d.decode("B6N8vBQgk8i3VdwbEOhstCY3StFqqFPtC9/AsrhtHHw=")
+
+    @Test fun `a vault seal is the bridge's, byte for byte`() {
+        val sealed = sealVault("API-token-0123456789-fake".toByteArray(), vpk, "9b3f6c1e-2d4a-4e7b-8c5d-1a0f3e6b7c82", "5e0c7a44-6d1b-4c52-9f3e-2b8a1d7c9e60",
+            ephemeral = b64d.decode("ZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXp7fH1+f4CBgoM="), iv = b64d.decode("AQIDBAUGBwgJCgsM"))
+        assertEquals("fZwkMWU5glwYluV/KBl3Rnk85gy+461H2p0HuF+lXioBAgMEBQYHCAkKCwzUreSJOQ3WrRIbT3IEGw/tquMskPnHe9DCFcOuzDrfnmxC44nN2A9Kaw==", b64e.encodeToString(sealed))
+        assertEquals("API-token-0123456789-fake", openVault(sealed, vsk, vpk, "9b3f6c1e-2d4a-4e7b-8c5d-1a0f3e6b7c82", "5e0c7a44-6d1b-4c52-9f3e-2b8a1d7c9e60")?.toString(Charsets.UTF_8))
+    }
+
+    @Test fun `a key the bridge sealed to this phone's one-time key opens, and only for its request`() {
+        val rsk = b64d.decode("yMnKy8zNzs/Q0dLT1NXW19jZ2tvc3d7f4OHi4+Tl5uc=")
+        val rpk = b64d.decode("TVuribBzPZ2Nzs8E8yHJC3Ybd2WmvbK92/rT56vfH2Y=")
+        val sealed = b64d.decode("35alNVSXdGUOPg07M02T7yRD44ch/8yJV9TLLROyNRZxAq93vQSoyJBHeFKJgd3QT4cSKIze/eKgCdV+317mUld29hC5LNHPMl2SY5JIA1+lNq1VyRwHP9gtwkHs3tvLPP82xFK8sHE=")
+        val id = "9b3f6c1e-2d4a-4e7b-8c5d-1a0f3e6b7c82"
+        val nonce = "5e0c7a44-6d1b-4c52-9f3e-2b8a1d7c9e60"
+        assertEquals(FAKE_UNSEAL_KEY, openVault(sealed, rsk, rpk, id, nonce)?.toString(Charsets.UTF_8))
+        assertNull(openVault(sealed, rsk, rpk, "another", nonce))
+        assertNull(openVault(sealed, rsk, rpk, id, "another"))
+        assertNull(openVault(sealed.copyOf().also { it[60] = (it[60] + 1).toByte() }, rsk, rpk, id, nonce))
+    }
+
+    @Test fun `the signed text is the bridge's vaultText`() {
+        val r = PendingSecret("9b3f6c1e-2d4a-4e7b-8c5d-1a0f3e6b7c82", "", "", "5e0c7a44-6d1b-4c52-9f3e-2b8a1d7c9e60", 1797270000000, "", "", "", "", "vault", "API_TOKEN", "", "", "AAA8-FFF7-03B5-0B22", "store", b64e.encodeToString(vpk))
+        assertEquals("AAA8-FFF7-03B5-0B22", inputFingerprint(vpk))
+        // The hashes of two made-up ciphertexts: 32 bytes of 0xaa and of 0xbb are not what is hashed, so check the shape.
+        val text = vaultText(r, ByteArray(3) { 1 }, ByteArray(3) { 2 }, "")
+        val lines = text.split("\n")
+        assertEquals(listOf("grove-vault-v1", r.id, "store", "API_TOKEN", r.nonce, "1797270000000", "AAA8-FFF7-03B5-0B22"), lines.take(7))
+        assertEquals(hex(sha256(ByteArray(3) { 1 })), lines[7])
+        assertEquals(hex(sha256(ByteArray(3) { 2 })), lines[8])
+        assertEquals("", lines[9])
+        assertEquals(10, lines.size)
+        // Nothing sealed: empty hashes, as the bridge writes them.
+        assertEquals("grove-vault-v1\n${r.id}\nstore\nAPI_TOKEN\n${r.nonce}\n1797270000000\nAAA8-FFF7-03B5-0B22\n\n\nREC", vaultText(r, null, null, "REC"))
+    }
+
+    // ---- the messages ----
+
+    @Test fun `the vault's messages are read, and answer their request by id`() {
+        assertEquals(Msg.VaultStatus(20, true, true), parseMessage("""{"t":"vault.status","id":20,"installed":true,"setup":true}"""))
+        val req = parseMessage("""{"t":"vault.requested","id":21,"request":{"id":"r1","kind":"vault","ref":"","op":"store","name":"API_TOKEN","vaultKey":"abc","fingerprint":"A1B2-C3D4-E5F6-0789","reason":"","nonce":"n","expires":1797270000000,"machine":"build-box","worktree":"","agent":"","command":""}}""") as Msg.VaultRequested
+        assertEquals("store", req.request?.op)
+        assertEquals("abc", req.request?.vaultKey)
+        assertTrue(req.request!!.isVault)
+        assertEquals("API_TOKEN", req.request!!.title)
+        val res = parseMessage("""{"t":"vault.result","id":22,"request":"r1","op":"list","ok":true,"names":["A","B"]}""") as Msg.VaultResult
+        assertEquals(listOf("A", "B"), res.names)
+        assertTrue(res.ok)
+        val failed = parseMessage("""{"t":"vault.result","id":23,"request":"r1","op":"read","ok":false,"error":"The vault wouldn't unseal with that key."}""") as Msg.VaultResult
+        assertFalse(failed.ok)
+        val calls = Calls()
+        val (id, answer) = calls.begin()
+        assertTrue(calls.offer(Msg.VaultResult(id, "r1", "list", true, "", emptyList(), "", "")))
+        assertTrue(answer.isCompleted)
+        assertFalse(calls.offer(Msg.VaultStatus(999, true, true)))
+    }
+
+    @Test fun `a vault request in the pending list is told apart and an older bridge's requests are unchanged`() {
+        val m = JSONObject("""{"requests":[{"id":"a","kind":"vault","op":"read","name":"API_TOKEN","vaultKey":"k","fingerprint":"f","nonce":"n","expires":5},{"id":"b","ref":"op://Grove/i/f","nonce":"n","expires":5}]}""")
+        val list = parsePendingSecrets(m)
+        assertTrue(list[0].isVault)
+        assertEquals("read", list[0].op)
+        assertFalse(list[1].isVault)
+        assertEquals("read", list[1].kind)
+        assertEquals("op://Grove/i/f", list[1].title)
+    }
+
+    // ---- status ----
+
+    @Test fun `a bridge without the vault shows nothing of it`() = runBlocking {
+        bridge.noVault = true
+        val v = vault()
+        v.refresh()
+        assertFalse(v.ui.value.available)
+        assertFalse(v.ui.value.canStore)
+        assertEquals(listOf("vault.status"), bridge.sent.map { it.first })
+    }
+
+    @Test fun `the vault can remember only when it is set up here and this phone holds the key`() = runBlocking {
+        val v = ready()
+        assertFalse(v.ui.value.canStore)
+        withKey()
+        v.refresh()
+        assertTrue(v.ui.value.canStore)
+        bridge.setup = false
+        v.refresh()
+        assertFalse(v.ui.value.canStore)
+    }
+
+    // ---- setup ----
+
+    @Test fun `setup keeps the key behind the phone's lock and shows it once for the backup`() = runBlocking {
+        bridge.setup = false
+        val v = ready()
+        v.setUp()
+        val u = v.ui.value
+        assertTrue(u.setup)
+        assertTrue(u.hasKey)
+        assertEquals(FAKE_UNSEAL_KEY, u.backup)
+        assertEquals(FAKE_UNSEAL_KEY, holder.kept?.toString(Charsets.US_ASCII))
+        // The setup request carried no key and no value, only the one-time recipient, and was signed.
+        val unseal = bridge.sent.last { it.first == "vault.unseal" }.second
+        assertTrue(unseal.has("recipient"))
+        assertFalse(unseal.has("key"))
+        assertFalse(unseal.has("value"))
+        assertEquals(1, signer.signed.size)
+        assertTrue(signer.signed[0].startsWith("grove-vault-v1\nreq-1\nsetup\n"))
+        assertEquals(bridge.lastSigned, signer.signed[0])
+        v.dismissBackup()
+        assertNull(v.ui.value.backup)
+        assertNull(v.ui.value.message?.takeIf { !v.ui.value.ok })
+    }
+
+    @Test fun `if the phone can't keep the key it is still shown so it can be saved and restored`() = runBlocking {
+        bridge.setup = false
+        holder.failSave = true
+        val v = ready()
+        v.setUp()
+        assertEquals(FAKE_UNSEAL_KEY, v.ui.value.backup)
+        assertFalse(v.ui.value.hasKey)
+        assertTrue(v.ui.value.message!!.contains("Save the key"))
+    }
+
+    @Test fun `setup is refused when the vault is missing, already set up, or the phone isn't paired`() = runBlocking {
+        bridge.installed = false
+        bridge.setup = false
+        val v = ready()
+        v.setUp()
+        assertTrue(v.ui.value.message!!.contains("isn't installed"))
+        bridge.installed = true
+        bridge.setup = true
+        v.refresh()
+        v.setUp()
+        assertTrue(v.ui.value.message!!.contains("already set up"))
+        mem.device = null
+        bridge.setup = false
+        v.refresh()
+        v.setUp()
+        assertTrue(v.ui.value.message!!.contains("Pair this phone"))
+        assertEquals(0, bridge.sent.count { it.first == "vault.request" })
+    }
+
+    // ---- remember, read, list, forget, restore ----
+
+    @Test fun `remember seals the key and the value to the request's key and signs both hashes`() = runBlocking {
+        withKey()
+        val v = ready()
+        v.store("API_TOKEN", "s3cret-fake-value")
+        assertEquals(FAKE_UNSEAL_KEY, bridge.openedKey)
+        assertEquals("s3cret-fake-value", bridge.openedValue)
+        assertEquals(bridge.lastSigned, signer.signed.single())
+        val unseal = bridge.sent.last { it.first == "vault.unseal" }.second
+        // Only ciphertext went out.
+        assertFalse(unseal.toString().contains("s3cret-fake-value"))
+        assertFalse(unseal.toString().contains(FAKE_UNSEAL_KEY))
+        assertEquals(1, holder.opens)
+    }
+
+    @Test fun `remembering refuses a bad name, an empty value, a missing key or an unpaired phone before anything is asked`() = runBlocking {
+        val v = ready()
+        for (case in listOf<() -> Unit>({ withKey() }, {})) case()
+        val failures = ArrayList<String>()
+        suspend fun fails(name: String, value: String) { try { v.store(name, value); failures += "no failure" } catch (e: BridgeError) { failures += e.message.orEmpty() } }
+        fails("bad name", "x")
+        fails("OK_NAME", "")
+        holder.kept = null
+        fails("OK_NAME", "x")
+        holder.kept = FAKE_UNSEAL_KEY.toByteArray()
+        mem.device = null
+        fails("OK_NAME", "x")
+        assertTrue(failures[0].contains("letters, digits"))
+        assertTrue(failures[1].contains("Type or paste"))
+        assertTrue(failures[2].contains("restore it"))
+        assertTrue(failures[3].contains("Pair this phone"))
+        assertEquals(0, bridge.sent.count { it.first == "vault.request" })
+    }
+
+    @Test fun `a request whose fingerprint isn't its key's is refused and nothing is sealed`() = runBlocking {
+        withKey()
+        val v = ready()
+        bridge.tamperFingerprint = true
+        try { v.store("API_TOKEN", "x"); assertTrue("should have refused", false) } catch (e: BridgeError) { assertTrue(e.message!!.contains("fingerprint")) }
+        assertEquals(0, bridge.sent.count { it.first == "vault.unseal" })
+        assertEquals(0, holder.opens)
+    }
+
+    @Test fun `cancelling the fingerprint seals and sends nothing`() = runBlocking {
+        withKey()
+        val v = ready()
+        holder.cancel = true
+        try { v.store("API_TOKEN", "x"); assertTrue(false) } catch (e: BridgeError) { assertTrue(e.message!!.contains("Cancelled")) }
+        holder.cancel = false
+        signer.cancel = true
+        try { v.store("API_TOKEN", "x"); assertTrue(false) } catch (e: BridgeError) { assertTrue(e.message!!.contains("Cancelled")) }
+        assertEquals(0, bridge.sent.count { it.first == "vault.unseal" })
+    }
+
+    @Test fun `the vault's own refusal is shown as it is`() = runBlocking {
+        withKey()
+        val v = ready()
+        bridge.denyUnseal = "The vault took too long and was stopped."
+        try { v.store("API_TOKEN", "x"); assertTrue(false) } catch (e: BridgeError) { assertEquals("The vault took too long and was stopped.", e.message) }
+    }
+
+    @Test fun `approving an agent's read unseals for that request and is never a secrets decide`() = runBlocking {
+        withKey()
+        val v = ready()
+        val c = secrets(v)
+        val r = bridge.newRequest("read", "API_TOKEN").copy(reason = "deploy", worktree = "acme/GH-1-X")
+        c.onPending(listOf(r))
+        assertEquals(1, c.ui.value.pending.size)
+        c.approve(r, SecretScope.Worktree)
+        assertEquals(FAKE_UNSEAL_KEY, bridge.openedKey)
+        assertNull(bridge.openedValue)
+        assertEquals(0, bridge.sent.count { it.first == "secrets.decide" })
+        assertTrue(c.ui.value.pending.isEmpty())
+        val e = c.ui.value.history.single()
+        assertEquals("approved", e.outcome)
+        assertEquals("vault", e.scope)
+        assertEquals("API_TOKEN", e.ref)
+        assertEquals("approved, the vault unsealed for this one read", secretOutcomeWords(e))
+    }
+
+    @Test fun `a lapsed read, or one with no key on this phone, is refused`() = runBlocking {
+        val v = ready()
+        val c = secrets(v)
+        val r = bridge.newRequest("read", "API_TOKEN")
+        c.onPending(listOf(r))
+        c.approve(r, SecretScope.Once)
+        assertTrue(c.ui.value.message!!.contains("doesn't hold the vault key"))
+        withKey()
+        bridge.clock += 400_000
+        c.approve(r, SecretScope.Once)
+        assertTrue(c.ui.value.message!!.contains("lapsed"))
+        assertEquals(0, bridge.sent.count { it.first == "vault.unseal" })
+    }
+
+    @Test fun `a vault read can be denied like any request, and the phone's own vault requests draw no card`() = runBlocking {
+        val c = secrets(ready())
+        val read = bridge.newRequest("read", "API_TOKEN")
+        val own = bridge.newRequest("store", "OTHER")
+        c.onPending(listOf(read, own, bridge.newRequest("list", ""), bridge.newRequest("setup", ""), bridge.newRequest("forget", "X")))
+        assertEquals(listOf(read.id), c.ui.value.pending.map { it.id })
+        c.deny(read)
+        val decide = bridge.sent.single { it.first == "secrets.decide" }.second
+        assertEquals("deny", decide.getString("decision"))
+        assertEquals(read.id, decide.getString("request"))
+    }
+
+    @Test fun `listing and forgetting names go through the vault, one approval each`() = runBlocking {
+        withKey()
+        bridge.names = mutableListOf("ZED", "API_TOKEN")
+        val v = ready()
+        v.loadNames()
+        assertEquals(listOf("API_TOKEN", "ZED"), v.ui.value.names)
+        v.forget("ZED")
+        assertEquals(listOf("API_TOKEN"), v.ui.value.names)
+        assertEquals(listOf("API_TOKEN"), bridge.names)
+        assertEquals(2, holder.opens)
+        assertEquals(2, signer.signed.size)
+    }
+
+    @Test fun `remembering adds the name to a list already shown`() = runBlocking {
+        withKey()
+        val v = ready()
+        v.loadNames()
+        v.store("NEW_ONE", "v")
+        assertEquals(listOf("API_TOKEN", "NEW_ONE"), v.ui.value.names)
+    }
+
+    @Test fun `restoring keeps a key only when the vault accepts it`() = runBlocking {
+        val v = ready()
+        v.restore("short")
+        assertFalse(v.ui.value.hasKey)
+        assertEquals(0, bridge.sent.count { it.first == "vault.request" })
+        bridge.wrongKey = true
+        v.restore(" $FAKE_UNSEAL_KEY \n")
+        assertFalse(v.ui.value.hasKey)
+        assertNull(holder.kept)
+        assertEquals("The vault wouldn't unseal with that key.", v.ui.value.message)
+        bridge.wrongKey = false
+        val ok = v.restore(" $FAKE_UNSEAL_KEY \n")
+        assertTrue(ok)
+        assertTrue(v.ui.value.hasKey)
+        assertEquals(FAKE_UNSEAL_KEY, holder.kept?.toString(Charsets.US_ASCII))
+        assertEquals(listOf("API_TOKEN"), v.ui.value.names)
+        // The text was trimmed before it was sealed, and the key was never sent as it is.
+        assertEquals(FAKE_UNSEAL_KEY, bridge.openedKey)
+    }
+
+    @Test fun `removing the key leaves the vault alone`() = runBlocking {
+        withKey()
+        val v = ready()
+        v.forgetKey()
+        assertFalse(v.ui.value.hasKey)
+        assertNull(holder.kept)
+        assertEquals(listOf("vault.status"), bridge.sent.map { it.first })
+    }
+
+    // ---- the typed-secret card ----
+
+    private fun input() = PendingSecret("in1", "", "needs a token", "n1", 2_000_000L, "build-box", "acme/GH-1-X", "claude", "claude", "input", "API_TOKEN", "API token",
+        b64e.encodeToString(vpk), inputFingerprint(vpk))
+
+    @Test fun `ticking remember keeps the value in the vault and still sends it to the agent`() = runBlocking {
+        withKey()
+        val c = secrets(ready())
+        val r = input()
+        c.onPending(listOf(r))
+        assertTrue(c.provide(r, "s3cret-fake-value", remember = true))
+        assertEquals("s3cret-fake-value", bridge.openedValue)
+        val order = bridge.sent.map { it.first }
+        assertTrue(order.indexOf("vault.unseal") < order.indexOf("secrets.provide"))
+        assertEquals("sent", c.ui.value.history.single().outcome)
+        assertEquals("sent, sealed to the agent, and remembered in the vault", secretOutcomeWords(c.ui.value.history.single()))
+    }
+
+    @Test fun `without the tick nothing touches the vault`() = runBlocking {
+        withKey()
+        val c = secrets(ready())
+        val r = input()
+        c.onPending(listOf(r))
+        assertTrue(c.provide(r, "s3cret-fake-value"))
+        assertEquals(0, bridge.sent.count { it.first.startsWith("vault.") && it.first != "vault.status" })
+        assertEquals(0, holder.opens)
+        assertEquals("sent, sealed to the agent", secretOutcomeWords(c.ui.value.history.single()))
+    }
+
+    @Test fun `if remembering fails nothing is sent to the agent, and the message says how to send without`() = runBlocking {
+        withKey()
+        val c = secrets(ready())
+        val r = input()
+        c.onPending(listOf(r))
+        bridge.denyUnseal = "The vault wouldn't unseal with that key."
+        assertFalse(c.provide(r, "s3cret-fake-value", remember = true))
+        assertEquals(0, bridge.sent.count { it.first == "secrets.provide" })
+        assertTrue(c.ui.value.message!!.startsWith("Nothing was sent:"))
+        assertTrue(c.ui.value.message!!.contains("Untick"))
+        assertFalse(c.ui.value.message!!.contains("s3cret-fake-value"))
+        assertEquals(1, c.ui.value.pending.size)
+    }
+
+    @Test fun `no value or key ever reaches the state or the history`() = runBlocking {
+        withKey()
+        val v = ready()
+        val c = secrets(v)
+        val r = input()
+        c.onPending(listOf(r))
+        c.provide(r, "s3cret-fake-value", remember = true)
+        v.loadNames()
+        val seen = listOf(c.ui.value.toString(), v.ui.value.toString(), SecretHistory.encode(c.ui.value.history))
+        seen.forEach { assertFalse(it.contains("s3cret-fake-value")); assertFalse(it.contains(FAKE_UNSEAL_KEY)) }
+        assertNotNull(c.ui.value.history.firstOrNull())
+    }
+
+    @Test fun `the vault key bytes are wiped after use`() = runBlocking {
+        withKey()
+        val v = ready()
+        val seen = ArrayList<ByteArray>()
+        val spy = object : VaultKeyHolder by holder {
+            override suspend fun open(): ByteArray = holder.open().also { seen += it }
+        }
+        VaultController("b1", bridge, signer, spy, mem, now = { bridge.clock }).also { it.refresh() }.store("A", "v")
+        assertEquals(1, seen.size)
+        assertArrayEquals(ByteArray(FAKE_UNSEAL_KEY.length), seen[0])
+        assertNotNull(v)
+    }
+}

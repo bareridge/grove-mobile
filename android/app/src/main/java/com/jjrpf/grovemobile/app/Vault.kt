@@ -1,0 +1,291 @@
+package com.jjrpf.grovemobile.app
+
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import org.json.JSONObject
+import java.util.Base64
+
+// The Grove vault from the phone, as docs/bridge-protocol.md ("The vault" in grove-bridge) describes it.
+// A secret typed on the phone can be remembered in a sealed vault on the bridge's machine, and read back
+// for an agent later, each time only by this phone's approval. The vault key lives HERE: wrapped under a
+// Keystore key that needs the person's biometrics for every use (VaultKeyHolder, in SecretKeys.kt), and
+// in a backup the person keeps (1Password). The bridge never keeps it: for one approved operation the phone
+// seals the key (and a value to remember) to the request's one-time key, signs the request with the device
+// key (the same one that approves a secret), and the bridge unseals, does the one thing and seals again.
+// Plain Kotlin on org.json, tested on the JVM against vectors made by the bridge's own code. What no test
+// covers: a real Keystore and a real fingerprint.
+//
+// Everything here is additive: a bridge without the vault answers `vault.status` with "unknown message",
+// and then nothing of this is drawn.
+
+/** Letters, digits and `_`, at most 64: what the bridge takes as a secret's name (an environment variable's name). */
+private val VAULT_NAME = Regex("^[A-Za-z0-9_]{1,64}$")
+
+fun validVaultName(name: String) = VAULT_NAME.matches(name)
+
+/** What a phone signs to unseal for one request, byte for byte what the bridge checks (`vaultText`). [key] and [value] are the sealed bytes. */
+fun vaultText(r: PendingSecret, key: ByteArray?, value: ByteArray?, recipient: String): String =
+    listOf(VAULT_VERSION, r.id, r.op, r.name, r.nonce, r.expires.toString(), r.fingerprint,
+        key?.let { hex(sha256(it)) }.orEmpty(), value?.let { hex(sha256(it)) }.orEmpty(), recipient).joinToString("\n")
+
+/**
+ * The vault key this phone holds for one bridge. The key is a few dozen characters of text; it is kept
+ * encrypted under a Keystore key that needs biometrics every time it is used, so only the person, at the
+ * phone, can ever use it. Throws [SignerError], in words for a person, when the person cancels or the key is gone.
+ */
+interface VaultKeyHolder {
+    /** False when this phone can't hold such a key; [why] says so. */
+    val supported: Boolean
+    val why: String
+
+    /** Whether a key is kept (it may still be unusable, for example after the biometrics changed). */
+    fun has(): Boolean
+
+    /** Keeps [key], asking for a fingerprint. Replaces any key kept before. */
+    suspend fun save(key: ByteArray)
+
+    /** The kept key, after a fingerprint. The caller wipes it when done. */
+    suspend fun open(): ByteArray
+
+    /** Deletes the kept key (and the Keystore key that wraps it). */
+    fun forget()
+}
+
+data class VaultUi(
+    /** The bridge has the vault turned on (it answered `vault.status`). Nothing is drawn when it hasn't. */
+    val available: Boolean = false,
+    val installed: Boolean = false,
+    /** The vault was set up on the bridge's machine. */
+    val setup: Boolean = false,
+    /** This phone holds the vault key. */
+    val hasKey: Boolean = false,
+    val supported: Boolean = true,
+    val unsupportedWhy: String = "",
+    /** The stored names, once asked for (never values). Null until then. */
+    val names: List<String>? = null,
+    /** The key just made, to be saved in the person's 1Password: shown once, until [VaultController.dismissBackup]. */
+    val backup: String? = null,
+    val busy: Boolean = false,
+    /** The last thing that went wrong, or a short confirmation ([ok]), in words for a person. */
+    val message: String? = null,
+    val ok: Boolean = false,
+) {
+    /** A secret typed on this phone can be remembered right now. */
+    val canStore get() = available && installed && setup && hasKey && supported
+}
+
+/** An empty vault, for a controller built without one. */
+internal val NO_VAULT: StateFlow<VaultUi> = MutableStateFlow(VaultUi())
+
+/**
+ * The vault on one bridge: its status, setting it up, remembering a value, approving an agent's read, listing
+ * and forgetting names, and restoring the key from the backup. The bridge decides what is valid; this seals,
+ * signs and shows what it says. No value or key is ever kept in [ui], a log or a message.
+ */
+class VaultController(
+    private val bridgeId: String,
+    private val link: Link,
+    private val signer: SecretSigner,
+    private val keys: VaultKeyHolder,
+    private val devices: SecretStore,
+    private val now: () -> Long = System::currentTimeMillis,
+    private val newRecipient: () -> Pair<ByteArray, ByteArray> = ::newX25519,
+) {
+    private val state = MutableStateFlow(VaultUi(supported = signer.supported && keys.supported, unsupportedWhy = signer.why.ifEmpty { keys.why }, hasKey = keys.has()))
+    val ui: StateFlow<VaultUi> = state
+
+    /** Asks the bridge whether it has the vault, and whether it is set up. A bridge without it (or out of reach) leaves it undrawn. */
+    suspend fun refresh() {
+        val s = try { link.ask("vault.status") as? Msg.VaultStatus } catch (e: BridgeError) { null }
+        update { copy(available = s != null, installed = s?.installed ?: false, setup = s?.setup ?: false, hasKey = keys.has()) }
+    }
+
+    /** Sets the vault up: the bridge makes the key and hands it back sealed to a one-time key of this phone, which keeps it and shows it once for the backup. */
+    suspend fun setUp() = guarded {
+        requirePaired()
+        if (!state.value.installed) throw BridgeError("The vault isn't installed on this machine.")
+        if (state.value.setup) throw BridgeError("The vault is already set up. Restore its key from your backup instead.")
+        val r = open("setup", "")
+        val (sk, pk) = newRecipient()
+        val res = unseal(r, null, null, pk)
+        val sealed = try { Base64.getDecoder().decode(res.key) } catch (e: IllegalArgumentException) { ByteArray(0) }
+        val key = openVault(sealed, sk, pk, r.id, r.nonce)
+        sk.fill(0)
+        if (key == null) {
+            update { copy(setup = true) }
+            throw BridgeError("The vault was set up, but its key couldn't be opened on this phone, so nothing can unseal it. Set the vault up again on the bridge's machine.")
+        }
+        try {
+            // Shown first: if this phone then can't keep it, it can still be saved by hand and restored.
+            update { copy(setup = true, backup = String(key, Charsets.US_ASCII)) }
+            try {
+                keys.save(key)
+                update { copy(hasKey = true) }
+            } catch (e: SignerError) {
+                update { copy(message = "The vault is set up, but this phone couldn't keep its key (${e.message}). Save the key shown here, then restore it in Settings → Secrets.", ok = false) }
+                return@guarded false
+            }
+        } finally {
+            key.fill(0)
+        }
+        update { copy(message = "The vault is set up. Save its backup key now: it is shown only once.", ok = true) }
+        true
+    }
+
+    /** The backup key was saved (or declined): it is no longer kept in memory. */
+    fun dismissBackup() = update { copy(backup = null) }
+
+    /**
+     * Remembers [value] as [name] in the vault, for a value being sent to an agent right now. Throws [BridgeError],
+     * in words for a person, when it can't (the caller sends nothing then). Two fingerprints: the key, then the request.
+     */
+    suspend fun store(name: String, value: String) {
+        if (!validVaultName(name)) throw BridgeError("A secret's name is letters, digits and _ only (at most 64), so it can't be remembered under \"$name\".")
+        val bytes = value.toByteArray(Charsets.UTF_8)
+        if (bytes.isEmpty()) throw BridgeError("Type or paste the value first.")
+        if (bytes.size > MAX_INPUT_BYTES) throw BridgeError("That value is too long to remember (at most $MAX_INPUT_BYTES bytes).")
+        try {
+            requireKey()
+            val r = open("store", name)
+            withKey { key -> unseal(r, key, bytes, null) }
+        } finally {
+            bytes.fill(0)
+        }
+        update { copy(names = names?.let { (it + name).distinct().sorted() }) }
+    }
+
+    /** Approves an agent's read of a stored secret ([r], kind `vault`, op `read`): unseals for that one read. Throws [BridgeError] when it can't. */
+    suspend fun approve(r: PendingSecret) {
+        if (!r.isVault || r.op != "read") throw BridgeError("That isn't a request to read a stored secret.")
+        if (r.lapsed(now())) throw BridgeError("That request has lapsed.")
+        requireKey(fromStatus = false)
+        checkKey(r)
+        withKey { key -> unseal(r, key, null, null) }
+    }
+
+    /** Asks the vault which names it holds (one approval). */
+    suspend fun loadNames() = guarded {
+        requireKey()
+        val r = open("list", "")
+        val res = withKey { key -> unseal(r, key, null, null) }
+        update { copy(names = res.names.sorted()) }
+        true
+    }
+
+    /** Forgets [name] in the vault (one approval). */
+    suspend fun forget(name: String) = guarded {
+        requireKey()
+        val r = open("forget", name)
+        withKey { key -> unseal(r, key, null, null) }
+        update { copy(names = names?.filterNot { it == name }, message = "Forgot $name.", ok = true) }
+        true
+    }
+
+    /**
+     * Gets the key back from the backup: the vault is asked to list its names with it, so a wrong key keeps
+     * nothing; a right one is kept on this phone again. [text] is the key as 1Password has it.
+     */
+    suspend fun restore(text: String) = guarded {
+        requirePaired()
+        val key = text.trim().toByteArray(Charsets.US_ASCII)
+        try {
+            if (key.size < 16 || key.size > 200 || !text.trim().all { it.code in 33..126 }) throw BridgeError("That doesn't look like the vault's key: paste it as it is in 1Password.")
+            if (!state.value.setup) throw BridgeError("The vault isn't set up yet.")
+            val r = open("list", "")
+            val res = unseal(r, key, null, null)
+            try { keys.save(key) } catch (e: SignerError) { throw BridgeError(e.message ?: "This phone couldn't keep the key.") }
+            update { copy(hasKey = true, names = res.names.sorted(), message = "The vault key is back on this phone.", ok = true) }
+        } finally {
+            key.fill(0)
+        }
+        true
+    }
+
+    /** Removes the vault key from this phone (the backup is untouched): it can't unseal anything until restored. */
+    fun forgetKey() {
+        keys.forget()
+        update { copy(hasKey = false, names = null, message = "This phone's vault key was removed. Restore it from your backup to use the vault again.", ok = true) }
+    }
+
+    // ---- one operation ----------------------------------------------------------------
+
+    private fun requirePaired() {
+        if (!state.value.supported) throw BridgeError(state.value.unsupportedWhy)
+        if (devices.deviceId(bridgeId) == null) throw BridgeError("Pair this phone first: Settings → Secrets.")
+    }
+
+    /** [fromStatus] is false for an agent's read: the request itself says the vault is on and set up. */
+    private fun requireKey(fromStatus: Boolean = true) {
+        requirePaired()
+        if (fromStatus && !state.value.available) throw BridgeError("This bridge has no vault turned on.")
+        if (fromStatus && !state.value.setup) throw BridgeError("The vault isn't set up yet: Settings → Secrets.")
+        if (!keys.has()) throw BridgeError("This phone doesn't hold the vault key: restore it from your backup in Settings → Secrets.")
+    }
+
+    /** Opens a request of [op] (a phone's own: `setup`, `store`, `list`, `forget`) and checks what came back is what was asked. */
+    private suspend fun open(op: String, name: String): PendingSecret {
+        val f = JSONObject().put("op", op)
+        if (name.isNotEmpty()) f.put("name", name)
+        val r = (link.ask("vault.request", f) as? Msg.VaultRequested)?.request ?: throw BridgeError("The bridge answered something unexpected.")
+        if (!r.isVault || r.op != op || r.name != name) throw BridgeError("The bridge answered a different request than the one asked.")
+        checkKey(r)
+        return r
+    }
+
+    /** The code the bridge shows for a request must be its key's own, not just what it said. */
+    private fun checkKey(r: PendingSecret) {
+        val raw = rawRequesterKey(r.vaultKey) ?: throw BridgeError("This request has no usable key to seal to.")
+        if (!inputFingerprint(raw).equals(r.fingerprint, ignoreCase = true)) throw BridgeError("This request's fingerprint doesn't match its key: nothing was sent.")
+    }
+
+    /** Runs [block] with the kept key, opened with a fingerprint and wiped after. */
+    private suspend fun <T> withKey(block: suspend (ByteArray) -> T): T {
+        val key = try { keys.open() } catch (e: SignerError) { throw BridgeError(e.message ?: "The vault key couldn't be opened.") }
+        try {
+            return block(key)
+        } finally {
+            key.fill(0)
+        }
+    }
+
+    /**
+     * Seals [key] and [value] (when given) to the request's one-time key, signs the request, and asks the bridge to
+     * unseal for it. A setup carries no key, only the one-time [recipient] the new key comes back sealed to.
+     * Returns the result, or throws [BridgeError] with the bridge's own fixed words.
+     */
+    private suspend fun unseal(r: PendingSecret, key: ByteArray?, value: ByteArray?, recipient: ByteArray?): Msg.VaultResult {
+        if (r.lapsed(now())) throw BridgeError("That request has lapsed.")
+        val device = devices.deviceId(bridgeId) ?: throw BridgeError("Pair this phone first: Settings → Secrets.")
+        val vaultKey = rawRequesterKey(r.vaultKey) ?: throw BridgeError("This request has no usable key to seal to.")
+        val enc = Base64.getEncoder()
+        val sealedKey = key?.let { sealVault(it, vaultKey, r.id, r.nonce) }
+        val sealedValue = value?.let { sealVault(it, vaultKey, r.id, r.nonce) }
+        val recipientText = recipient?.let { enc.encodeToString(it) }.orEmpty()
+        val signature = try { signer.sign(vaultText(r, sealedKey, sealedValue, recipientText)) } catch (e: SignerError) { throw BridgeError(e.message ?: "Not approved.") }
+        val f = JSONObject().put("request", r.id).put("device", device).put("signature", enc.encodeToString(signature))
+        sealedKey?.let { f.put("key", enc.encodeToString(it)) }
+        sealedValue?.let { f.put("value", enc.encodeToString(it)) }
+        if (recipient != null) f.put("recipient", recipientText)
+        // A second or two on a Pi, and the bridge stops the vault itself after 30 s: wait a little longer than that.
+        val res = link.ask("vault.unseal", f, 45_000) as? Msg.VaultResult ?: throw BridgeError("The bridge answered something unexpected.")
+        if (!res.ok) throw BridgeError(res.error.ifEmpty { "The vault didn't do that." })
+        return res
+    }
+
+    private suspend fun guarded(block: suspend () -> Boolean): Boolean {
+        update { copy(busy = true, message = null) }
+        var done = false
+        try {
+            done = block()
+        } catch (e: BridgeError) {
+            update { copy(message = e.message, ok = false) }
+        } finally {
+            update { copy(busy = false) }
+        }
+        return done
+    }
+
+    private fun update(f: VaultUi.() -> VaultUi) {
+        state.value = state.value.f()
+    }
+}

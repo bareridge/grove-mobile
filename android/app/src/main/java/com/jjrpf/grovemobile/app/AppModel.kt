@@ -83,7 +83,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     /** Secret requests on one bridge: this phone's key, what waits, what was answered. */
     fun secrets(b: Bridge): SecretsController = secretControllers.getOrPut(b.id) {
-        SecretsController(b.id, client(b), KeystoreSigner(getApplication(), b.id), secretStore, label = deviceLabel()).also { c ->
+        val signer = KeystoreSigner(getApplication<Application>(), b.id)
+        val vault = VaultController(b.id, client(b), signer, KeystoreVaultKey(getApplication<Application>(), b.id), secretStore)
+        SecretsController(b.id, client(b), signer, secretStore, label = deviceLabel(), vault = vault).also { c ->
             viewModelScope.launch { client(b).secrets.collect { c.onPending(it) } }
         }
     }
@@ -112,7 +114,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         // Tell the bridge to stop pushing to this phone, if it is reachable; then forget it either way.
         val client = clients.remove(id)
         val controller = controllers.remove(id)
-        secretControllers.remove(id)?.revoke()
+        secretControllers.remove(id)?.let { it.vault?.forgetKey(); it.revoke() }
         pushStore.setEnabled(id, false)
         if (client != null && controller != null) viewModelScope.launch { try { controller.turnOff() } catch (_: Exception) {} finally { client.stop() } } else client?.stop()
         if (selectedFlow.value == id) selectedFlow.value = null

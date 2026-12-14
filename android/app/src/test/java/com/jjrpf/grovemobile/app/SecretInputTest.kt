@@ -29,7 +29,7 @@ private const val VECTOR = "e06Qm75//kTEZaIgA31gjuNYl9Me+XLwf3SJLLD3PxMzMzMzMzMz
 private const val VECTOR_HASH = "6292c9ee92d436988cf8ec6b1d7fc39ddd83462c2c4b4189d3614e51fe0158ba"
 
 private fun inputRequest(pubkey: String = ASKER_PUB, fingerprint: String = FINGERPRINT, expires: Long = 2_000_000L) =
-    PendingSecret(ID, "", "call the preview API", NONCE, expires, "core-node", "acme-web/GH-12-Preview", "claude", "grove secret run --env EXAMPLE_TOKEN -- example-cli",
+    PendingSecret(ID, "", "call the preview API", NONCE, expires, "build-box", "acme-web/GH-12-Preview", "claude", "grove secret run --env EXAMPLE_TOKEN -- example-cli",
         kind = "input", name = "EXAMPLE_TOKEN", label = "Example API token", pubkey = pubkey, fingerprint = fingerprint)
 
 /** The asking process: opens what the phone sealed, as grove-bridge's test `asker().open` does. */

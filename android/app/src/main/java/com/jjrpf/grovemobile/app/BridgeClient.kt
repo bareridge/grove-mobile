@@ -74,6 +74,7 @@ class BridgeClient(val bridge: Bridge, private val http: OkHttpClient, private v
     var onNotices: ((List<Notice>) -> Unit)? = null
 
     override suspend fun call(type: String, fields: JSONObject): Msg.Ok = callOver(calls, { socket }, type, fields)
+    override suspend fun ask(type: String, fields: JSONObject, timeoutMs: Long): Msg = askOver(calls, { socket }, type, fields, timeoutMs)
 
     private val incomingFlow = MutableSharedFlow<String>(extraBufferCapacity = 1024)
     /** Every text frame the bridge sends, as it came, for screens that read their own messages (see PaneLink). */

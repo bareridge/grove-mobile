@@ -29,11 +29,15 @@ data class PendingSecret(
     val label: String = "",
     val pubkey: String = "",
     val fingerprint: String = "",
+    /** `vault` only: what is asked (`setup`, `store`, `read`, `list` or `forget`) and the bridge's one-time X25519 key (base64) to seal to. */
+    val op: String = "",
+    val vaultKey: String = "",
 ) {
     val isInput get() = kind == "input"
+    val isVault get() = kind == "vault"
 
-    /** What to call the request in a list: the reference, or for an input the variable it is for. */
-    val title get() = if (isInput) name else ref
+    /** What to call the request in a list: the reference, or for an input or the vault the secret's name. */
+    val title get() = if (isInput || isVault) name else ref
 
     fun lapsed(now: Long) = expires <= now
 }
@@ -50,13 +54,15 @@ private fun JSONObject.s(k: String): String = if (isNull(k)) "" else optString(k
 
 fun parsePendingSecrets(m: JSONObject): List<PendingSecret> {
     val a = m.optJSONArray("requests") ?: return emptyList()
-    return (0 until a.length()).mapNotNull { a.optJSONObject(it) }.mapNotNull { o ->
-        val id = o.s("id").ifEmpty { return@mapNotNull null }
-        // A request with no expiry can't be answered (it is part of what is signed): leave it out.
-        if (o.isNull("expires")) return@mapNotNull null
-        PendingSecret(id, o.s("ref"), o.s("reason"), o.s("nonce"), o.optLong("expires", 0L), o.s("machine"), o.s("worktree"), o.s("agent"), o.s("command"),
-            o.s("kind").ifEmpty { "read" }, o.s("name"), o.s("label"), o.s("pubkey"), o.s("fingerprint"))
-    }
+    return (0 until a.length()).mapNotNull { a.optJSONObject(it) }.mapNotNull(::parsePendingSecret)
+}
+
+fun parsePendingSecret(o: JSONObject): PendingSecret? {
+    val id = o.s("id").ifEmpty { return null }
+    // A request with no expiry can't be answered (it is part of what is signed): leave it out.
+    if (o.isNull("expires")) return null
+    return PendingSecret(id, o.s("ref"), o.s("reason"), o.s("nonce"), o.optLong("expires", 0L), o.s("machine"), o.s("worktree"), o.s("agent"), o.s("command"),
+        o.s("kind").ifEmpty { "read" }, o.s("name"), o.s("label"), o.s("pubkey"), o.s("fingerprint"), o.s("op"), o.s("vaultKey"))
 }
 
 /** What a phone signs, byte for byte what the bridge checks: every field that makes an answer this request's. */
@@ -141,14 +147,21 @@ class SecretsController(
     private val now: () -> Long = System::currentTimeMillis,
     private val newDeviceId: () -> String = { "phone-" + java.util.UUID.randomUUID().toString().take(8) },
     private val label: String = "",
+    /** The Grove vault on this bridge, when the app has one: remembers a typed secret, and answers an agent's read of a stored one. */
+    val vault: VaultController? = null,
 ) {
     private val state = MutableStateFlow(
         SecretsUi(registered = store.deviceId(bridgeId) != null, supported = signer.supported, unsupportedWhy = signer.why, history = store.history(bridgeId)),
     )
     val ui: StateFlow<SecretsUi> = state
 
+    /** The vault's own state (nothing drawn while it is off or missing). */
+    val vaultUi: StateFlow<VaultUi> get() = vault?.ui ?: NO_VAULT
+
     /** The bridge's list of waiting requests, as it changed. Whatever left it without this phone answering is recorded as it ended. */
-    fun onPending(list: List<PendingSecret>) {
+    fun onPending(all: List<PendingSecret>) {
+        // The vault's setup, store, list and forget are opened by a phone, by hand: no card asks for them. Only an agent's read does.
+        val list = all.filterNot { it.isVault && it.op != "read" }
         val before = state.value.pending
         val gone = before.filter { b -> list.none { it.id == b.id } && state.value.history.none { it.id == b.id } }
         var history = state.value.history
@@ -172,6 +185,12 @@ class SecretsController(
     /** Approves [r] with a fingerprint (or the screen lock), for [scope]. */
     suspend fun approve(r: PendingSecret, scope: SecretScope) = guarded {
         if (r.lapsed(now())) throw BridgeError("That request has lapsed.")
+        if (r.isVault) {
+            // Unsealing the vault is its own signed request, sealed to this request's key; never a `secrets.decide` approval.
+            (vault ?: throw BridgeError("This phone can't unseal the vault.")).approve(r)
+            finish(r, "approved", "vault")
+            return@guarded
+        }
         val device = store.deviceId(bridgeId) ?: throw BridgeError("Pair this phone first: Settings → Secrets.")
         val sc = if (r.worktree.isEmpty()) SecretScope.Once else scope
         val signature = try { signer.sign(approvalText(r, "approve", sc)) } catch (e: SignerError) { throw BridgeError(e.message ?: "Not approved.") }
@@ -197,8 +216,10 @@ class SecretsController(
      * Sends the [value] typed for an `input` request: sealed to the asker's key, signed with a fingerprint,
      * handed to the bridge as ciphertext. Nothing keeps the value; true when it was sent, so the caller
      * clears its field (on a failure the person may try again until the request lapses).
+     * With [remember] the value is first remembered in the Grove vault, the person's own choice for this one secret;
+     * if that fails nothing is sent, so nothing happens that the person didn't tick.
      */
-    suspend fun provide(r: PendingSecret, value: String): Boolean {
+    suspend fun provide(r: PendingSecret, value: String, remember: Boolean = false): Boolean {
         var sent = false
         guarded {
             if (!r.isInput) throw BridgeError("That request isn't asking for a typed value.")
@@ -211,10 +232,16 @@ class SecretsController(
             // The code the person compares with the agent's terminal must be the key's own, not just what the bridge said.
             if (!inputFingerprint(key).equals(r.fingerprint, ignoreCase = true)) throw BridgeError("This request's fingerprint doesn't match its key: nothing was sent.")
             val sealed = try { sealInput(bytes, key, r.id, r.nonce) } catch (e: Exception) { throw BridgeError("This phone couldn't seal the value.") }
+            if (remember) {
+                val v = vault ?: throw BridgeError("This bridge has no vault.")
+                try { v.store(r.name, value) } catch (e: BridgeError) {
+                    throw BridgeError("Nothing was sent: ${e.message} Untick \"Remember in Grove vault\" to send it without keeping it.")
+                }
+            }
             val signature = try { signer.sign(inputText(r, sealed)) } catch (e: SignerError) { throw BridgeError(e.message ?: "Not sent.") }
             link.call("secrets.provide", JSONObject().put("request", r.id).put("device", device)
                 .put("ciphertext", Base64.getEncoder().encodeToString(sealed)).put("signature", Base64.getEncoder().encodeToString(signature)))
-            finish(r, "sent", "")
+            finish(r, "sent", if (remember) "vault" else "")
             sent = true
         }
         return sent
