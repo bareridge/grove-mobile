@@ -66,7 +66,7 @@ class NoticesTest {
 
     @Test fun `switches default to on and keep the shape the bridge reads`() {
         val prefs = NoticePrefs.from(org.json.JSONObject("""{"kinds":{"waiting":true,"finished":false},"quiet":true}"""))
-        assertEquals(mapOf("waiting" to true, "finished" to false, "pr" to true, "review" to true), prefs.kinds)
+        assertEquals(mapOf("waiting" to true, "finished" to false, "pr" to true, "review" to true, "agent" to true), prefs.kinds)
         assertTrue(prefs.quiet)
         val json = prefs.with("pr", false).toJson()
         assertEquals(false, json.getJSONObject("kinds").getBoolean("pr"))

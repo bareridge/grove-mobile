@@ -3,6 +3,7 @@ package com.jjrpf.grovemobile.app
 import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
+import android.app.NotificationChannelGroup
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
@@ -137,6 +138,21 @@ object NoticeShower {
         val nm = context.getSystemService(NotificationManager::class.java)
         if (nm.getNotificationChannel(Channels.NEEDS_YOU) == null) nm.createNotificationChannel(NotificationChannel(Channels.NEEDS_YOU, "Waiting on you", NotificationManager.IMPORTANCE_HIGH).apply { description = "An agent is blocked until you answer it" })
         if (nm.getNotificationChannel(Channels.UPDATES) == null) nm.createNotificationChannel(NotificationChannel(Channels.UPDATES, "Grove updates", NotificationManager.IMPORTANCE_DEFAULT).apply { description = "An agent finished, your PRs changing, review requests" })
+        // Agent messages: one channel per priority, so the phone's own settings can quiet low ones and keep urgent ones loud.
+        val groupId = "agent-messages"
+        if (nm.getNotificationChannelGroup(groupId) == null) nm.createNotificationChannelGroup(NotificationChannelGroup(groupId, "Agent messages"))
+        fun agent(id: String, name: String, importance: Int, what: String) {
+            if (nm.getNotificationChannel(id) != null) return
+            nm.createNotificationChannel(NotificationChannel(id, name, importance).apply {
+                description = what
+                group = groupId
+                if (id == Channels.AGENT_URGENT) enableVibration(true)
+            })
+        }
+        agent(Channels.AGENT_LOW, "Agent messages: low", NotificationManager.IMPORTANCE_LOW, "What an agent or script sends with grove notify --priority low: silent, in the shade")
+        agent(Channels.AGENT_DEFAULT, "Agent messages", NotificationManager.IMPORTANCE_DEFAULT, "What an agent or script sends with grove notify")
+        agent(Channels.AGENT_HIGH, "Agent messages: high", NotificationManager.IMPORTANCE_HIGH, "grove notify --priority high: pops up")
+        agent(Channels.AGENT_URGENT, "Agent messages: urgent", NotificationManager.IMPORTANCE_HIGH, "grove notify --priority urgent: pops up and vibrates")
         if (nm.getNotificationChannel(Channels.OLD) != null) nm.deleteNotificationChannel(Channels.OLD)
     }
 
@@ -158,7 +174,7 @@ object NoticeShower {
         ensureChannels(context)
         val pi = PendingIntent.getActivity(context, 0, Intent(context, AppActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val text = if (push.count == 1) "Something needs a look" else "${push.count} updates"
-        NotificationManagerCompat.from(context).notify("bare".hashCode(), NotificationCompat.Builder(context, Channels.of(push.tag)).setSmallIcon(android.R.drawable.stat_notify_chat).setContentTitle("Grove").setContentText("$text. The bridge couldn't be reached to say what; open the app.").setAutoCancel(true).setContentIntent(pi).setGroup(GROUP).build())
+        NotificationManagerCompat.from(context).notify("bare".hashCode(), NotificationCompat.Builder(context, push.channel).setSmallIcon(android.R.drawable.stat_notify_chat).setContentTitle("Grove").setContentText("$text. The bridge couldn't be reached to say what; open the app.").setAutoCancel(true).setContentIntent(pi).setGroup(GROUP).build())
     }
 
     /** A tap opens the PR's page in the browser, or the app on that bridge (and the pane, when there is one). */
@@ -170,11 +186,11 @@ object NoticeShower {
         }
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         val pi = PendingIntent.getActivity(context, id, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        val urgent = p.channel == Channels.NEEDS_YOU
+        val urgent = Channels.loud(p.channel)
         return NotificationCompat.Builder(context, p.channel).setSmallIcon(android.R.drawable.stat_notify_chat).setContentTitle(p.shown.title).setContentText(p.shown.body).setStyle(NotificationCompat.BigTextStyle().bigText(p.shown.body))
             .setAutoCancel(true).setContentIntent(pi)
             .setCategory(if (urgent) Notification.CATEGORY_REMINDER else Notification.CATEGORY_STATUS)
-            .setPriority(if (urgent) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT) // Android 7, before channels
+            .setPriority(when { urgent -> NotificationCompat.PRIORITY_HIGH; p.channel == Channels.AGENT_LOW -> NotificationCompat.PRIORITY_LOW; else -> NotificationCompat.PRIORITY_DEFAULT }) // Android 7, before channels
     }
 }
 

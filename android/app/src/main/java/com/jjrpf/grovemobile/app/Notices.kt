@@ -21,9 +21,18 @@ data class Notice(
     val pane: String?,
     val url: String?,
     val at: Long,
+    /** Agent messages only (`kind` "agent"): how urgent the sender says it is, one of [PRIORITIES], or "" when the bridge sent none. */
+    val priority: String = "",
+    /** Agent messages only: the bridge name of the machine it was sent on, the sender's worktree (`<repo>/<folder>`, "" outside one) and its agent ("" for a script). */
+    val machine: String = "",
+    val worktree: String = "",
+    val agent: String = "",
 )
 
-val NOTICE_KINDS = listOf("waiting", "finished", "pr", "review")
+val NOTICE_KINDS = listOf("waiting", "finished", "pr", "review", "agent")
+
+/** What a sender may call an agent message's urgency, quietest first (`grove notify --priority`). */
+val PRIORITIES = listOf("low", "default", "high", "urgent")
 
 /** A stretch of each day with no notices, on the phone's clock: minutes since midnight (`to` may be past midnight) and its time zone. */
 data class QuietHours(val from: Int, val to: Int, val tz: String) {
@@ -54,6 +63,8 @@ data class NoticePrefs(
     val quiet: Boolean = false,
     val groves: Map<String, Boolean> = emptyMap(),
     val quietHours: QuietHours? = null,
+    /** Worktrees (`<repo>/<folder>`) whose agent messages this device doesn't get: only the muted ones are kept. */
+    val worktrees: Map<String, Boolean> = emptyMap(),
 ) {
     fun with(kind: String, on: Boolean) = copy(kinds = kinds + (kind to on))
 
@@ -62,11 +73,17 @@ data class NoticePrefs(
     /** Only muted groves are kept: a grove not listed is on. */
     fun withGrove(grove: String, on: Boolean) = copy(groves = if (on) groves - grove else groves + (grove to false))
 
+    fun worktreeOn(worktree: String) = worktrees[worktree] != false
+
+    /** Only muted worktrees are kept: a worktree not listed is on. */
+    fun withWorktree(worktree: String, on: Boolean) = copy(worktrees = if (on) worktrees - worktree else worktrees + (worktree to false))
+
     fun toJson(): JSONObject = JSONObject()
         .put("kinds", JSONObject().also { o -> NOTICE_KINDS.forEach { o.put(it, kinds[it] != false) } })
         .put("quiet", quiet)
         .put("groves", JSONObject().also { o -> groves.forEach { (g, on) -> o.put(g, on) } })
         .put("quietHours", quietHours?.toJson() ?: JSONObject.NULL)
+        .put("worktrees", JSONObject().also { o -> worktrees.forEach { (w, on) -> o.put(w, on) } })
 
     companion object {
         fun from(o: JSONObject?): NoticePrefs {
@@ -74,7 +91,9 @@ data class NoticePrefs(
             val k = o.optJSONObject("kinds")
             val g = o.optJSONObject("groves")
             val groves = g?.keys()?.asSequence()?.filter { g.opt(it) is Boolean }?.associateWith { g.getBoolean(it) }.orEmpty()
-            return NoticePrefs(NOTICE_KINDS.associateWith { k == null || k.isNull(it) || k.optBoolean(it, true) }, !o.isNull("quiet") && o.optBoolean("quiet", false), groves, QuietHours.from(o.optJSONObject("quietHours")))
+            val w = o.optJSONObject("worktrees")
+            val worktrees = w?.keys()?.asSequence()?.filter { w.opt(it) is Boolean }?.associateWith { w.getBoolean(it) }.orEmpty()
+            return NoticePrefs(NOTICE_KINDS.associateWith { k == null || k.isNull(it) || k.optBoolean(it, true) }, !o.isNull("quiet") && o.optBoolean("quiet", false), groves, QuietHours.from(o.optJSONObject("quietHours")), worktrees)
         }
     }
 }
@@ -90,7 +109,8 @@ private fun JSONObject.sOrNull(k: String): String? = if (isNull(k)) null else op
 
 fun parseNotice(o: JSONObject): Notice? {
     val id = o.s("id").ifEmpty { return null }
-    return Notice(id, o.s("kind"), o.s("what"), o.s("grove"), o.s("groveName"), o.s("title"), o.s("body"), o.s("tag").ifEmpty { id }, o.sOrNull("pane"), o.sOrNull("url"), if (o.isNull("at")) 0L else o.optLong("at", 0L))
+    return Notice(id, o.s("kind"), o.s("what"), o.s("grove"), o.s("groveName"), o.s("title"), o.s("body"), o.s("tag").ifEmpty { id }, o.sOrNull("pane"), o.sOrNull("url"), if (o.isNull("at")) 0L else o.optLong("at", 0L),
+        o.s("priority").takeIf { it in PRIORITIES } ?: "", o.s("machine"), o.s("worktree"), o.s("agent"))
 }
 
 fun parseSubscription(o: JSONObject?): Subscription? {
@@ -129,16 +149,58 @@ object NoticeText {
     fun spansGroves(notices: List<Notice>) = notices.map { it.grove }.toSet().size > 1
 }
 
+// ---- the Agent messages list -------------------------------------------------------------
+
+/** What the Agent messages list says under a message's title: its worktree and agent, and the machine when there is more than one. Empty parts are left out. */
+fun agentSource(n: Notice, withMachine: Boolean): String =
+    listOf(n.worktree, n.agent, if (withMachine) n.machine else "").filter { it.isNotEmpty() }.joinToString(" · ")
+
+/** How long ago, in a few words: "just now", "5 min ago", "3 h ago", "2 d ago". */
+fun agoText(at: Long, now: Long): String {
+    val s = (now - at) / 1000
+    return when {
+        s < 60 -> "just now"
+        s < 3600 -> "${s / 60} min ago"
+        s < 86_400 -> "${s / 3600} h ago"
+        else -> "${s / 86_400} d ago"
+    }
+}
+
+/** The worktrees to offer a mute for: those that sent a message (newest first) and those already muted, each once. */
+fun muteChoices(messages: List<Notice>, prefs: NoticePrefs): List<String> =
+    (messages.sortedByDescending { it.at }.map { it.worktree } + prefs.worktrees.keys).filter { it.isNotEmpty() }.distinct()
+
 // ---- notices to notifications ------------------------------------------------------------
 
-/** The phone's notification channels. Waiting on you is the urgent one (heads-up); the rest are updates. */
+/**
+ * The phone's notification channels. Waiting on you is the urgent one (heads-up); the rest are updates.
+ * Agent messages have a channel per priority (Android fixes a channel's importance, so how loudly
+ * one shows is the channel it is posted on): low is silent, default is a normal notification,
+ * high and urgent pop up, urgent also vibrating longer.
+ */
 object Channels {
     const val NEEDS_YOU = "needs-you"
     const val UPDATES = "updates"
+    const val AGENT_LOW = "agent-low"
+    const val AGENT_DEFAULT = "agent-default"
+    const val AGENT_HIGH = "agent-high"
+    const val AGENT_URGENT = "agent-urgent"
+    val AGENT = listOf(AGENT_LOW, AGENT_DEFAULT, AGENT_HIGH, AGENT_URGENT)
     /** The single channel of earlier builds, removed when the two above are made. */
     const val OLD = "notices"
 
     fun of(kind: String) = if (kind == "waiting") NEEDS_YOU else UPDATES
+
+    /** An agent message's channel: its priority's, and a sender that gave none or one this app doesn't know gets the default. */
+    fun agent(priority: String) = when (priority) { "low" -> AGENT_LOW; "high" -> AGENT_HIGH; "urgent" -> AGENT_URGENT; else -> AGENT_DEFAULT }
+
+    fun of(n: Notice) = if (n.kind == "agent") agent(n.priority) else of(n.kind)
+
+    /** How loud a channel is: 0 quietest to 3 loudest, to pick the most urgent of a batch. */
+    fun rank(channel: String) = when (channel) { NEEDS_YOU, AGENT_URGENT -> 3; AGENT_HIGH -> 2; AGENT_LOW -> 0; else -> 1 }
+
+    /** A pop-up (heads-up) channel. */
+    fun loud(channel: String) = rank(channel) >= 2
 }
 
 /** What a tap on a notification opens. */
@@ -162,16 +224,25 @@ fun planNotifications(bridge: String, notices: List<Notice>): List<Planned> {
     val withGrove = NoticeText.spansGroves(latest)
     val out = latest.map { n ->
         val s = NoticeText.shown(n, withGrove)
+        // An agent message opens its sender's chat (the pane), and only without one its link; a PR opens its page.
         val tap = when {
+            n.kind == "agent" && s.pane != null -> Tap.PaneOf(bridge, s.pane)
             s.url?.startsWith("https://") == true -> Tap.Web(s.url)
             s.pane != null -> Tap.PaneOf(bridge, s.pane)
             else -> Tap.BridgeOf(bridge)
         }
-        Planned("$bridge/${s.tag}", Channels.of(n.kind), s, tap)
+        Planned("$bridge/${s.tag}", Channels.of(n), s, tap)
     }
     if (latest.size == 1) return out
     val sum = NoticeText.summary(latest)
-    val channel = if (latest.any { Channels.of(it.kind) == Channels.NEEDS_YOU }) Channels.NEEDS_YOU else Channels.UPDATES
+    // The summary is as loud as the loudest of them: Waiting on you first, then a pop-up agent message; a batch of
+    // only agent messages stays on the agent channels, and anything else is an update.
+    val chans = latest.map { Channels.of(it) }
+    val channel = when {
+        Channels.NEEDS_YOU in chans -> Channels.NEEDS_YOU
+        chans.any { Channels.loud(it) } || latest.all { it.kind == "agent" } -> chans.maxByOrNull { Channels.rank(it) }!!
+        else -> Channels.UPDATES
+    }
     return out + Planned("$bridge/summary", channel, sum, Tap.BridgeOf(bridge), summary = true, lines = latest.map { it.title })
 }
 
@@ -219,12 +290,15 @@ fun newestAt(notices: List<Notice>, floor: Long): Long = maxOf(floor, notices.ma
 // ---- the push itself --------------------------------------------------------------------
 
 /** What Firebase carries (docs/bridge-protocol.md, `notify.subscribe`): how many, what kind, a pane to open. No words. */
-data class PushData(val count: Int, val tag: String, val open: String?) {
+data class PushData(val count: Int, val tag: String, val open: String?, val kind: String = "", val priority: String = "") {
+    /** The channel for the bare notification, when the push is all there is to say: an agent message's priority, else the kind's. */
+    val channel: String get() = if (kind == "agent" || tag == "msg") Channels.agent(priority) else Channels.of(tag)
+
     /** The pane key of an `open` path like `/?pane=w1:p1`, or null for a list of several. */
     val pane: String? get() = open?.substringAfter("pane=", "")?.substringBefore('&')?.ifEmpty { null }
 
     companion object {
-        fun parse(data: Map<String, String>) = PushData(data["count"]?.toIntOrNull()?.coerceAtLeast(1) ?: 1, data["tag"].orEmpty(), data["open"]?.takeIf { it.startsWith("/") })
+        fun parse(data: Map<String, String>) = PushData(data["count"]?.toIntOrNull()?.coerceAtLeast(1) ?: 1, data["tag"].orEmpty(), data["open"]?.takeIf { it.startsWith("/") }, data["kind"].orEmpty(), data["priority"].orEmpty())
     }
 }
 
