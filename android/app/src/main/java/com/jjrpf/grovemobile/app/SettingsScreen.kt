@@ -108,6 +108,9 @@ fun SettingsScreen(model: AppModel, onBack: () -> Unit) {
             }
             item(key = "quiet") { Switch("Quiet: nothing for now", settings.quiet) { on -> model.updateSettings { it.copy(quiet = on) } } }
 
+            item(key = "ongoing") { Switch("Ongoing notification while agents work", settings.ongoing) { on -> model.updateSettings { it.copy(ongoing = on) } } }
+            item(key = "ongoing-note") { Text("Counts and the agent that changed last, quietly in the shade, from when this phone last heard from your machines. The Agents widget (add it from the home screen) shows the same, per machine. Needs the phone's notification permission.", color = quiet, style = MaterialTheme.typography.bodySmall) }
+
             item { Heading("Usage") }
             item {
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { model.openUsage(UsageFocus()) }, verticalAlignment = Alignment.CenterVertically) {

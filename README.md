@@ -388,6 +388,13 @@ What an agent or script sends with `grove notify` arrives as its own kind of not
 
 The web app's service worker already shows the bridge's push for them; the list, channels and mute are native-only so far.
 
+**What's in flight (native app).** Two optional views of how many agents need you, are working or are done, per machine:
+
+- **An ongoing notification**, off until you turn on Settings → Notifications → *Ongoing notification while agents work*. It is up while any agent is working or waiting on you, says the counts and which agent changed last (tap opens that agent), and goes away when nothing is. It is quiet (no sound or pop-up) and says when it was last read.
+- **The Agents home-screen widget**, there only if you add it: one line per machine (needs you, working, done), and a tap opens the app on the agent that changed last.
+
+Both are drawn from the panes the app already receives: live while the app is open, and with the app closed they move on each push (so on a phone with push set up, when an agent waits or finishes), reading each machine once. Without push, or with a machine off, they show what was last read and the time. Groves you hid in Settings are left out. Nothing new is needed from the bridge or grove.
+
 **What each way of running the app gets:**
 
 | Running the app as | Notifications |
