@@ -105,11 +105,12 @@ fun avatarColor(name: String): Long {
 fun avatarLetter(name: String): String = name.trim().take(1).uppercase().ifEmpty { "?" }
 
 /** The line under a worktree's name: repo, ticket with its status, then the agent's state. */
-fun rowSubline(r: Row): String = buildList {
+fun rowSubline(r: Row, agentKind: String = ""): String = buildList {
     add(r.repo)
     if (r.ticket.isNotEmpty()) add(r.ticket + if (r.ticketStatus.isNotEmpty()) " · ${r.ticketStatus}" else "")
     if (r.agentTop.isNotEmpty() && r.agentTop != "-" && r.agentText.isNotEmpty()) add(r.agentText)
     else if (r.agentTop.isEmpty() && r.agent.isNotEmpty() && r.agent != "-") add(r.agent)
+    modeOf(r, agentKind)?.let { add("${modeLabel(it.mode)} mode") }
 }.filter { it.isNotEmpty() }.joinToString(" · ")
 
 /** The pane to open for a row: the most urgent one of its workspace (blocked, done, working, idle, then the rest). */
@@ -136,6 +137,7 @@ fun sheetFacts(r: Row, panes: List<Pane>): List<Pair<String, String>> {
         "PR" to prChip(r.pr)?.text.orEmpty(),
         "Git" to git,
         "Model" to r.model,
+        "Mode" to modeOf(r, panes.let(::urgentPane)?.agent.orEmpty())?.let { modeLabel(it.mode) }.orEmpty(),
         "Base" to r.base.takeIf { it != "main" }.orEmpty(),
         "Path" to r.path,
     ).filter { it.second.isNotEmpty() }

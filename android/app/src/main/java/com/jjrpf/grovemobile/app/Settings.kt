@@ -27,6 +27,8 @@ data class Settings(
     val layout: String = "two",
     /** How firm the buzz under taps and results is: one of [HAPTIC_LEVELS]. */
     val haptics: String = "medium",
+    /** An ongoing notification while agents work (#76). Off until asked for. */
+    val ongoing: Boolean = false,
 ) {
     fun hidden(bridgeId: String): Set<String> = hiddenGroves[bridgeId].orEmpty()
 
@@ -47,18 +49,20 @@ data class Settings(
         .put("haptics", haptics)
         .put("kinds", JSONObject(notifyKinds as Map<*, *>))
         .put("hidden", JSONObject().also { o -> hiddenGroves.forEach { (b, g) -> o.put(b, JSONArray(g.toList())) } })
+        .also { if (ongoing) it.put("ongoing", true) }
         .toString()
 
     companion object {
         /** The notice kinds the bridge knows (`Prefs.kinds`), with the words a person reads. */
         val LAYOUTS = listOf("one", "two", "three")
         val HAPTIC_LEVELS = listOf("off", "light", "medium", "strong")
-        val NOTICE_KINDS = listOf("waiting", "finished", "pr", "review")
+        val NOTICE_KINDS = listOf("waiting", "finished", "pr", "review", "agent")
         fun kindLabel(kind: String) = when (kind) {
             "waiting" -> "An agent is waiting on me"
             "finished" -> "An agent finished"
             "pr" -> "My pull requests change"
             "review" -> "Someone asks me to review"
+            "agent" -> "Agent messages (grove notify)"
             else -> kind
         }
 
@@ -81,6 +85,7 @@ data class Settings(
                     val ids = hidden.optJSONArray(b)?.let { a -> (0 until a.length()).map { a.optString(it) }.filter { it.isNotEmpty() }.toSet() }
                     if (ids.isNullOrEmpty()) null else b to ids
                 }?.toMap().orEmpty(),
+                ongoing = o.opt("ongoing") == true,
             )
         }
     }

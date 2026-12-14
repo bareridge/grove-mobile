@@ -168,6 +168,7 @@ private fun BoardPage(client: BridgeClient, notify: NotifyController, secrets: S
             item { EmptyNote(if (query.isNotBlank() || !all) "Nothing matches." else "No worktrees open. Tap + to start work.") }
         }
         if (recent.isNotEmpty()) { item { GroupHeader("Just now") }; item { RecentNotices(recent) } }
+        item(key = "agent-messages") { AgentMessagesCard(notify, conn is Conn.Online, panes, onOpenPane, uri::openUri) }
         item { Column(Modifier.padding(top = 18.dp)) { NotifyCard(notify, conn is Conn.Online, g?.groves.orEmpty()) } }
     }
     if (pruneNeeded.value) {
@@ -239,7 +240,7 @@ internal fun WorktreeRow(r: Row, panes: List<Pane>, nested: Boolean, mark: MarkS
             Box(Modifier.weight(1f, fill = false)) { RowName(r.folder) }
             if (epic != null) SmallChip(r.epic, accent = true, onClick = epic)
         }
-        RowSub(rowSubline(r))
+        RowSub(rowSubline(r, urgentPane(mine)?.agent.orEmpty()))
         RowSummary(r.summary)
     }
 }

@@ -5,6 +5,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.flow.onSubscription
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -49,6 +53,8 @@ class BridgeClient(val bridge: Bridge, private val http: OkHttpClient, private v
     /** Prompts written in a chat, typed into their panes in order once the bridge has the session. */
     val outbox: Outbox? = cache?.let { c -> Outbox(bridge.id, c.store, { socket?.send(it) == true }) }
     /** The open chat of this bridge (one pane at a time). */
+    /** Files of the agent's machine, for the visuals in a chat (needs the `files` extension). */
+    val visuals = VisualLoader(HttpFileSource(bridge.url, http))
     val chat = ChatController(bridge, http, scope, cache, outbox) { socket?.send(it) == true }
 
     private val savedFlow = MutableStateFlow<List<ThreadInfo>>(emptyList())
@@ -74,6 +80,7 @@ class BridgeClient(val bridge: Bridge, private val http: OkHttpClient, private v
     var onNotices: ((List<Notice>) -> Unit)? = null
 
     override suspend fun call(type: String, fields: JSONObject): Msg.Ok = callOver(calls, { socket }, type, fields)
+    override suspend fun ask(type: String, fields: JSONObject, timeoutMs: Long): Msg = askOver(calls, { socket }, type, fields, timeoutMs)
 
     private val incomingFlow = MutableSharedFlow<String>(extraBufferCapacity = 1024)
     /** Every text frame the bridge sends, as it came, for screens that read their own messages (see PaneLink). */
@@ -86,6 +93,24 @@ class BridgeClient(val bridge: Bridge, private val http: OkHttpClient, private v
     private val epicsFlow = MutableStateFlow<Map<String, Msg.Epic>>(emptyMap())
     /** The epic plans read so far, by [Epics.keyOf]. */
     val epics: StateFlow<Map<String, Msg.Epic>> = epicsFlow
+
+    private val usageFlow = MutableStateFlow<UsageState?>(null)
+    /** This machine's answer to the Usage page's last `usage.summary`, or null before it asked. */
+    val usage: StateFlow<UsageState?> = usageFlow
+    @Volatile private var usageId = ""
+
+    private val previewFlow = MutableStateFlow<PreviewState?>(null)
+    /** The Servers page's state for the worktree it last asked about (`preview.list`, `preview.open`), or null before it asked. */
+    val preview: StateFlow<PreviewState?> = previewFlow
+    @Volatile private var previewId = ""
+    /** What the pending `preview.open` was for: its port. */
+    @Volatile private var previewOpening: Int? = null
+    private val extensionsFlow = MutableStateFlow<Set<String>?>(null)
+    /** The extensions the bridge says it runs (`bridge.extensions`), or null before it has said. A feature of an extension shows only where it is listed. */
+    val extensions: StateFlow<Set<String>?> = extensionsFlow
+    private val shareFlow = MutableStateFlow<ShareLinks?>(null)
+    /** Watch links and the messages waiting on them, while some screen watches them (`share.watch`). */
+    val shareLinks: StateFlow<ShareLinks?> = shareFlow
 
     private var job: Job? = null
     private var socket: WebSocket? = null
@@ -110,6 +135,10 @@ class BridgeClient(val bridge: Bridge, private val http: OkHttpClient, private v
 
                     override fun onMessage(webSocket: WebSocket, text: String) {
                         incomingFlow.tryEmit(text)
+                        Share.extensionsOf(text)?.let { extensionsFlow.value = it }
+                        Share.linksOf(text)?.let { shareFlow.value = it; return }
+                        Usage.answerOf(text, usageId)?.let { usageId = ""; usageFlow.value = it; return }
+                        Preview.answerOf(text, previewId)?.let { onPreview(it); return }
                         chat.onMessage(text)
                         if (outbox?.onMessage(text) == true) return
                         val m = parseMessage(text)
@@ -152,6 +181,8 @@ class BridgeClient(val bridge: Bridge, private val http: OkHttpClient, private v
                 socket = ws
                 val why = try { ended.await() } finally { ws.cancel() }
                 connFlow.value = Conn.Offline(why)
+                if (previewFlow.value is PreviewState.Asking || previewId.isNotEmpty()) { previewId = ""; previewFlow.value = PreviewState.Missing("Offline: $why") }
+                if (usageFlow.value == UsageState.Asking) usageFlow.value = UsageState.Missing("Offline: $why")
                 secretsFlow.value = emptyList() // what was waiting can no longer be answered from here
                 outbox?.disconnected()
                 publish { log.connectionLost() }
@@ -184,6 +215,81 @@ class BridgeClient(val bridge: Bridge, private val http: OkHttpClient, private v
     fun checkForUpdate() {
         updateFlow.value = null
         send("""{"t":"update.check"}""")
+    }
+
+    /** Asks this machine for its usage over [days] days; the answer (or why there is none) arrives as [usage]. */
+    fun askUsage(days: Int, force: Boolean = false) {
+        val id = "usage-" + newId()
+        usageId = id
+        usageFlow.value = UsageState.Asking
+        if (!send(Usage.summary(id, days, force))) {
+            usageId = ""
+            usageFlow.value = UsageState.Missing((connFlow.value as? Conn.Offline)?.why?.let { "Offline: $it" } ?: "Not connected yet.")
+        }
+    }
+
+    /** Asks which ports [r]'s worktree listens on; the answer (or why there is none) arrives as [preview]. */
+    fun askPreview(grove: String, repo: String, folder: String) {
+        val id = "preview-" + newId()
+        previewId = id
+        previewOpening = null
+        previewFlow.value = PreviewState.Asking
+        if (!send(Preview.list(id, grove, repo, folder))) failPreview()
+    }
+
+    /** Asks the bridge for a link to [port] of that worktree; it arrives in [preview]'s `link`. */
+    fun openPreview(grove: String, repo: String, folder: String, port: Int) {
+        val ports = (previewFlow.value as? PreviewState.Ports) ?: return
+        val id = "preview-" + newId()
+        previewId = id
+        previewOpening = port
+        previewFlow.value = ports.copy(opening = port, link = null, note = "")
+        if (!send(Preview.open(id, grove, repo, folder, port))) failPreview()
+    }
+
+    /** Takes a link off the bridge once the page is done with it (`preview.close`); it answers ok, which nothing waits for. */
+    fun closePreview(path: String) { send(Preview.close("preview-" + newId(), path)) }
+
+    private fun failPreview() {
+        previewId = ""
+        previewOpening = null
+        previewFlow.value = PreviewState.Missing((connFlow.value as? Conn.Offline)?.why?.let { "Offline: $it" } ?: "Not connected yet.")
+    }
+
+    private fun onPreview(a: Preview.Answer) {
+        val opening = previewOpening
+        previewId = ""
+        previewOpening = null
+        val was = previewFlow.value as? PreviewState.Ports
+        previewFlow.value = when (a) {
+            is Preview.Answer.Ports -> PreviewState.Ports(a.ports)
+            is Preview.Answer.Opened -> (was ?: PreviewState.Ports(emptyList())).copy(opening = null, link = a.link, note = "")
+            // A refusal to open keeps the list: the port may have gone, and the bridge says so.
+            is Preview.Answer.Failed -> if (opening != null && was != null) was.copy(opening = null, note = a.why) else PreviewState.Missing(a.why)
+        }
+    }
+
+    /** Sends one share request (`share.*`) and waits for the bridge's answer to it, or its own words for why not. */
+    suspend fun share(type: String, fields: JSONObject): ShareReply {
+        val id = "share-" + newId()
+        val frame = JSONObject(fields.toString()).put("t", type).put("id", id).toString()
+        // Online first: right after the app opens (a link was tapped) the connection may still be coming up.
+        val online = withTimeoutOrNull(10_000) { connFlow.first { it == Conn.Online } }
+        if (online == null) return ShareReply.Failed((connFlow.value as? Conn.Offline)?.why?.let { "Can't reach ${bridge.name}: $it" } ?: "Can't reach ${bridge.name} yet.")
+        return try {
+            withTimeoutOrNull(15_000) {
+                // Listen before sending, so a quick answer isn't missed.
+                incoming.onSubscription { if (!send(frame)) throw BridgeError("Not connected to the bridge.") }.mapNotNull { Share.answerOf(it, id) }.first()
+            } ?: ShareReply.Failed("The bridge didn't answer.")
+        } catch (e: BridgeError) {
+            ShareReply.Failed(e.message ?: "Not connected to the bridge.")
+        }
+    }
+
+    /** Starts (or stops) the live list of watch links; a bridge without share links answers an error, which [shareLinks] ignores. */
+    fun watchShare(on: Boolean) {
+        if (!on) { send("""{"t":"share.unwatch","id":"share-unwatch"}"""); return }
+        send("""{"t":"share.watch","id":"share-watch"}""")
     }
 
     fun stop() {

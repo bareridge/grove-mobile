@@ -2,7 +2,7 @@
 
 The Bridge Protocol v1 specification, JSON Schema, and fixtures live with the bridge in [`bareridge/grove`](https://github.com/bareridge/grove), shared between `grove-mobile` and the Grove TUI interconnect.
 
-`grove-mobile` is currently pinned to **`grove-bridge` `v1.2.0-edge.1`** in [`package.json`](../package.json).
+`grove-mobile` is currently pinned to **`grove-bridge` `v1.2.0-edge.3`** in [`package.json`](../package.json).
 
 - **Specification**: [`docs/bridge-protocol.md` at `bridge-v1.2.0-edge.4`](https://github.com/bareridge/grove/blob/bridge-v1.2.0-edge.4/docs/bridge-protocol.md) (also installed locally at `node_modules/grove-bridge/docs/bridge-protocol.md` after `bun install`)
 - **JSON Schema & fixtures**: [`protocol/v1/` at `bridge-v1.2.0-edge.4`](https://github.com/bareridge/grove/tree/bridge-v1.2.0-edge.4/protocol/v1) (`node_modules/grove-bridge/protocol/v1/`)

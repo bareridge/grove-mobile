@@ -103,6 +103,15 @@ class ChatTest {
         assertEquals(null to "Upload failed (403)", readUploadAnswer(403, "Bad origin"))
     }
 
+    @Test fun `the phone names its own attachments and knows which are pictures`() {
+        assertEquals("photo-20260102-030405.jpg", AttachNames.photo("20260102-030405"))
+        assertEquals("pasted-20260102-030405.png", AttachNames.pasted("image/png", "20260102-030405"))
+        assertEquals("pasted-20260102-030405-2.jpg", AttachNames.pasted("IMAGE/JPEG; charset=x", "20260102-030405", 2))
+        assertEquals("pasted-s.bin", AttachNames.pasted("application/x-unknown", "s"))
+        assertTrue(AttachNames.isImage("Screenshot.PNG")); assertTrue(AttachNames.isImage("image/webp"))
+        assertFalse(AttachNames.isImage("notes.txt")); assertFalse(AttachNames.isImage("noext"))
+    }
+
     @Test fun `markdown reads code, bold, italics, links, lists, headings and quotes`() {
         val b = ChatMarkdown.blocks("# Title\n\nSome `code`, **bold**, *it* and [a link](https://example.test/x).\n\n- one\n- two\n\n1. first\n\n> quoted\n\n```kt\nval x = 1\n```")
         assertEquals(Block.Heading(1, listOf(Span("Title"))), b[0])

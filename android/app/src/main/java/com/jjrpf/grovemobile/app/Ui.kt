@@ -90,6 +90,8 @@ fun AppRoot(model: AppModel) {
     val bridges by model.bridges.collectAsState()
     val selected by model.selected.collectAsState()
     val settingsOpen by model.settingsOpen.collectAsState()
+    val usageOpen by model.usageOpen.collectAsState()
+    val previewOpen by model.previewOpen.collectAsState()
     val settings by model.settings.collectAsState()
     val groups by model.groups.collectAsState()
     val bridge = bridges.firstOrNull { it.id == selected }
@@ -98,9 +100,11 @@ fun AppRoot(model: AppModel) {
     BackHandler(enabled = (bridge != null || group != null) && !settingsOpen) { model.open(null) }
     // On a tablet or a phone on its side the page keeps a readable width, centred.
     val agents by model.agents.collectAsState()
-    WithHaptics(settings.haptics) { androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides MaterialTheme.colorScheme.onBackground, LocalAgents provides AgentNaming(agents, model::updateAgents)) { Box(Modifier.fillMaxSize().background(Bg), contentAlignment = Alignment.TopCenter) {
+    WithHaptics(settings.haptics) { androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides MaterialTheme.colorScheme.onBackground, LocalAgents provides AgentNaming(agents, model::updateAgents), LocalOpenUsage provides model::openUsage, LocalOpenPreview provides model::openPreview) { Box(Modifier.fillMaxSize().background(Bg), contentAlignment = Alignment.TopCenter) {
         Box(Modifier.readableWidth().fillMaxHeight()) {
             when {
+                previewOpen != null -> PreviewScreen(model, previewOpen!!) { model.openPreview(null) }
+                usageOpen != null -> UsageScreen(model, usageOpen!!) { model.openUsage(null) }
                 settingsOpen -> SettingsScreen(model) { model.openSettings(false) }
                 group != null -> GroupRoot(model, group, bridges, settings, onSettings = { model.openSettings(true) }) { model.open(null) }
                 bridge == null -> BridgeListScreen(model, bridges, groups)
@@ -108,6 +112,9 @@ fun AppRoot(model: AppModel) {
                     start = StartWhere(bridges.map { model.client(it) }, { settings.hidden(it) }, { model.open(it) })) { model.open(null) }
             }
         }
+        // A prompt link opened on the phone shows over whatever is open.
+        val opened by model.prompt.collectAsState()
+        opened?.let { PromptLinkSheet(model, it) }
     } } }
 }
 
@@ -129,7 +136,9 @@ private fun BridgeRoot(model: AppModel, client: BridgeClient, notify: NotifyCont
     if (pane != null) {
         last = pane
         BackHandler { openId = null; terminal = false }
-        if (pane.chat && !terminal) ChatScreen(client, pane, onTerminal = { terminal = true }) { openId = null }
+        val draft by model.draft.collectAsState()
+        val mine = draft?.takeIf { it.bridge == client.bridge.id && it.pane == pane.id }
+        if (pane.chat && !terminal) ChatScreen(client, pane, onTerminal = { terminal = true }, draft = mine?.text.orEmpty(), onDraftUsed = model::draftUsed) { openId = null }
         else {
             val input by model.input.collectAsState()
             val key = InputPrefs.paneKey(client.bridge.id, pane.id)

@@ -30,6 +30,20 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- A prompt link (docs/bridge-protocol.md, Share links): the app's own form, and the bridge's page.
+                 Opening one only shows a draft once its bridge has read it back; nothing is sent. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="grove-mobile" android:host="prompt" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="*" android:path="/share/prompt" />
+            </intent-filter>
         </activity>
 
         <!-- The legacy web shell around the bridge's web app: no icon of its own. The native app's
@@ -50,6 +64,19 @@
                 <action android:name="com.google.firebase.MESSAGING_EVENT" />
             </intent-filter>
         </service>
+
+        <!-- The home-screen widget (#76): agents needing you, working and done, per machine. Shown only if the person adds it. -->
+        <receiver
+            android:name=".app.OngoingWidget"
+            android:exported="false"
+            android:label="@string/widget_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/ongoing_widget_info" />
+        </receiver>
 
         <!-- Shares downloaded update APKs in cacheDir/updates/ with Android's package installer. -->
         <provider
