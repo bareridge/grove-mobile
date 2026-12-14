@@ -14,7 +14,7 @@ import java.util.Base64
 // What no test covers: a real Keystore Ed25519 key and a real fingerprint.
 
 private fun pending(id: String = "r1", worktree: String = "acme-web/GH-12-Preview", expires: Long = 2_000_000L) =
-    PendingSecret(id, "op://Grove/item/field", "deploy the preview", "n1", expires, "core-node", worktree, "claude", "claude")
+    PendingSecret(id, "op://Grove/item/field", "deploy the preview", "n1", expires, "build-box", worktree, "claude", "claude")
 
 private class SecretsBridge : Link {
     val sent = ArrayList<Pair<String, JSONObject>>()

@@ -103,6 +103,7 @@ class BridgeLink(private val bridge: Bridge, private val http: OkHttpClient) : L
     }
 
     override suspend fun call(type: String, fields: JSONObject): Msg.Ok = callOver(calls, { socket }, type, fields)
+    override suspend fun ask(type: String, fields: JSONObject, timeoutMs: Long): Msg = askOver(calls, { socket }, type, fields, timeoutMs)
 
     /**
      * Asks for what the bridge sent after [since] and waits up to [waitMs] for the answer, which comes as soon as the

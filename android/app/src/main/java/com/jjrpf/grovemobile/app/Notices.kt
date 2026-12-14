@@ -322,7 +322,15 @@ class Calls {
 
     /** True when [m] answered a request. */
     fun offer(m: Msg): Boolean {
-        val id = when (m) { is Msg.Ok -> m.id; is Msg.Error -> m.id; else -> null } ?: return false
+        val id = when (m) {
+            is Msg.Ok -> m.id
+            is Msg.Error -> m.id
+            // The vault answers with its own messages, each carrying the id of the request it answers.
+            is Msg.VaultStatus -> m.id
+            is Msg.VaultRequested -> m.id
+            is Msg.VaultResult -> m.id
+            else -> null
+        } ?: return false
         return pending.remove(id)?.complete(m) ?: false
     }
 
@@ -334,4 +342,7 @@ class Calls {
 /** What the notify screens ask through: one `{t, id, ...}` request, its `ok`, or a [BridgeError] with the bridge's own words. */
 interface Link {
     suspend fun call(type: String, fields: JSONObject = JSONObject()): Msg.Ok
+
+    /** Like [call], for a request the bridge answers with a message of its own (the vault's), which is handed back as it is. */
+    suspend fun ask(type: String, fields: JSONObject = JSONObject(), timeoutMs: Long = 15_000): Msg = call(type, fields)
 }
