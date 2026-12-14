@@ -55,7 +55,7 @@ object Visuals {
     val imageMimes = setOf("image/png", "image/jpeg", "image/gif", "image/webp")
     private val dataImage = Regex("""^data:(image/(?:png|jpeg|gif|webp));base64,([A-Za-z0-9+/=\s]+)$""")
     // A path with at least one folder, ending in a picture or page: /tmp/x.png, ./out/chart.html, out\chart.html.
-    private val pathRe = Regex("""(?<![\w./\\:@-])((?:[A-Za-z]:)?(?:~?[/\\]|\.{1,2}[/\\])?(?:[\w.\- ]+[/\\])*[\w.\-]+\.(?:png|jpe?g|gif|webp|html?))(?![\w])""", RegexOption.IGNORE_CASE)
+    private val pathRe = Regex("""(?<![\w./\\:@-])((?:[A-Za-z]:)?(?:(?:~?[/\\]|\.{1,2}[/\\])(?:[\w.\-]+[/\\])*|(?:[\w.\-]+[/\\])+)[\w.\-]+\.(?:png|jpe?g|gif|webp|html?))(?![\w])""", RegexOption.IGNORE_CASE)
 
     fun kindOfPath(path: String): VisualKind? = when (path.substringAfterLast('.', "").lowercase()) {
         in imageExt -> VisualKind.Image
