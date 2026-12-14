@@ -270,6 +270,12 @@ Code says *what* the program does. It rarely says *why*, what we tried that didn
 - **Docs change with the code.** Update the README or this file in the same PR as the change it describes. A doc that's wrong is worse than none, because people trust it.
 - **PRs and issues are documentation too.** A PR description that explains the why is something a reader can learn from years later. Write it for that reader.
 
+**Built: switch agent and permission mode from the phone (#72, E3).** A worktree's sheet switches its agent (with a model) and its permission mode, both through grove (`grove switch-agent`, `grove mode`), each after a confirmation. Decisions made along the way:
+- **The bridge shapes were agreed first, with the bridge (E4).** Two actions, `switch-agent` (`agent`, optional `model`) and `mode` (`ask`, `edits`, `auto` or `full`), and grove's per-worktree `modes` passed through on each board row. The app was built against that with fakes; the final bridge (`v1.2.0-edge.3`) matched it, and the pin moved there.
+- **Dark until the bridge sends `modes`.** The two menu items and the row's mode appear only for a row with `modes`, so an older grove, or a bridge that doesn't pass them, changes nothing a user sees.
+- **The app never decides.** It offers a fixed list of agents and the four modes, and grove refuses what its pack or platform can't do, shown as printed. Nothing is forced, and the busy check is grove's.
+- **The mode shown is the running agent's.** A row can carry one entry per agent kind; the app shows the entry of the kind in its pane, else the first.
+
 ## Words worth knowing
 
 - **Trunk-based development**: everyone merges small changes into one main branch (the trunk) often, instead of keeping long-lived branches.

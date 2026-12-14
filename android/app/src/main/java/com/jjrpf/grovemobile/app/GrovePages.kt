@@ -239,7 +239,7 @@ internal fun WorktreeRow(r: Row, panes: List<Pane>, nested: Boolean, mark: MarkS
             Box(Modifier.weight(1f, fill = false)) { RowName(r.folder) }
             if (epic != null) SmallChip(r.epic, accent = true, onClick = epic)
         }
-        RowSub(rowSubline(r))
+        RowSub(rowSubline(r, urgentPane(mine)?.agent.orEmpty()))
         RowSummary(r.summary)
     }
 }
