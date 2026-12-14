@@ -9,6 +9,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.content.contentReceiver
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
@@ -569,16 +570,33 @@ fun ChatStrip(model: String, pct: Int, onModel: () -> Unit = {}, onUsage: () -> 
     }
 }
 
+/**
+ * Lets a picture or file pasted (or sent by the keyboard, like a GIF or sticker) into the box become an attachment:
+ * each item with a Uri goes to [onPaste] with its type. Text is left to the box. Without [onPaste] this changes nothing.
+ */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+internal fun Modifier.pasteReceiver(onPaste: ((android.net.Uri, String) -> Unit)?): Modifier =
+    if (onPaste == null) this else this.contentReceiver { content ->
+        val data = content.clipEntry.clipData
+        var took = false
+        for (i in 0 until data.itemCount) {
+            val uri = data.getItemAt(i).uri ?: continue
+            val mime = data.description.getMimeType(0)
+            onPaste(uri, mime); took = true
+        }
+        if (took) null else content
+    }
+
 /** The message box: a round attach button, a pill to write in, a round send button (web's .compose). */
 @Composable
-fun Composer(text: String, onText: (String) -> Unit, placeholder: String, canSend: Boolean, onAttach: (() -> Unit)?, onSend: () -> Unit, working: Boolean = false, onStop: () -> Unit = {}, imeAction: ImeAction = ImeAction.Default, onImeAction: (() -> Unit)? = null) {
+fun Composer(text: String, onText: (String) -> Unit, placeholder: String, canSend: Boolean, onAttach: (() -> Unit)?, onSend: () -> Unit, working: Boolean = false, onStop: () -> Unit = {}, imeAction: ImeAction = ImeAction.Default, onImeAction: (() -> Unit)? = null, onPaste: ((android.net.Uri, String) -> Unit)? = null) {
     val buzz = rememberBuzz()
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         if (onAttach != null) Box(Modifier.size(44.dp).clip(CircleShape).border(1.dp, OnBg.copy(alpha = 0.14f), CircleShape).clickable(role = Role.Button, onClickLabel = "Attach a photo or file") { buzz(); onAttach() }, contentAlignment = Alignment.Center) { Icon(IconKind.Clip, Quiet, 22.dp) }
         Box(Modifier.weight(1f).heightIn(min = 44.dp, max = 140.dp).border(1.dp, OnBg.copy(alpha = 0.14f), RoundedCornerShape(22.dp)).padding(horizontal = 16.dp, vertical = 11.dp), contentAlignment = Alignment.CenterStart) {
             if (text.isEmpty()) Text(placeholder, color = Quiet, fontSize = 16.sp)
             androidx.compose.foundation.text.BasicTextField(
-                text, onText, Modifier.fillMaxWidth(), textStyle = androidx.compose.ui.text.TextStyle(color = OnBg, fontSize = 16.sp),
+                text, onText, Modifier.fillMaxWidth().pasteReceiver(onPaste), textStyle = androidx.compose.ui.text.TextStyle(color = OnBg, fontSize = 16.sp),
                 cursorBrush = androidx.compose.ui.graphics.SolidColor(Accent), maxLines = 6,
                 keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.Sentences, imeAction = imeAction),
                 keyboardActions = androidx.compose.foundation.text.KeyboardActions(onAny = { onImeAction?.invoke() ?: defaultKeyboardAction(imeAction) }),

@@ -2,4 +2,6 @@
 <paths>
     <!-- Downloaded APK updates shared with Android's package installer via FileProvider. -->
     <cache-path name="updates" path="updates/" />
+    <!-- A photo taken from the chat's attach button, written here for the camera app and deleted once uploaded. -->
+    <cache-path name="captures" path="captures/" />
 </paths>

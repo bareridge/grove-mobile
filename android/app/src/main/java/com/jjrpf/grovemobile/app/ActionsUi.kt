@@ -83,6 +83,7 @@ fun RowSheet(client: BridgeClient, r: Row, panes: List<Pane>, groveName: String?
     val urgent = urgentPane(mine)
     val naming = LocalAgents.current
     val actions = rowActions(r, urgent != null)
+    val openUsage = LocalOpenUsage.current
 
     fun run(a: RowAction, text: String? = null) {
         val id = client.newId()
@@ -127,6 +128,8 @@ fun RowSheet(client: BridgeClient, r: Row, panes: List<Pane>, groveName: String?
                 add(Triple(a.label, a.danger) { if (asks) confirm = a else run(a) })
             }
             if (r.epic.isNotEmpty() && epicsOn) add(Triple("Epic ${r.epic}: its plan", false, onEpic))
+            // Its tokens, cache hits and estimated cost, on every machine that ran it.
+            openUsage?.let { open -> add(Triple("Usage: tokens and cost", false) { onClose(); open(UsageFocus(Usage.worktreeOf(r.repo, r.folder), r.folder)) }) }
             // Only where the row's grove says it has handoff (#48); grove checks the rest after the tap.
             if (handoffOn) add(Triple("Continue on another machine…", false, onContinue))
             // Its agent pinned to the top of the Grove page, like any other agent.

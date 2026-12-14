@@ -1,6 +1,10 @@
 package com.jjrpf.grovemobile.app
 
 import android.net.Uri
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.graphics.asImageBitmap
+import kotlinx.coroutines.withContext
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -100,12 +104,39 @@ fun ChatScreen(client: BridgeClient, pane: Pane, onTerminal: () -> Unit, onBack:
     }
 
     val context = LocalContext.current
+    fun nameOf(u: Uri) = context.contentResolver.query(u, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+    fun stamp() = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US).format(java.util.Date())
+    fun attachUri(u: Uri, name: String) {
+        chat.attach(name, preview = if (AttachNames.isImage(name)) u.toString() else "") { context.contentResolver.openInputStream(u)?.use { it.readBytes() } }
+    }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris: List<Uri> ->
-        for (u in uris) {
-            val name = context.contentResolver.query(u, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null } ?: "file"
-            chat.attach(name) { context.contentResolver.openInputStream(u)?.use { it.readBytes() } }
+        for (u in uris) attachUri(u, nameOf(u) ?: "file")
+    }
+    // A camera shot is written to the app's cache for the camera app, uploaded, and the file deleted.
+    var shot by remember { mutableStateOf<java.io.File?>(null) }
+    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+        val f = shot; shot = null
+        if (f != null) {
+            if (ok) {
+                val u = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", f)
+                chat.attach(AttachNames.photo(stamp()), preview = u.toString()) { f.readBytes() }
+            } else f.delete()
         }
     }
+    fun launchCamera() {
+        val dir = java.io.File(context.cacheDir, "captures").apply { mkdirs() }
+        dir.listFiles()?.forEach { it.delete() } // earlier shots are uploaded by now
+        val f = java.io.File(dir, "shot-${System.nanoTime()}.jpg")
+        shot = f
+        camera.launch(androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", f))
+    }
+    val cameraPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted -> if (granted) launchCamera() else chat.say("Allow the camera in Settings to take a photo.") }
+    fun takePhoto() {
+        if (androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED) launchCamera()
+        else cameraPermission.launch(android.Manifest.permission.CAMERA)
+    }
+    var pasted by remember { mutableStateOf(0) }
+    val onPaste: (Uri, String) -> Unit = { u, mime -> attachUri(u, nameOf(u) ?: AttachNames.pasted(mime, stamp(), pasted++)) }
 
     Column(Modifier.fillMaxSize().background(Bg).statusBarsPadding()) {
         PaneHeader((if (pane.agent.isEmpty()) pane.name else LocalAgents.current.book.label(client.bridge.id, pane)).ifEmpty { "Terminal" }, paneSub(pane), pane.status, onBack)
@@ -147,12 +178,18 @@ fun ChatScreen(client: BridgeClient, pane: Pane, onTerminal: () -> Unit, onBack:
                 }
             }
             st.meta?.let { m -> if (m.model.isNotEmpty() || m.context > 0) ChatStrip(modelName(m.model), contextPercent(m), onModel = { sheet = "model" }, onUsage = { sheet = "usage" }) }
-            Composer(text, { text = it }, "Message", canSend = text.isNotBlank() || attachments.isNotEmpty(), onAttach = { pick.launch("*/*") }, onSend = { if (chat.submit(text, pane.agent)) text = "" }, working = working, onStop = { chat.keys(listOf("esc")) })
+            Composer(text, { text = it }, "Message", canSend = text.isNotBlank() || attachments.isNotEmpty(), onAttach = { sheet = "attach" }, onPaste = onPaste, onSend = { if (chat.submit(text, pane.agent)) text = "" }, working = working, onStop = { chat.keys(listOf("esc")) })
         }
         }
         }
     }
     when (sheet) {
+        "attach" -> GroveSheet({ sheet = "" }) {
+            SheetTitle("Attach", "Photos and files go to the computer your agent runs on.")
+            PillButton("Take a photo", { sheet = ""; takePhoto() }, Modifier.fillMaxWidth(), primary = true)
+            Spacer(Modifier.height(8.dp))
+            PillButton("Choose photos or files", { sheet = ""; pick.launch("*/*") }, Modifier.fillMaxWidth())
+        }
         "model" -> ModelSheet(busy = working, current = st.meta?.model.orEmpty(), onPick = { alias -> sheet = ""; chat.submit("/model $alias", pane.agent) }, onClose = { sheet = "" })
         "usage" -> UsageSheet(st.meta, onCompact = { sheet = ""; chat.submit("/compact", pane.agent) }, onOpenUsage = { sheet = ""; chat.submit("/usage", pane.agent); onTerminal() }, onClose = { sheet = "" })
     }
@@ -206,12 +243,28 @@ internal fun tokens(n: Long): String = if (n >= 1_000_000) String.format(java.ut
 
 @Composable
 private fun AttachmentChip(a: Attachment, onRemove: () -> Unit) {
-    Row(Modifier.height(36.dp).border(1.dp, OnBg.copy(alpha = 0.14f), RoundedCornerShape(18.dp)).padding(start = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+    val context = LocalContext.current
+    // A small decoded copy for the thumbnail, never the full picture.
+    val thumb by androidx.compose.runtime.produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, a.preview) {
+        value = if (a.preview.isEmpty()) null else withContext(kotlinx.coroutines.Dispatchers.IO) { thumbnail(context, Uri.parse(a.preview)) }
+    }
+    val failed = a.state == Attachment.State.Failed
+    Row(Modifier.height(if (thumb != null) 56.dp else 36.dp).border(1.dp, OnBg.copy(alpha = 0.14f), RoundedCornerShape(18.dp)).padding(start = if (thumb != null) 4.dp else 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        thumb?.let { Image(it, "Preview of ${a.name}", Modifier.size(48.dp).clip(RoundedCornerShape(14.dp)), contentScale = androidx.compose.ui.layout.ContentScale.Crop); Spacer(Modifier.width(8.dp)) }
         if (a.state == Attachment.State.Uploading) { CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 2.dp, color = Accent); Spacer(Modifier.width(6.dp)) }
-        Text(if (a.state == Attachment.State.Failed) "${a.name}: ${a.error}" else a.name, color = if (a.state == Attachment.State.Failed) Bad else MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.bodySmall, maxLines = 1)
+        Text(if (failed) "${a.name}: ${a.error}" else a.name, color = if (failed) Bad else MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.bodySmall, maxLines = 1, modifier = Modifier.widthIn(max = 180.dp))
         Box(Modifier.size(28.dp).clip(androidx.compose.foundation.shape.CircleShape).clickable(onClick = onRemove), contentAlignment = Alignment.Center) { Text("✕", color = Quiet) }
     }
 }
+
+/** A picture decoded at about thumbnail size (null when it can't be read). */
+private fun thumbnail(context: android.content.Context, uri: Uri): androidx.compose.ui.graphics.ImageBitmap? = try {
+    val opts = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    context.contentResolver.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it, null, opts) }
+    var sample = 1
+    while (opts.outWidth / (sample * 2) >= 192 && opts.outHeight / (sample * 2) >= 192) sample *= 2
+    context.contentResolver.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it, null, android.graphics.BitmapFactory.Options().apply { inSampleSize = sample }) }?.asImageBitmap()
+} catch (e: Exception) { null }
 
 @Composable
 private fun ChatRow(it: ChatItem, running: Boolean) {
@@ -299,6 +352,7 @@ private fun PromptCard(p: ScreenPrompt, onChoose: (PromptOption) -> Unit, onKeys
                     for ((label, key) in listOf("↑" to "up", "↓" to "down", "Enter" to "enter")) OutlinedButton(onClick = { onKeys(listOf(key)) }) { Text(label) }
                 }
             }
+            Text("To answer in your own words, write below. Photos and files go along.", color = Quiet, style = MaterialTheme.typography.bodySmall)
             TextButton(onClick = { onKeys(listOf("esc")) }) { Text("Esc", color = Quiet) }
         }
     }

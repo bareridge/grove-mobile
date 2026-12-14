@@ -87,6 +87,11 @@ class BridgeClient(val bridge: Bridge, private val http: OkHttpClient, private v
     /** The epic plans read so far, by [Epics.keyOf]. */
     val epics: StateFlow<Map<String, Msg.Epic>> = epicsFlow
 
+    private val usageFlow = MutableStateFlow<UsageState?>(null)
+    /** This machine's answer to the Usage page's last `usage.summary`, or null before it asked. */
+    val usage: StateFlow<UsageState?> = usageFlow
+    @Volatile private var usageId = ""
+
     private var job: Job? = null
     private var socket: WebSocket? = null
 
@@ -110,6 +115,7 @@ class BridgeClient(val bridge: Bridge, private val http: OkHttpClient, private v
 
                     override fun onMessage(webSocket: WebSocket, text: String) {
                         incomingFlow.tryEmit(text)
+                        Usage.answerOf(text, usageId)?.let { usageId = ""; usageFlow.value = it; return }
                         chat.onMessage(text)
                         if (outbox?.onMessage(text) == true) return
                         val m = parseMessage(text)
@@ -152,6 +158,7 @@ class BridgeClient(val bridge: Bridge, private val http: OkHttpClient, private v
                 socket = ws
                 val why = try { ended.await() } finally { ws.cancel() }
                 connFlow.value = Conn.Offline(why)
+                if (usageFlow.value == UsageState.Asking) usageFlow.value = UsageState.Missing("Offline: $why")
                 secretsFlow.value = emptyList() // what was waiting can no longer be answered from here
                 outbox?.disconnected()
                 publish { log.connectionLost() }
@@ -184,6 +191,17 @@ class BridgeClient(val bridge: Bridge, private val http: OkHttpClient, private v
     fun checkForUpdate() {
         updateFlow.value = null
         send("""{"t":"update.check"}""")
+    }
+
+    /** Asks this machine for its usage over [days] days; the answer (or why there is none) arrives as [usage]. */
+    fun askUsage(days: Int, force: Boolean = false) {
+        val id = "usage-" + newId()
+        usageId = id
+        usageFlow.value = UsageState.Asking
+        if (!send(Usage.summary(id, days, force))) {
+            usageId = ""
+            usageFlow.value = UsageState.Missing((connFlow.value as? Conn.Offline)?.why?.let { "Offline: $it" } ?: "Not connected yet.")
+        }
     }
 
     fun stop() {

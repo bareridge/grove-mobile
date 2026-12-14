@@ -176,6 +176,14 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         paneToOpenFlow.value = null
     }
 
+    private val usageOpenFlow = MutableStateFlow<UsageFocus?>(null)
+    /** The Usage page, when it is open (over Settings or a bridge's page), and what it shows. */
+    val usageOpen: StateFlow<UsageFocus?> = usageOpenFlow
+
+    fun openUsage(focus: UsageFocus?) {
+        usageOpenFlow.value = focus
+    }
+
     fun openSettings(open: Boolean) {
         settingsOpenFlow.value = open
     }

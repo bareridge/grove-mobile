@@ -90,6 +90,7 @@ fun AppRoot(model: AppModel) {
     val bridges by model.bridges.collectAsState()
     val selected by model.selected.collectAsState()
     val settingsOpen by model.settingsOpen.collectAsState()
+    val usageOpen by model.usageOpen.collectAsState()
     val settings by model.settings.collectAsState()
     val groups by model.groups.collectAsState()
     val bridge = bridges.firstOrNull { it.id == selected }
@@ -98,9 +99,10 @@ fun AppRoot(model: AppModel) {
     BackHandler(enabled = (bridge != null || group != null) && !settingsOpen) { model.open(null) }
     // On a tablet or a phone on its side the page keeps a readable width, centred.
     val agents by model.agents.collectAsState()
-    WithHaptics(settings.haptics) { androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides MaterialTheme.colorScheme.onBackground, LocalAgents provides AgentNaming(agents, model::updateAgents)) { Box(Modifier.fillMaxSize().background(Bg), contentAlignment = Alignment.TopCenter) {
+    WithHaptics(settings.haptics) { androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides MaterialTheme.colorScheme.onBackground, LocalAgents provides AgentNaming(agents, model::updateAgents), LocalOpenUsage provides model::openUsage) { Box(Modifier.fillMaxSize().background(Bg), contentAlignment = Alignment.TopCenter) {
         Box(Modifier.readableWidth().fillMaxHeight()) {
             when {
+                usageOpen != null -> UsageScreen(model, usageOpen!!) { model.openUsage(null) }
                 settingsOpen -> SettingsScreen(model) { model.openSettings(false) }
                 group != null -> GroupRoot(model, group, bridges, settings, onSettings = { model.openSettings(true) }) { model.open(null) }
                 bridge == null -> BridgeListScreen(model, bridges, groups)
