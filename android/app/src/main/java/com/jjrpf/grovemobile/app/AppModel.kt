@@ -78,6 +78,16 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         NotifyController(b.id, client(b), tokens, pushStore, deviceLabel()) { NoticePrefs.from(settingsFlow.value.notifyPrefs()) }
     }
 
+    private val secretControllers = HashMap<String, SecretsController>()
+    private val secretStore = PrefsSecretStore(app)
+
+    /** Secret requests on one bridge: this phone's key, what waits, what was answered. */
+    fun secrets(b: Bridge): SecretsController = secretControllers.getOrPut(b.id) {
+        SecretsController(b.id, client(b), KeystoreSigner(getApplication(), b.id), secretStore, label = deviceLabel()).also { c ->
+            viewModelScope.launch { client(b).secrets.collect { c.onPending(it) } }
+        }
+    }
+
     fun start() {
         started = true
         bridgesFlow.value.forEach { client(it).start() }
@@ -102,6 +112,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         // Tell the bridge to stop pushing to this phone, if it is reachable; then forget it either way.
         val client = clients.remove(id)
         val controller = controllers.remove(id)
+        secretControllers.remove(id)?.revoke()
         pushStore.setEnabled(id, false)
         if (client != null && controller != null) viewModelScope.launch { try { controller.turnOff() } catch (_: Exception) {} finally { client.stop() } } else client?.stop()
         if (selectedFlow.value == id) selectedFlow.value = null

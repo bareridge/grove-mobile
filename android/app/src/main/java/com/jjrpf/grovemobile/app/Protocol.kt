@@ -76,6 +76,7 @@ sealed class Msg {
     data class Epic(val epic: String, val grove: String, val plan: EpicPlan?, val error: String) : Msg()
     data class Update(val result: UpdateResult) : Msg()
     data class Version(val version: String) : Msg()
+    data class SecretsPending(val requests: List<PendingSecret>) : Msg()
 }
 
 private fun JSONObject.str(k: String): String = if (isNull(k)) "" else optString(k, "")
@@ -134,6 +135,7 @@ fun parseMessage(text: String): Msg? {
         "ok" -> Msg.Ok(if (m.isNull("id")) null else m.optInt("id"), m.bool("push"), parseNotifyInfo(m))
         "notices" -> Msg.Notices(m.optJSONArray("notices").mapObjects { it }.mapNotNull(::parseNotice))
         "update" -> Msg.Update(describeUpdate(m.bool("updated"), m.str("reason"), m.str("version"), m.str("from"), m.str("to"), m.bool("restart"), m.str("channel")))
+        "secrets.pending" -> Msg.SecretsPending(parsePendingSecrets(m))
         "version" -> m.str("version").takeIf { it.isNotEmpty() }?.let { Msg.Version(it) }
         else -> null
     }

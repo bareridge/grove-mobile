@@ -3,7 +3,6 @@ package com.jjrpf.grovemobile.app
 import android.graphics.Color
 import android.content.Intent
 import android.os.Bundle
-import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -12,9 +11,10 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.fragment.app.FragmentActivity
 
 /** The native app: a list of bridges, and each one's Grove page. */
-class AppActivity : ComponentActivity() {
+class AppActivity : FragmentActivity() {
     private val model: AppModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -47,11 +47,13 @@ class AppActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         AppVisible.now = true
+        PromptHost.activity = this
         model.start()
     }
 
     override fun onStop() {
         AppVisible.now = false
+        if (PromptHost.activity === this) PromptHost.activity = null
         model.stop()
         super.onStop()
     }

@@ -76,7 +76,7 @@ fun ConfirmDialog(title: String, body: String, yes: String, danger: Boolean = fa
 /** The sheet for one worktree (web's groveSheet): its facts, links, and the menu [rowActions] says. */
 @Composable
 fun RowSheet(client: BridgeClient, r: Row, panes: List<Pane>, groveName: String?, epicsOn: Boolean, onOpenPane: (Pane) -> Unit, onEpic: () -> Unit, onClose: () -> Unit,
-    handoffOn: Boolean = false, onContinue: () -> Unit = {}) {
+    handoffOn: Boolean = false, onContinue: () -> Unit = {}, secrets: SecretsController? = null) {
     var confirm by remember { mutableStateOf<RowAction?>(null) }
     val uri = LocalUriHandler.current
     val mine = panesOf(r, panes)
@@ -112,6 +112,8 @@ fun RowSheet(client: BridgeClient, r: Row, panes: List<Pane>, groveName: String?
         SheetTitle(r.folder, listOfNotNull(groveName?.let { "In $it" }, r.repo, r.branch.takeIf { it.isNotEmpty() && it != r.folder }).joinToString(" · "))
         if (r.summary.isNotEmpty()) Text(r.summary, color = OnBg, modifier = Modifier.padding(bottom = 6.dp))
         sheetFacts(r, mine).forEach { (k, v) -> SheetKv(k, v) }
+        // A secret this worktree's agent is waiting on can be answered from here too.
+        secrets?.let { SecretCards(it, "${r.repo}/${r.folder}") }
         if (r.epic.isNotEmpty() && !epicsOn) Text("${r.epic}'s plan can't be shown in this grove.", color = Quiet, fontSize = 14.sp, modifier = Modifier.padding(top = 8.dp))
         val links = listOfNotNull(r.pr?.url?.takeIf { it.isNotEmpty() }?.let { "PR" to it }, r.ticketUrl.takeIf { it.isNotEmpty() }?.let { "Ticket" to it })
         if (urgent != null || links.isNotEmpty()) Row(Modifier.fillMaxWidth().padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {

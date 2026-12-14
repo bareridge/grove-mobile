@@ -64,6 +64,9 @@ class BridgeClient(val bridge: Bridge, private val http: OkHttpClient, private v
     init { chat.onSaved = ::refreshSaved }
 
     private val calls = Calls()
+    private val secretsFlow = MutableStateFlow<List<PendingSecret>>(emptyList())
+    /** Secret requests waiting for this phone's answer (`secrets.watch`); empty when the bridge has no secrets extension. */
+    val secrets: StateFlow<List<PendingSecret>> = secretsFlow
     private val noticesFlow = MutableStateFlow<List<Notice>>(emptyList())
     /** The notices that came while the app was open (`notices.watch`), newest first, one per thing. */
     val notices: StateFlow<List<Notice>> = noticesFlow
@@ -101,6 +104,7 @@ class BridgeClient(val bridge: Bridge, private val http: OkHttpClient, private v
                         connFlow.value = Conn.Online
                         webSocket.send("""{"t":"grove.watch"}""")
                         webSocket.send("""{"t":"notices.watch"}""") // notices while the app is open need no Firebase
+                        webSocket.send("""{"t":"secrets.watch"}""") // a bridge without the secrets extension answers "unknown message", which is ignored
                         chat.connected()
                     }
 
@@ -117,6 +121,7 @@ class BridgeClient(val bridge: Bridge, private val http: OkHttpClient, private v
                                 if (m.view.connected) outbox?.session(m.view.panes)
                             }
                             is Msg.Version -> versionFlow.value = m.version
+                            is Msg.SecretsPending -> secretsFlow.value = m.requests
                             is Msg.Update -> updateFlow.value = m.result
                             is Msg.Grove -> groveFlow.value = m.state
                             is Msg.Notices -> {
@@ -147,6 +152,7 @@ class BridgeClient(val bridge: Bridge, private val http: OkHttpClient, private v
                 socket = ws
                 val why = try { ended.await() } finally { ws.cancel() }
                 connFlow.value = Conn.Offline(why)
+                secretsFlow.value = emptyList() // what was waiting can no longer be answered from here
                 outbox?.disconnected()
                 publish { log.connectionLost() }
                 delay(wait)

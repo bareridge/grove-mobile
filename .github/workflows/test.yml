@@ -20,6 +20,9 @@ concurrency:
 
 jobs:
   linux:
+    # PRs into an integration branch (quick-*), and the Canopy integration PR itself, are tested on the Core Node by pi-ci
+    # (a commit status), not here, until the repo is public; main, edge and releases still run here.
+    if: ${{ !(github.event_name == 'pull_request' && (startsWith(github.base_ref, 'quick-') || github.head_ref == 'quick-Canopy')) }}
     name: Linux (tests, typecheck, browser)
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -83,6 +86,9 @@ jobs:
         run: GM_CHANNEL=edge gradle -p android --no-daemon assembleDebug
 
   windows:
+    # PRs into an integration branch (quick-*), and the Canopy integration PR itself, are tested on the Core Node by pi-ci
+    # (a commit status), not here, until the repo is public; main, edge and releases still run here.
+    if: ${{ !(github.event_name == 'pull_request' && (startsWith(github.base_ref, 'quick-') || github.head_ref == 'quick-Canopy')) }}
     name: Windows (tests)
     runs-on: windows-latest
     timeout-minutes: 10

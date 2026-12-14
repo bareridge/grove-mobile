@@ -1,0 +1,237 @@
+package com.jjrpf.grovemobile.app
+
+import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.util.Base64
+
+// The secrets conversation with a fake bridge, a fake key and a fake store: no Android, no Keystore.
+// What no test covers: a real Keystore Ed25519 key and a real fingerprint.
+
+private fun pending(id: String = "r1", worktree: String = "acme-web/GH-12-Preview", expires: Long = 2_000_000L) =
+    PendingSecret(id, "op://Grove/item/field", "deploy the preview", "n1", expires, "core-node", worktree, "claude", "claude")
+
+private class SecretsBridge : Link {
+    val sent = ArrayList<Pair<String, JSONObject>>()
+    /** Decisions without a signature are refused, as a bridge that signs every answer does. */
+    var wantsSignedDeny = false
+    var failWith: String? = null
+
+    override suspend fun call(type: String, fields: JSONObject): Msg.Ok {
+        sent += type to fields
+        failWith?.let { throw BridgeError(it) }
+        if (type == "secrets.decide" && wantsSignedDeny && !fields.has("signature")) throw BridgeError("The signature doesn't match this request.")
+        return Msg.Ok(1, false)
+    }
+}
+
+private class FakeKey(override val supported: Boolean = true, var cancel: Boolean = false) : SecretSigner {
+    override val why = if (supported) "" else "Needs Android 13."
+    val signed = ArrayList<String>()
+    var deleted = false
+    override fun publicKey(): ByteArray? = if (supported) ByteArray(32) { it.toByte() } else null
+    override suspend fun sign(text: String): ByteArray {
+        if (cancel) throw SignerError("Cancelled: nothing was approved.")
+        signed += text
+        return "sig".toByteArray()
+    }
+    override fun delete() { deleted = true }
+}
+
+private class MemSecrets : SecretStore {
+    var device: String? = null
+    var history: List<SecretEntry> = emptyList()
+    override fun deviceId(bridge: String) = device
+    override fun setDeviceId(bridge: String, id: String?) { device = id }
+    override fun history(bridge: String) = history
+    override fun setHistory(bridge: String, list: List<SecretEntry>) { history = list }
+}
+
+class SecretsTest {
+    private val bridge = SecretsBridge()
+    private val signer = FakeKey()
+    private val store = MemSecrets()
+    private var clock = 1_000_000L
+    private fun controller() = SecretsController("b1", bridge, signer, store, now = { clock }, newDeviceId = { "phone-test" }, label = "Pixel")
+
+    @Test fun `what is signed is what the bridge checks`() {
+        // Pinned to the output of grove-bridge's approvalText for the same fields.
+        val r = PendingSecret("r1", "op://Grove/item/field", "", "n1", 1764322260000L, "", "", "", "")
+        assertEquals("grove-secret-v1\nr1\nop://Grove/item/field\nn1\n1764322260000\napprove\nworktree", approvalText(r, "approve", SecretScope.Worktree))
+    }
+
+    @Test fun `a pending list is read, ignoring what it doesn't know and what can't be answered`() {
+        val m = JSONObject("""{"t":"secrets.pending","requests":[
+            {"id":"a","ref":"op://Grove/x/y","reason":"why","nonce":"n","expires":5,"machine":"m","worktree":"r/f","agent":"claude","command":"claude","later":1},
+            {"ref":"no id","expires":5},{"id":"b","ref":"no expiry"}]}""")
+        val list = parsePendingSecrets(m)
+        assertEquals(listOf("a"), list.map { it.id })
+        assertEquals("r/f", list[0].worktree)
+        assertTrue(parsePendingSecrets(JSONObject("""{"t":"secrets.pending"}""")).isEmpty())
+    }
+
+    @Test fun `time left counts down and says expired`() {
+        assertEquals("1:05 left", secretTimeLeft(65_000, 0))
+        assertEquals("Expired", secretTimeLeft(1_000, 1_000))
+    }
+
+    @Test fun `pairing registers the public key with the code and remembers the device`() = runBlocking {
+        val c = controller()
+        c.register(" 04817362 ")
+        val (type, f) = bridge.sent.single()
+        assertEquals("secrets.register", type)
+        assertEquals("04817362", f.getString("code"))
+        assertEquals("phone-test", f.getString("device"))
+        assertEquals(Base64.getEncoder().encodeToString(ByteArray(32) { it.toByte() }), f.getString("publicKey"))
+        assertTrue(c.ui.value.registered)
+        assertEquals("phone-test", store.device)
+    }
+
+    @Test fun `a refused pairing says why and registers nothing`() = runBlocking {
+        bridge.failWith = "That pairing code isn't valid. Ask the bridge's machine for a new one."
+        val c = controller()
+        c.register("1")
+        assertFalse(c.ui.value.registered)
+        assertNull(store.device)
+        assertEquals(bridge.failWith, c.ui.value.message)
+    }
+
+    @Test fun `a phone that can't hold the key says so and asks nothing of the bridge`() = runBlocking {
+        val c = SecretsController("b1", bridge, FakeKey(supported = false), store)
+        assertFalse(c.ui.value.supported)
+        c.register("12345678")
+        assertTrue(bridge.sent.isEmpty())
+        assertEquals("Needs Android 13.", c.ui.value.message)
+    }
+
+    @Test fun `approving signs the request and sends the signature with the scope`() = runBlocking {
+        store.device = "phone-test"
+        val c = controller()
+        val r = pending()
+        c.onPending(listOf(r))
+        c.approve(r, SecretScope.Worktree)
+        assertEquals(listOf(approvalText(r, "approve", SecretScope.Worktree)), signer.signed)
+        val f = bridge.sent.single().second
+        assertEquals("secrets.decide", bridge.sent.single().first)
+        assertEquals("approve", f.getString("decision"))
+        assertEquals("worktree", f.getString("scope"))
+        assertEquals("phone-test", f.getString("device"))
+        assertEquals(Base64.getEncoder().encodeToString("sig".toByteArray()), f.getString("signature"))
+        assertTrue(c.ui.value.pending.isEmpty())
+        assertEquals("approved", c.ui.value.history.single().outcome)
+    }
+
+    @Test fun `a request with no worktree is approved for once only`() = runBlocking {
+        store.device = "phone-test"
+        val c = controller()
+        val r = pending(worktree = "")
+        c.approve(r, SecretScope.Worktree)
+        assertEquals("once", bridge.sent.single().second.getString("scope"))
+    }
+
+    @Test fun `cancelling the fingerprint approves nothing`() = runBlocking {
+        store.device = "phone-test"
+        signer.cancel = true
+        val c = controller()
+        val r = pending()
+        c.onPending(listOf(r))
+        c.approve(r, SecretScope.Once)
+        assertTrue(bridge.sent.isEmpty())
+        assertEquals(1, c.ui.value.pending.size)
+        assertEquals("Cancelled: nothing was approved.", c.ui.value.message)
+        assertTrue(c.ui.value.history.isEmpty())
+    }
+
+    @Test fun `a lapsed request is not approved or sent`() = runBlocking {
+        store.device = "phone-test"
+        val c = controller()
+        c.approve(pending(expires = clock), SecretScope.Once)
+        assertTrue(bridge.sent.isEmpty())
+        assertTrue(signer.signed.isEmpty())
+        assertEquals("That request has lapsed.", c.ui.value.message)
+    }
+
+    @Test fun `an unpaired phone is told to pair and signs nothing`() = runBlocking {
+        val c = controller()
+        c.approve(pending(), SecretScope.Once)
+        assertTrue(signer.signed.isEmpty())
+        assertTrue(c.ui.value.message!!.contains("Pair this phone first"))
+    }
+
+    @Test fun `denying needs no fingerprint`() = runBlocking {
+        store.device = "phone-test"
+        val c = controller()
+        val r = pending()
+        c.onPending(listOf(r))
+        c.deny(r)
+        assertTrue(signer.signed.isEmpty())
+        val f = bridge.sent.single().second
+        assertEquals("deny", f.getString("decision"))
+        assertFalse(f.has("signature"))
+        assertEquals("denied", c.ui.value.history.single().outcome)
+        assertTrue(c.ui.value.pending.isEmpty())
+    }
+
+    @Test fun `a bridge that wants every answer signed gets a signed denial`() = runBlocking {
+        store.device = "phone-test"
+        bridge.wantsSignedDeny = true
+        val c = controller()
+        val r = pending()
+        c.deny(r)
+        assertEquals(listOf(approvalText(r, "deny", SecretScope.Once)), signer.signed)
+        assertEquals(2, bridge.sent.size)
+        assertTrue(bridge.sent[1].second.has("signature"))
+        assertEquals("denied", c.ui.value.history.single().outcome)
+    }
+
+    @Test fun `a request that leaves the list unanswered is recorded as expired or answered elsewhere`() {
+        val c = controller()
+        c.onPending(listOf(pending("a", expires = 1_500_000), pending("b", expires = 9_000_000)))
+        clock = 2_000_000
+        c.onPending(emptyList())
+        val ended = c.ui.value.history.associate { it.id to it.outcome }
+        assertEquals("expired", ended["a"])
+        assertEquals("answered elsewhere", ended["b"])
+        assertEquals(ended.keys, store.history.map { it.id }.toSet())
+    }
+
+    @Test fun `revoking deletes the key and forgets the device`() {
+        store.device = "phone-test"
+        val c = controller()
+        assertTrue(c.ui.value.registered)
+        c.revoke()
+        assertTrue(signer.deleted)
+        assertNull(store.device)
+        assertFalse(c.ui.value.registered)
+    }
+
+    @Test fun `history keeps the newest first, one per request, and is capped`() {
+        var list = emptyList<SecretEntry>()
+        for (i in 1..60) list = SecretHistory.add(list, SecretEntry("r$i", "ref", "", "", "", "approved", "once", i.toLong()))
+        assertEquals(SecretHistory.KEEP, list.size)
+        assertEquals("r60", list.first().id)
+        list = SecretHistory.add(list, SecretEntry("r60", "ref", "", "", "", "denied", "", 99))
+        assertEquals(SecretHistory.KEEP, list.size)
+        assertEquals("denied", list.first().outcome)
+        assertEquals(list, SecretHistory.decode(SecretHistory.encode(list)))
+        assertTrue(SecretHistory.decode("not json").isEmpty())
+    }
+
+    @Test fun `the Ed25519 key is the 32 bytes after the SPKI prefix`() {
+        val prefix = byteArrayOf(0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00)
+        val raw = ByteArray(32) { (it + 1).toByte() }
+        assertEquals(raw.toList(), rawEd25519(prefix + raw)?.toList())
+        assertNull(rawEd25519(ByteArray(44)))
+        assertNotNull(rawEd25519(prefix + raw))
+    }
+
+    @Test fun `a secrets pending frame parses as a message`() {
+        val m = parseMessage("""{"t":"secrets.pending","requests":[{"id":"a","ref":"op://Grove/x/y","nonce":"n","expires":5}]}""")
+        assertEquals(listOf("a"), (m as Msg.SecretsPending).requests.map { it.id })
+    }
+}

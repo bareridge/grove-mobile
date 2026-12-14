@@ -46,7 +46,7 @@ fun layoutPages(layout: String): List<String> = when (layout) { "one" -> listOf(
 class StartWhere(val clients: List<BridgeClient>, val hiddenOf: (String) -> Set<String>, val openBridge: (String) -> Unit)
 
 @Composable
-fun GroveHome(client: BridgeClient, notify: NotifyController, onOpenPane: (Pane) -> Unit, hiddenGroves: Set<String>, layout: String, onSettings: () -> Unit, start: StartWhere, onBack: () -> Unit, updater: AppUpdateController? = null) {
+fun GroveHome(client: BridgeClient, notify: NotifyController, secrets: SecretsController, onOpenPane: (Pane) -> Unit, hiddenGroves: Set<String>, layout: String, onSettings: () -> Unit, start: StartWhere, onBack: () -> Unit, updater: AppUpdateController? = null) {
     var page by rememberSaveable { mutableStateOf("grove") }
     var epicOpen by remember { mutableStateOf<EpicRef?>(null) }
     var starting by remember { mutableStateOf(false) }
@@ -85,14 +85,14 @@ fun GroveHome(client: BridgeClient, notify: NotifyController, onOpenPane: (Pane)
             when (page) {
                 "tickets" -> TicketsPage(client, g) { sheet = it }
                 "repos" -> ReposPage(client, g?.groves.orEmpty())
-                else -> BoardPage(client, notify, g, panes, onOpenPane, onSheet = { sheet = it }, onEpic = { epicOpen = it })
+                else -> BoardPage(client, notify, secrets, g, panes, onOpenPane, onSheet = { sheet = it }, onEpic = { epicOpen = it })
             }
         }
         FloatingTabBar(tabs, page, { page = it }, Modifier.align(Alignment.BottomCenter), backdrop)
     }
     sheet?.let { r ->
         val info = g?.groves?.firstOrNull { it.id == r.grove }
-        RowSheet(client, r, panes, groveName = info?.name?.takeIf { (g?.groves?.size ?: 0) > 1 }, epicsOn = info?.epics?.available ?: false, onOpenPane = { sheet = null; onOpenPane(it) }, onEpic = { sheet = null; epicOpen = EpicRef(r.grove, r.epic) }, onClose = { sheet = null },
+        RowSheet(client, r, panes, groveName = info?.name?.takeIf { (g?.groves?.size ?: 0) > 1 }, epicsOn = info?.epics?.available ?: false, secrets = secrets, onOpenPane = { sheet = null; onOpenPane(it) }, onEpic = { sheet = null; epicOpen = EpicRef(r.grove, r.epic) }, onClose = { sheet = null },
             handoffOn = Handoffs.offered(r, info), onContinue = { sheet = null; continuing = r })
     }
     continuing?.let { r -> ContinueSheet(client, r, start, onClose = { continuing = null }) }
@@ -105,7 +105,7 @@ internal fun groveColorOf(i: Int, info: GroveInfo): Color {
 }
 
 @Composable
-private fun BoardPage(client: BridgeClient, notify: NotifyController, g: GroveState?, panes: List<Pane>, onOpenPane: (Pane) -> Unit, onSheet: (Row) -> Unit, onEpic: (EpicRef) -> Unit) {
+private fun BoardPage(client: BridgeClient, notify: NotifyController, secrets: SecretsController, g: GroveState?, panes: List<Pane>, onOpenPane: (Pane) -> Unit, onSheet: (Row) -> Unit, onEpic: (EpicRef) -> Unit) {
     val conn by client.conn.collectAsState()
     val recent by client.notices.collectAsState()
     val saved by client.saved.collectAsState()
@@ -135,6 +135,8 @@ private fun BoardPage(client: BridgeClient, notify: NotifyController, g: GroveSt
     FilterRow(BOARD_FILTERS, filter) { filter = it }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 110.dp)) {
         item { RunBanner(client) }
+        // An agent asking for a secret waits on a fingerprint: first on the page.
+        item { SecretCards(secrets) }
         // Notifications are on here but the phone blocks them: said at the top, where it is seen.
         item { DeviceProblems(notify, onlyBlocking = true) }
         (conn as? Conn.Offline)?.let { item { Note(it.why, bad = true) } }

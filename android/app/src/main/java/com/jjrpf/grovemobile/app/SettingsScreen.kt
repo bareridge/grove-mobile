@@ -107,6 +107,11 @@ fun SettingsScreen(model: AppModel, onBack: () -> Unit) {
             }
             item(key = "quiet") { Switch("Quiet: nothing for now", settings.quiet) { on -> model.updateSettings { it.copy(quiet = on) } } }
 
+            item { Heading("Secrets") }
+            item { Text("Let an agent get a password or key from 1Password, only after you approve it here with your fingerprint. The app never sees the secret.", color = quiet, style = MaterialTheme.typography.bodySmall) }
+            if (bridges.isEmpty()) item { Text("Add a bridge first.", color = quiet) }
+            bridges.forEach { b -> item(key = "secrets-${b.id}") { SecretsSettings(b.name, model.secrets(b)) } }
+
             item { Heading("Groves shown") }
             if (bridges.isEmpty()) item { Text("Add a bridge first.", color = quiet) }
             bridges.forEach { b -> bridgeGroves(model, b, settings, quiet) }

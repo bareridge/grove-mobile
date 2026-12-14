@@ -1,0 +1,246 @@
+package com.jjrpf.grovemobile.app
+
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.text.Editable
+import android.text.InputType
+import android.text.TextWatcher
+import android.view.View
+import android.view.Window
+import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
+import android.widget.EditText
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+// Secret requests on screen: a card per waiting request (Approve with a fingerprint, Deny), and
+// the pairing and history in Settings. Thin on purpose: SecretsController decides, this draws.
+
+/** "1:05 left", or "Expired". */
+internal fun secretTimeLeft(expires: Long, now: Long): String {
+    val s = ((expires - now) / 1000).coerceAtLeast(0)
+    return if (expires <= now) "Expired" else "%d:%02d left".format(s / 60, s % 60)
+}
+
+/** A request's history line: "approved · once", "denied", "expired". */
+internal fun secretOutcomeWords(e: SecretEntry): String = when {
+    e.outcome == "approved" && e.scope == SecretScope.Worktree.wire -> "approved for $WORKTREE_GRANT_MINUTES min in this worktree"
+    e.outcome == "approved" -> "approved, once"
+    e.outcome == "sent" -> "sent, sealed to the agent"
+    else -> e.outcome
+}
+
+/**
+ * The requests waiting for this phone's answer. With [worktree] ("repo/folder") only that
+ * worktree's; without, all of them (the Grove page). Draws nothing when none wait.
+ */
+@Composable
+fun SecretCards(controller: SecretsController, worktree: String? = null) {
+    val ui by controller.ui.collectAsState()
+    val shown = ui.pending.filter { worktree == null || it.worktree == worktree }
+    if (shown.isEmpty()) return
+    // While a value can be typed, the phone's screen can't be captured or shown in recents.
+    val typing = shown.any { it.isInput }
+    val context = LocalContext.current
+    DisposableEffect(typing) {
+        if (typing) ScreenGuard.hold(context)
+        onDispose { if (typing) ScreenGuard.release(context) }
+    }
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(shown.size) { while (true) { now = System.currentTimeMillis(); delay(1000) } }
+    Column(Modifier.padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        shown.forEach { r -> SecretCard(controller, r, ui, now) }
+        ui.message?.let { Text(it, color = Bad, style = MaterialTheme.typography.bodySmall) }
+    }
+}
+
+@Composable
+private fun SecretCard(controller: SecretsController, r: PendingSecret, ui: SecretsUi, now: Long) {
+    val scope = rememberCoroutineScope()
+    var scopeChoice by rememberSaveable(r.id) { mutableStateOf(SecretScope.Once) }
+    val lapsed = r.lapsed(now)
+    // Not rememberSaveable: a typed value never goes into saved state.
+    var typed by remember(r.id) { mutableStateOf("") }
+    var shown by remember(r.id) { mutableStateOf(false) }
+    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Panel)) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(if (r.isInput) "Secret needed" else "Secret requested", Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+                Text(secretTimeLeft(r.expires, now), color = if (lapsed) Bad else Quiet, style = MaterialTheme.typography.bodySmall)
+            }
+            Text(listOf(r.machine, r.worktree, r.agent).filter { it.isNotEmpty() }.joinToString(" · "), color = Quiet, style = MaterialTheme.typography.bodySmall)
+            Text(if (r.isInput) r.label.ifEmpty { r.name } else r.ref, fontWeight = FontWeight.SemiBold)
+            if (r.isInput && r.label.isNotEmpty() && r.label != r.name) Text("for ${r.name}", color = Quiet, style = MaterialTheme.typography.bodySmall)
+            if (r.reason.isNotEmpty()) Text(r.reason)
+            if (r.command.isNotEmpty()) Text("Asked by: ${r.command}", color = Quiet, style = MaterialTheme.typography.bodySmall)
+            if (r.isInput && !lapsed) {
+                Text("Fingerprint ${r.fingerprint}", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
+                Text("Send only if this matches the one in the agent's terminal. The value is sealed on this phone to that process alone; nothing stores it.", color = Quiet, style = MaterialTheme.typography.bodySmall)
+                SecureField(typed, { typed = it }, shown)
+                LinkButton(if (shown) "Hide" else "Show") { shown = !shown }
+                if (!ui.registered) Text("Pair this phone first: Settings → Secrets.", color = Bad, style = MaterialTheme.typography.bodySmall)
+                Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    PillButton("Deny", { typed = ""; scope.launch { controller.deny(r) } }, Modifier.weight(1f), danger = true, enabled = !ui.busy && ui.registered)
+                    PillButton("Send", { scope.launch { if (controller.provide(r, typed)) typed = "" } }, Modifier.weight(1f), primary = true, enabled = !ui.busy && ui.registered && typed.isNotEmpty())
+                }
+            } else if (!lapsed) {
+                // The picker: this request, or this reference in this worktree for a while (needs a worktree to be about).
+                listOf(SecretScope.Once to "This request", SecretScope.Worktree to "This reference for $WORKTREE_GRANT_MINUTES min in this worktree").forEach { (s, label) ->
+                    val on = s == SecretScope.Once || r.worktree.isNotEmpty()
+                    Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).selectable(scopeChoice == s, enabled = on, role = Role.RadioButton) { scopeChoice = s }, verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(scopeChoice == s, onClick = null, enabled = on)
+                        Spacer(Modifier.size(10.dp))
+                        Text(label, color = if (on) MaterialTheme.colorScheme.onSurface else Quiet, style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+                if (!ui.registered) Text("Pair this phone first: Settings → Secrets.", color = Bad, style = MaterialTheme.typography.bodySmall)
+                Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    PillButton("Deny", { scope.launch { controller.deny(r) } }, Modifier.weight(1f), danger = true, enabled = !ui.busy && ui.registered)
+                    PillButton("Approve", { scope.launch { controller.approve(r, scopeChoice) } }, Modifier.weight(1f), primary = true, enabled = !ui.busy && ui.registered)
+                }
+            }
+        }
+    }
+}
+
+/** Settings → Secrets, for one bridge: pairing this phone, revoking its key, and what was asked lately. */
+@Composable
+fun SecretsSettings(bridgeName: String, controller: SecretsController) {
+    val ui by controller.ui.collectAsState()
+    val scope = rememberCoroutineScope()
+    var code by rememberSaveable(bridgeName) { mutableStateOf("") }
+    var confirmRevoke by remember { mutableStateOf(false) }
+    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Panel)) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(bridgeName, fontWeight = FontWeight.SemiBold)
+            when {
+                !ui.supported -> Text(ui.unsupportedWhy, color = Bad, style = MaterialTheme.typography.bodySmall)
+                ui.registered -> {
+                    Text("This phone can approve this bridge's secret requests, with your fingerprint or screen lock. The key stays in the phone's Keystore.", color = Quiet, style = MaterialTheme.typography.bodySmall)
+                    PillButton("Revoke this phone's key", { confirmRevoke = true }, Modifier.fillMaxWidth(), danger = true, enabled = !ui.busy)
+                }
+                else -> {
+                    Text("To approve secrets from this phone, run bun run secrets:pair on the bridge's machine and enter its code. The phone makes a key that needs your fingerprint (or screen lock) every time it signs.", color = Quiet, style = MaterialTheme.typography.bodySmall)
+                    SheetField("Pairing code", code, { code = it.filter(Char::isDigit).take(8) }, "8 digits", androidx.compose.ui.text.input.KeyboardType.NumberPassword)
+                    PillButton("Pair this phone", { scope.launch { controller.register(code); if (controller.ui.value.registered) code = "" } }, Modifier.fillMaxWidth(), primary = true, enabled = !ui.busy && code.isNotEmpty())
+                }
+            }
+            ui.message?.let { Text(it, color = if (it.startsWith("Paired") || it.startsWith("This phone's key was deleted")) Quiet else Bad, style = MaterialTheme.typography.bodySmall) }
+            if (ui.history.isNotEmpty()) {
+                Text("Recent", color = Quiet, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 6.dp))
+                ui.history.take(10).forEach { e ->
+                    Column(Modifier.padding(vertical = 2.dp)) {
+                        Text(e.ref, style = MaterialTheme.typography.bodyMedium)
+                        Text((listOf(secretOutcomeWords(e)) + listOf(e.worktree, e.agent).filter { it.isNotEmpty() } + secretWhen(e.at)).joinToString(" · "), color = Quiet, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+                LinkButton("Clear this list") { controller.clearHistory() }
+            }
+        }
+    }
+    if (confirmRevoke) ConfirmDialog(
+        "Revoke this phone's key?", "The key is deleted from this phone, so it can't approve anything again. To approve with this bridge later, pair it again with a new code.", "Revoke", danger = true,
+        onYes = { confirmRevoke = false; controller.revoke() }, onNo = { confirmRevoke = false },
+    )
+}
+
+private fun secretWhen(at: Long): String =
+    java.text.SimpleDateFormat("d MMM HH:mm", java.util.Locale.getDefault()).format(java.util.Date(at))
+
+/** Whether the window may be captured: off while any request takes a typed value (screenshots, recents, screen sharing). */
+private object ScreenGuard {
+    private var holders = 0
+
+    private fun window(context: Context): Window? {
+        var c = context
+        while (c is ContextWrapper) {
+            if (c is Activity) return c.window
+            c = c.baseContext
+        }
+        return null
+    }
+
+    fun hold(context: Context) {
+        if (holders++ == 0) window(context)?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+    }
+
+    fun release(context: Context) {
+        if (--holders <= 0) { holders = 0; window(context)?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE) }
+    }
+}
+
+/**
+ * Where a secret is typed or pasted: a password field (hidden unless [visible], no suggestions), told not to
+ * learn from it (`IME_FLAG_NO_PERSONALIZED_LEARNING`), kept out of autofill. Paste works as in any field.
+ */
+@Composable
+private fun SecureField(value: String, onChange: (String) -> Unit, visible: Boolean) {
+    val textColor = OnBg.toArgb()
+    val hintColor = Quiet.toArgb()
+    Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).background(Panel2, RoundedCornerShape(16.dp)).padding(horizontal = 16.dp), contentAlignment = Alignment.CenterStart) {
+        AndroidView(
+            modifier = Modifier.fillMaxWidth(),
+            factory = { ctx ->
+                EditText(ctx).apply {
+                    background = null
+                    setPadding(0, 0, 0, 0)
+                    textSize = 16f
+                    setTextColor(textColor)
+                    setHintTextColor(hintColor)
+                    hint = "Type or paste the value"
+                    imeOptions = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING or EditorInfo.IME_FLAG_NO_EXTRACT_UI or EditorInfo.IME_ACTION_DONE
+                    importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+                    setSingleLine(true)
+                    addTextChangedListener(object : TextWatcher {
+                        override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                        override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+                        override fun afterTextChanged(s: Editable?) { onChange(s?.toString().orEmpty()) }
+                    })
+                }
+            },
+            update = { et ->
+                val variation = if (visible) InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD else InputType.TYPE_TEXT_VARIATION_PASSWORD
+                val wanted = InputType.TYPE_CLASS_TEXT or variation or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+                if (et.inputType != wanted) { et.inputType = wanted; et.setSelection(et.text.length) }
+                if (et.text.toString() != value) et.setText(value)
+            },
+        )
+    }
+}
