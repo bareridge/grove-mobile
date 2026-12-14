@@ -6,15 +6,18 @@ import okhttp3.WebSocket
 import org.json.JSONObject
 
 /** Sends one request on [socket] and waits for its answer: the `ok`, or a [BridgeError] with the bridge's own words. */
-internal suspend fun callOver(calls: Calls, socket: () -> WebSocket?, type: String, fields: JSONObject, timeoutMs: Long = 15_000): Msg.Ok {
+internal suspend fun callOver(calls: Calls, socket: () -> WebSocket?, type: String, fields: JSONObject, timeoutMs: Long = 15_000): Msg.Ok =
+    askOver(calls, socket, type, fields, timeoutMs) as? Msg.Ok ?: throw BridgeError("The bridge answered something unexpected.")
+
+/** The same, for a request whose answer is a message of its own: that message, or a [BridgeError] with the bridge's own words. */
+internal suspend fun askOver(calls: Calls, socket: () -> WebSocket?, type: String, fields: JSONObject, timeoutMs: Long = 15_000): Msg {
     val ws = socket() ?: throw BridgeError("Not connected to the bridge.")
     val (id, answer) = calls.begin()
     try {
         if (!ws.send(JSONObject(fields.toString()).put("t", type).put("id", id).toString())) throw BridgeError("Not connected to the bridge.")
         return when (val m = withTimeout(timeoutMs) { answer.await() }) {
-            is Msg.Ok -> m
             is Msg.Error -> throw BridgeError(m.message)
-            else -> throw BridgeError("The bridge answered something unexpected.")
+            else -> m
         }
     } catch (e: TimeoutCancellationException) {
         throw BridgeError("The bridge didn't answer.")

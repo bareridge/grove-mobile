@@ -4,13 +4,27 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.jjrpf.grovemobile.BuildConfig
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import okhttp3.OkHttpClient
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.TimeUnit
+
+/** A prompt link and the bridge it names on this phone (null: none it can ask). */
+data class OpenedPrompt(val ref: PromptRef, val bridge: Bridge?)
+
+/** A prompt for [pane] of [bridge], waiting to be put in its chat's box. */
+data class DraftFor(val bridge: String, val pane: String, val text: String)
 
 /** The bridges the phone knows and one live connection to each, kept while the app is on screen. */
 class AppModel(app: Application) : AndroidViewModel(app) {
@@ -83,19 +97,42 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     /** Secret requests on one bridge: this phone's key, what waits, what was answered. */
     fun secrets(b: Bridge): SecretsController = secretControllers.getOrPut(b.id) {
-        SecretsController(b.id, client(b), KeystoreSigner(getApplication(), b.id), secretStore, label = deviceLabel()).also { c ->
+        val signer = KeystoreSigner(getApplication<Application>(), b.id)
+        val vault = VaultController(b.id, client(b), signer, KeystoreVaultKey(getApplication<Application>(), b.id), secretStore)
+        SecretsController(b.id, client(b), signer, secretStore, label = deviceLabel(), vault = vault).also { c ->
             viewModelScope.launch { client(b).secrets.collect { c.onPending(it) } }
+        }
+    }
+
+    private var ongoingJob: Job? = null
+
+    /**
+     * While the app is open every bridge's panes are already arriving, so the ongoing notification and the widget are
+     * drawn from them (#76). With the app closed they move on each push (GroveMessagingService) and show when they were read.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
+    private fun watchOngoing() {
+        ongoingJob?.cancel()
+        ongoingJob = viewModelScope.launch {
+            bridgesFlow.flatMapLatest { list ->
+                if (list.isEmpty()) flowOf(emptyList<BridgePanes>() to list)
+                else combine(list.map { b -> client(b).session.map { v -> if (v != null && v.connected) BridgePanes(b, v.panes) else null } }) { it.filterNotNull() }.map { it to list }
+            }.combine(settingsFlow) { (read, list), settings -> Triple(read, list, settings) }.debounce(300).collect { (read, list, settings) ->
+                OngoingUi.refresh(getApplication(), read, { settings.hidden(it) }, list, settings.ongoing)
+            }
         }
     }
 
     fun start() {
         started = true
+        watchOngoing()
         bridgesFlow.value.forEach { client(it).start() }
         appUpdater.checkIfDue()
     }
 
     fun stop() {
         started = false
+        ongoingJob?.cancel()
         clients.values.forEach { it.stop() }
     }
 
@@ -112,7 +149,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         // Tell the bridge to stop pushing to this phone, if it is reachable; then forget it either way.
         val client = clients.remove(id)
         val controller = controllers.remove(id)
-        secretControllers.remove(id)?.revoke()
+        secretControllers.remove(id)?.let { it.vault?.forgetKey(); it.revoke() }
         pushStore.setEnabled(id, false)
         if (client != null && controller != null) viewModelScope.launch { try { controller.turnOff() } catch (_: Exception) {} finally { client.stop() } } else client?.stop()
         if (selectedFlow.value == id) selectedFlow.value = null
@@ -174,6 +211,51 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     fun paneOpened() {
         paneToOpenFlow.value = null
+    }
+
+    private val promptFlow = MutableStateFlow<OpenedPrompt?>(null)
+    /** The prompt link the phone was opened with, until its sheet is closed. */
+    val prompt: StateFlow<OpenedPrompt?> = promptFlow
+    private val draftFlow = MutableStateFlow<DraftFor?>(null)
+    /** A prompt waiting to be put in a chat's box (never sent), until that chat has taken it. */
+    val draft: StateFlow<DraftFor?> = draftFlow
+
+    /** A link was opened (`grove-mobile://prompt?...`, or the bridge's `/share/prompt` page); anything else is ignored. The bridge reads it back before anything shows. */
+    fun openPromptLink(link: String?) {
+        val ref = Share.promptRef(link) ?: return
+        promptFlow.value = OpenedPrompt(ref, Share.bridgeFor(bridgesFlow.value, ref))
+    }
+
+    fun closePrompt() {
+        promptFlow.value = null
+    }
+
+    /** Opens [pane]'s chat on [bridge] with [text] in its box, for the person to read and send. */
+    fun openWithDraft(bridge: String, pane: String, text: String) {
+        draftFlow.value = DraftFor(bridge, pane, text)
+        usageOpenFlow.value = null
+        promptFlow.value = null
+        openFromNotification(bridge, pane)
+    }
+
+    fun draftUsed() {
+        draftFlow.value = null
+    }
+
+    private val usageOpenFlow = MutableStateFlow<UsageFocus?>(null)
+    /** The Usage page, when it is open (over Settings or a bridge's page), and what it shows. */
+    val usageOpen: StateFlow<UsageFocus?> = usageOpenFlow
+
+    fun openUsage(focus: UsageFocus?) {
+        usageOpenFlow.value = focus
+    }
+
+    private val previewOpenFlow = MutableStateFlow<PreviewFocus?>(null)
+    /** A worktree's Servers page, when it is open, and which worktree on which bridge. */
+    val previewOpen: StateFlow<PreviewFocus?> = previewOpenFlow
+
+    fun openPreview(focus: PreviewFocus?) {
+        previewOpenFlow.value = focus
     }
 
     fun openSettings(open: Boolean) {

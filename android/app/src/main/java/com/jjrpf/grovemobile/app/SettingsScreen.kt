@@ -2,6 +2,7 @@ package com.jjrpf.grovemobile.app
 
 import android.content.Context
 import android.content.pm.PackageManager
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -106,6 +107,20 @@ fun SettingsScreen(model: AppModel, onBack: () -> Unit) {
                 item(key = "kind-$kind") { Switch(Settings.kindLabel(kind), settings.notifyKinds[kind] != false) { on -> model.updateSettings { it.withKind(kind, on) } } }
             }
             item(key = "quiet") { Switch("Quiet: nothing for now", settings.quiet) { on -> model.updateSettings { it.copy(quiet = on) } } }
+
+            item(key = "ongoing") { Switch("Ongoing notification while agents work", settings.ongoing) { on -> model.updateSettings { it.copy(ongoing = on) } } }
+            item(key = "ongoing-note") { Text("Counts and the agent that changed last, quietly in the shade, from when this phone last heard from your machines. The Agents widget (add it from the home screen) shows the same, per machine. Needs the phone's notification permission.", color = quiet, style = MaterialTheme.typography.bodySmall) }
+
+            item { Heading("Usage") }
+            item {
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { model.openUsage(UsageFocus()) }, verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Usage")
+                        Text("Tokens, cache hits, estimated cost and plan limits on every machine", color = quiet, style = MaterialTheme.typography.bodySmall)
+                    }
+                    Text("›", color = quiet, style = MaterialTheme.typography.titleLarge)
+                }
+            }
 
             item { Heading("Secrets") }
             item { Text("Let an agent get a password or key from 1Password, only after you approve it here with your fingerprint. The app never sees the secret.", color = quiet, style = MaterialTheme.typography.bodySmall) }
