@@ -85,6 +85,8 @@ fun ChatScreen(client: BridgeClient, pane: Pane, onTerminal: () -> Unit, draft: 
     val sendingKey by (client.outbox?.sending ?: kotlinx.coroutines.flow.MutableStateFlow<String?>(null)).collectAsState()
     val attachments by chat.attachments.collectAsState()
     val notice by chat.notice.collectAsState()
+    val extensions by client.extensions.collectAsState()
+    val visuals = remember(client, pane.id, extensions) { VisualsEnv(client.visuals, pane.id, extensions?.contains(Visuals.EXTENSION) == true) }
     val working = pane.status == "working"
     val blocked = pane.status == "blocked"
     var text by rememberSaveable { mutableStateOf("") }
@@ -154,7 +156,7 @@ fun ChatScreen(client: BridgeClient, pane: Pane, onTerminal: () -> Unit, draft: 
             if (st.note.isNotEmpty()) item(key = "note") { Text(st.note, color = Quiet, fontSize = 13.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) }
             // Each item is its own selection (long-press, drag the handles, the system's Copy); one
             // selection across a lazy list loses its ends when they scroll out of composition.
-            items(st.items, key = { it.id }) { SelectionContainer { ChatRow(it, running = working || blocked) } }
+            items(st.items, key = { it.id }) { ProvideVisuals(visuals) { Column { SelectionContainer { ChatRow(it, running = working || blocked) }; ItemVisuals(it) } } }
             if (st.queued.isNotEmpty()) {
                 item(key = "queued-label") { Text("Queued", color = Quiet, style = MaterialTheme.typography.labelMedium) }
                 items(st.queued, key = { "q" + it.id }) { SelectionContainer { UserBubble(it.text, queued = true) } }

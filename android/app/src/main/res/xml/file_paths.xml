@@ -4,4 +4,6 @@
     <cache-path name="updates" path="updates/" />
     <!-- A photo taken from the chat's attach button, written here for the camera app and deleted once uploaded. -->
     <cache-path name="captures" path="captures/" />
+    <!-- A visual from the chat, written here to be shared. -->
+    <cache-path name="visuals" path="visuals/" />
 </paths>

@@ -53,6 +53,8 @@ class BridgeClient(val bridge: Bridge, private val http: OkHttpClient, private v
     /** Prompts written in a chat, typed into their panes in order once the bridge has the session. */
     val outbox: Outbox? = cache?.let { c -> Outbox(bridge.id, c.store, { socket?.send(it) == true }) }
     /** The open chat of this bridge (one pane at a time). */
+    /** Files of the agent's machine, for the visuals in a chat (needs the `files` extension). */
+    val visuals = VisualLoader(HttpFileSource(bridge.url, http))
     val chat = ChatController(bridge, http, scope, cache, outbox) { socket?.send(it) == true }
 
     private val savedFlow = MutableStateFlow<List<ThreadInfo>>(emptyList())
