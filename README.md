@@ -459,6 +459,12 @@ A secret you type can be **remembered** in a sealed [OpenBao](https://openbao.or
 
 Not in a linked group's page yet: open the bridge itself. The messages are in [the bridge protocol](docs/bridge-protocol.md) (`secrets.*`, from grove-bridge's Secrets section).
 
+### Prompt links and share links (native app)
+
+**Prompt links.** A link made by a bridge's `share` extension (`bun run share:prompt` on its machine, or `share.prompt.create`) opens the app with a ready-made prompt: `grove-mobile://prompt?...`, or the `https://<bridge>/share/prompt?...` page the bridge serves (Android offers the app for it; turn on "Open supported links" for the app to open it directly). The app doesn't trust the link's text: it asks the bridge it names (one this phone already has) to read it back, and the bridge answers only for a link its own key signed, unchanged and not expired. The draft then shows over whatever is open, with **Open its chat with this draft** when the worktree's agent has a chat (the draft goes in the box, added under anything you had written, and **nothing is sent until you send it**), and **Copy** always. When there is no agent to open, a prompt for a whole repo, or a worktree that isn't on the board, it says so.
+
+**Watch links.** A worktree's sheet has **Share links…** on a bridge that runs the `share` extension. It makes a read-only watch link (15 minutes to 24 hours, optionally for one Tailscale login) and shows its address once, to copy or send: the bridge keeps no copy of the token. It lists the worktree's links with how long each has left and how many are watching, and **Revoke** ends them at once. What a viewer writes waits there with **Approve** (the bridge types it into the agent and presses Enter) and **Deny**. Watch links need a bridge started with `GM_SHARE_WATCH=on`; the sheet says so when they are off.
+
 ### Usage across machines (native app)
 
 **Settings → Usage** shows what the agents on every bridge in the list used: the estimated cost, tokens, cache hit rate and responses, today and over **Today**, **7 days** or **30 days**, then **Plan limits** (the 5-hour, weekly and spend windows, as bars with when each resets), **By machine**, **By day**, **By agent**, **By model**, **By repo** and **By worktree**. Tap a worktree there, or **Usage: tokens and cost** on a worktree's sheet, for that worktree alone, on each machine that ran it.

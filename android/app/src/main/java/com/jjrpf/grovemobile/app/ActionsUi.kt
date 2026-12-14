@@ -79,6 +79,8 @@ fun RowSheet(client: BridgeClient, r: Row, panes: List<Pane>, groveName: String?
     handoffOn: Boolean = false, onContinue: () -> Unit = {}, secrets: SecretsController? = null) {
     var confirm by remember { mutableStateOf<RowAction?>(null) }
     var picking by remember { mutableStateOf<RowActionKind?>(null) }
+    var sharing by remember { mutableStateOf(false) }
+    val extensions by client.extensions.collectAsState()
     val uri = LocalUriHandler.current
     val mine = panesOf(r, panes)
     val urgent = urgentPane(mine)
@@ -125,6 +127,7 @@ fun RowSheet(client: BridgeClient, r: Row, panes: List<Pane>, groveName: String?
             )
         }
     }
+    if (sharing) { ShareSheet(client, r, onClose = { sharing = false }); return }
     GroveSheet(onClose) {
         SheetTitle(r.folder, listOfNotNull(groveName?.let { "In $it" }, r.repo, r.branch.takeIf { it.isNotEmpty() && it != r.folder }).joinToString(" · "))
         if (r.summary.isNotEmpty()) Text(r.summary, color = OnBg, modifier = Modifier.padding(bottom = 6.dp))
@@ -145,6 +148,8 @@ fun RowSheet(client: BridgeClient, r: Row, panes: List<Pane>, groveName: String?
                 add(Triple(a.label, a.danger) { if (picks) picking = a.kind else if (asks) confirm = a else run(a) })
             }
             if (r.epic.isNotEmpty() && epicsOn) add(Triple("Epic ${r.epic}: its plan", false, onEpic))
+            // Only where the bridge runs the share extension; whether watch links are on, it says once asked.
+            if (Share.EXTENSION in extensions.orEmpty() && r.kind != "review") add(Triple("Share links…", false) { sharing = true })
             // Its tokens, cache hits and estimated cost, on every machine that ran it.
             openUsage?.let { open -> add(Triple("Usage: tokens and cost", false) { onClose(); open(UsageFocus(Usage.worktreeOf(r.repo, r.folder), r.folder)) }) }
             // Its dev servers, and the page of one in the app: the bridge says which ports there are and whether it can show them.

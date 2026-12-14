@@ -5,6 +5,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.flow.onSubscription
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -99,6 +103,12 @@ class BridgeClient(val bridge: Bridge, private val http: OkHttpClient, private v
     @Volatile private var previewId = ""
     /** What the pending `preview.open` was for: its port. */
     @Volatile private var previewOpening: Int? = null
+    private val extensionsFlow = MutableStateFlow<Set<String>?>(null)
+    /** The extensions the bridge says it runs (`bridge.extensions`), or null before it has said. A feature of an extension shows only where it is listed. */
+    val extensions: StateFlow<Set<String>?> = extensionsFlow
+    private val shareFlow = MutableStateFlow<ShareLinks?>(null)
+    /** Watch links and the messages waiting on them, while some screen watches them (`share.watch`). */
+    val shareLinks: StateFlow<ShareLinks?> = shareFlow
 
     private var job: Job? = null
     private var socket: WebSocket? = null
@@ -123,6 +133,8 @@ class BridgeClient(val bridge: Bridge, private val http: OkHttpClient, private v
 
                     override fun onMessage(webSocket: WebSocket, text: String) {
                         incomingFlow.tryEmit(text)
+                        Share.extensionsOf(text)?.let { extensionsFlow.value = it }
+                        Share.linksOf(text)?.let { shareFlow.value = it; return }
                         Usage.answerOf(text, usageId)?.let { usageId = ""; usageFlow.value = it; return }
                         Preview.answerOf(text, previewId)?.let { onPreview(it); return }
                         chat.onMessage(text)
@@ -253,6 +265,29 @@ class BridgeClient(val bridge: Bridge, private val http: OkHttpClient, private v
             // A refusal to open keeps the list: the port may have gone, and the bridge says so.
             is Preview.Answer.Failed -> if (opening != null && was != null) was.copy(opening = null, note = a.why) else PreviewState.Missing(a.why)
         }
+    }
+
+    /** Sends one share request (`share.*`) and waits for the bridge's answer to it, or its own words for why not. */
+    suspend fun share(type: String, fields: JSONObject): ShareReply {
+        val id = "share-" + newId()
+        val frame = JSONObject(fields.toString()).put("t", type).put("id", id).toString()
+        // Online first: right after the app opens (a link was tapped) the connection may still be coming up.
+        val online = withTimeoutOrNull(10_000) { connFlow.first { it == Conn.Online } }
+        if (online == null) return ShareReply.Failed((connFlow.value as? Conn.Offline)?.why?.let { "Can't reach ${bridge.name}: $it" } ?: "Can't reach ${bridge.name} yet.")
+        return try {
+            withTimeoutOrNull(15_000) {
+                // Listen before sending, so a quick answer isn't missed.
+                incoming.onSubscription { if (!send(frame)) throw BridgeError("Not connected to the bridge.") }.mapNotNull { Share.answerOf(it, id) }.first()
+            } ?: ShareReply.Failed("The bridge didn't answer.")
+        } catch (e: BridgeError) {
+            ShareReply.Failed(e.message ?: "Not connected to the bridge.")
+        }
+    }
+
+    /** Starts (or stops) the live list of watch links; a bridge without share links answers an error, which [shareLinks] ignores. */
+    fun watchShare(on: Boolean) {
+        if (!on) { send("""{"t":"share.unwatch","id":"share-unwatch"}"""); return }
+        send("""{"t":"share.watch","id":"share-watch"}""")
     }
 
     fun stop() {

@@ -31,12 +31,19 @@ class AppActivity : FragmentActivity() {
             GroveTheme(dark) { AppRoot(model) }
         }
         openFrom(intent)
+        // A prompt link opens once: not again when the screen turns and this is made anew.
+        if (savedInstanceState == null) openLink(intent)
     }
 
     // A tap on a notification opens that bridge's page, and the agent's pane when it names one.
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         openFrom(intent)
+        openLink(intent)
+    }
+
+    private fun openLink(intent: Intent?) {
+        intent?.takeIf { it.action == Intent.ACTION_VIEW }?.let { model.openPromptLink(it.dataString) }
     }
 
     private fun openFrom(intent: Intent?) {
