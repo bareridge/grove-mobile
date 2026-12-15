@@ -113,7 +113,9 @@ fun ChatScreen(client: BridgeClient, pane: Pane, onTerminal: () -> Unit, draft: 
     }
 
     val context = LocalContext.current
-    fun nameOf(u: Uri) = context.contentResolver.query(u, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+    fun nameOf(u: Uri): String? = try {
+        context.contentResolver.query(u, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+    } catch (_: Exception) { null }
     fun stamp() = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US).format(java.util.Date())
     fun attachUri(u: Uri, name: String) {
         chat.attach(name, preview = if (AttachNames.isImage(name)) u.toString() else "") { context.contentResolver.openInputStream(u)?.use { it.readBytes() } }
@@ -137,7 +139,13 @@ fun ChatScreen(client: BridgeClient, pane: Pane, onTerminal: () -> Unit, draft: 
         dir.listFiles()?.forEach { it.delete() } // earlier shots are uploaded by now
         val f = java.io.File(dir, "shot-${System.nanoTime()}.jpg")
         shot = f
-        camera.launch(androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", f))
+        try {
+            camera.launch(androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", f))
+        } catch (_: android.content.ActivityNotFoundException) {
+            shot = null
+            f.delete()
+            chat.say("No camera app is available on this device.")
+        }
     }
     val cameraPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted -> if (granted) launchCamera() else chat.say("Allow the camera in Settings to take a photo.") }
     fun takePhoto() {
@@ -193,12 +201,14 @@ fun ChatScreen(client: BridgeClient, pane: Pane, onTerminal: () -> Unit, draft: 
         }
     }
     when (sheet) {
-        "attach" -> GroveSheet({ sheet = "" }) {
-            SheetTitle("Attach", "Photos and files go to the computer your agent runs on.")
-            PillButton("Take a photo", { sheet = ""; takePhoto() }, Modifier.fillMaxWidth(), primary = true)
-            Spacer(Modifier.height(8.dp))
-            PillButton("Choose photos or files", { sheet = ""; pick.launch("*/*") }, Modifier.fillMaxWidth())
-        }
+        "attach" -> AttachSheet(
+            onTakePhoto = { sheet = ""; takePhoto() },
+            onChooseFiles = {
+                sheet = ""
+                try { pick.launch("*/*") } catch (_: android.content.ActivityNotFoundException) { chat.say("No file picker is available on this device.") }
+            },
+            onClose = { sheet = "" },
+        )
         "model" -> ModelSheet(busy = working, current = st.meta?.model.orEmpty(), onPick = { alias -> sheet = ""; chat.submit("/model $alias", pane.agent) }, onClose = { sheet = "" })
         "usage" -> UsageSheet(st.meta, onCompact = { sheet = ""; chat.submit("/compact", pane.agent) }, onOpenUsage = { sheet = ""; chat.submit("/usage", pane.agent); onTerminal() }, onClose = { sheet = "" })
     }
@@ -364,6 +374,17 @@ private fun PromptCard(p: ScreenPrompt, onChoose: (PromptOption) -> Unit, onKeys
             Text("To answer in your own words, write below. Photos and files go along.", color = Quiet, style = MaterialTheme.typography.bodySmall)
             TextButton(onClick = { onKeys(listOf("esc")) }) { Text("Esc", color = Quiet) }
         }
+    }
+}
+
+/** The attach menu: take a photo with the camera or pick photos and files from the phone. */
+@Composable
+internal fun AttachSheet(onTakePhoto: () -> Unit, onChooseFiles: () -> Unit, onClose: () -> Unit) {
+    GroveSheet(onClose) {
+        SheetTitle("Attach", "Photos and files go to the computer your agent runs on.")
+        PillButton("Take a photo", onTakePhoto, Modifier.fillMaxWidth(), primary = true)
+        Spacer(Modifier.height(8.dp))
+        PillButton("Choose photos or files", onChooseFiles, Modifier.fillMaxWidth())
     }
 }
 
