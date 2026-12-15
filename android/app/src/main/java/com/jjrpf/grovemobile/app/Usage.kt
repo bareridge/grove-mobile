@@ -66,7 +66,24 @@ data class UsageTotals(
 /** A machine's line in By machine: its own today and window, or why it isn't counted. */
 data class MachineLine(val name: String, val today: UsageBucket?, val total: UsageBucket?, val why: String = "", val asking: Boolean = false)
 
+/** One provider's plan: its agent's total, its models, and the plan limits when the agent reports them (Claude Code does). */
+data class Plan(val agent: String, val label: String, val usage: UsageBucket, val models: List<UsageRow>, val accounts: List<Account>)
+
 object Usage {
+    /** What an agent id is called on the page; one the app doesn't know is shown as the bridge named it. */
+    fun agentLabel(agent: String): String = when (agent) { "claude" -> "Claude"; "opencode" -> "OpenCode"; "agy" -> "agy"; else -> agent }
+
+    /**
+     * The usage split by provider: one plan per agent in By agent, with that agent's models under it.
+     * Plan limits come from Claude Code's status line only, so they sit under `claude`.
+     */
+    fun plans(t: UsageTotals): List<Plan> = t.byAgent.map { a ->
+        Plan(a.name, agentLabel(a.name), a.usage, t.byModel.filter { it.sub == a.name }, if (a.name == "claude") t.accounts else emptyList())
+    }.let { list ->
+        // Limits can be known for Claude on a machine whose window had no Claude tokens: keep that plan's card.
+        if (t.accounts.isNotEmpty() && list.none { it.agent == "claude" }) listOf(Plan("claude", agentLabel("claude"), UsageBucket(), emptyList(), t.accounts)) + list else list
+    }
+
     /** The windows the page offers, in days: today, a week, a month. */
     val WINDOWS = listOf(1 to "Today", 7 to "7 days", 30 to "30 days")
     const val DEFAULT_DAYS = 7

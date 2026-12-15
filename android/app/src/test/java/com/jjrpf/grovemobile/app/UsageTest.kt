@@ -137,4 +137,16 @@ class UsageTest {
         assertEquals("as of 5 min ago", Usage.asOf(now - 5 * 60_000, now))
         assertEquals("1.2k tokens · 50% cached · 3 responses", Usage.detail(UsageBucket(input = 300, output = 200, cacheRead = 500, cacheCreate = 200, responses = 3)))
     }
+
+    @Test fun `usage is split by provider, with models and plan limits under their own plan`() {
+        val t = Usage.merge(listOf(answered("Desk", desk, "usage-1"), answered("Lab", lab, "usage-2")))
+        val plans = Usage.plans(t)
+        assertEquals(listOf("claude", "opencode"), plans.map { it.agent })
+        assertEquals(listOf("Claude", "OpenCode"), plans.map { it.label })
+        assertEquals(listOf("claude-sonnet-5-5"), plans[0].models.map { it.name })
+        assertEquals(listOf("some-local-model"), plans[1].models.map { it.name })
+        // Limits are Claude Code's: they sit under Claude, never under another provider.
+        assertEquals(1, plans[0].accounts.size)
+        assertTrue(plans[1].accounts.isEmpty())
+    }
 }

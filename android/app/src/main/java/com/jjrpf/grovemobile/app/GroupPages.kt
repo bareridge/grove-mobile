@@ -108,8 +108,10 @@ private fun GroupHome(group: LinkedGroup, clients: List<BridgeClient>, members: 
     val looseTerms = if (all && query.isNotBlank()) loose.filter { it.item.agent.isEmpty() } else emptyList()
     val recent = GroupBoard.notices(shown)
     val health = GroupBoard.health(members)
+    val openUsage = LocalOpenUsage.current
     val tools: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {
         ToolButton("Start work", { starting = true }) { Icon(IconKind.Plus, OnBg) }
+        ToolButton("Usage", { openUsage?.invoke(UsageFocus()) }) { Icon(IconKind.Usage, OnBg) }
         ToolButton("Settings", onSettings) { Icon(IconKind.Gear, OnBg) }
     }
     Box(Modifier.fillMaxSize().statusBarsPadding()) {

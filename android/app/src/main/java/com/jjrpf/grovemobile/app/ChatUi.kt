@@ -65,6 +65,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withLink
@@ -85,6 +86,7 @@ fun ChatScreen(client: BridgeClient, pane: Pane, onTerminal: () -> Unit, draft: 
     val sendingKey by (client.outbox?.sending ?: kotlinx.coroutines.flow.MutableStateFlow<String?>(null)).collectAsState()
     val attachments by chat.attachments.collectAsState()
     val notice by chat.notice.collectAsState()
+    val commands by chat.commands.collectAsState()
     val extensions by client.extensions.collectAsState()
     val visuals = remember(client, pane.id, extensions) { VisualsEnv(client.visuals, pane.id, extensions?.contains(Visuals.EXTENSION) == true) }
     val working = pane.status == "working"
@@ -113,7 +115,9 @@ fun ChatScreen(client: BridgeClient, pane: Pane, onTerminal: () -> Unit, draft: 
     }
 
     val context = LocalContext.current
-    fun nameOf(u: Uri) = context.contentResolver.query(u, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+    fun nameOf(u: Uri): String? = try {
+        context.contentResolver.query(u, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+    } catch (_: Exception) { null }
     fun stamp() = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US).format(java.util.Date())
     fun attachUri(u: Uri, name: String) {
         chat.attach(name, preview = if (AttachNames.isImage(name)) u.toString() else "") { context.contentResolver.openInputStream(u)?.use { it.readBytes() } }
@@ -137,7 +141,13 @@ fun ChatScreen(client: BridgeClient, pane: Pane, onTerminal: () -> Unit, draft: 
         dir.listFiles()?.forEach { it.delete() } // earlier shots are uploaded by now
         val f = java.io.File(dir, "shot-${System.nanoTime()}.jpg")
         shot = f
-        camera.launch(androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", f))
+        try {
+            camera.launch(androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", f))
+        } catch (_: android.content.ActivityNotFoundException) {
+            shot = null
+            f.delete()
+            chat.say("No camera app is available on this device.")
+        }
     }
     val cameraPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted -> if (granted) launchCamera() else chat.say("Allow the camera in Settings to take a photo.") }
     fun takePhoto() {
@@ -187,23 +197,38 @@ fun ChatScreen(client: BridgeClient, pane: Pane, onTerminal: () -> Unit, draft: 
                 }
             }
             st.meta?.let { m -> if (m.model.isNotEmpty() || m.context > 0) ChatStrip(modelName(m.model), contextPercent(m), onModel = { sheet = "model" }, onUsage = { sheet = "usage" }) }
+            val suggestions = SlashMenu.suggest(commands, SlashMenu.query(text))
+            if (suggestions.isNotEmpty()) SlashMenuList(suggestions) { text = SlashMenu.insert(it) }
             Composer(text, { text = it }, "Message", canSend = text.isNotBlank() || attachments.isNotEmpty(), onAttach = { sheet = "attach" }, onPaste = onPaste, onSend = { if (chat.submit(text, pane.agent)) text = "" }, working = working, onStop = { chat.keys(listOf("esc")) })
         }
         }
         }
     }
     when (sheet) {
-        "attach" -> GroveSheet({ sheet = "" }) {
-            SheetTitle("Attach", "Photos and files go to the computer your agent runs on.")
-            PillButton("Take a photo", { sheet = ""; takePhoto() }, Modifier.fillMaxWidth(), primary = true)
-            Spacer(Modifier.height(8.dp))
-            PillButton("Choose photos or files", { sheet = ""; pick.launch("*/*") }, Modifier.fillMaxWidth())
-        }
+        "attach" -> AttachSheet(
+            onTakePhoto = { sheet = ""; takePhoto() },
+            onChooseFiles = {
+                sheet = ""
+                try { pick.launch("*/*") } catch (_: android.content.ActivityNotFoundException) { chat.say("No file picker is available on this device.") }
+            },
+            onClose = { sheet = "" },
+        )
         "model" -> ModelSheet(busy = working, current = st.meta?.model.orEmpty(), onPick = { alias -> sheet = ""; chat.submit("/model $alias", pane.agent) }, onClose = { sheet = "" })
         "usage" -> UsageSheet(st.meta, onCompact = { sheet = ""; chat.submit("/compact", pane.agent) }, onOpenUsage = { sheet = ""; chat.submit("/usage", pane.agent); onTerminal() }, onClose = { sheet = "" })
     }
 }
 
+
+/** The slash commands that fit what is typed, tappable, over the box. A tap puts the command in the box (with a space for arguments); sending stays the person's. */
+@Composable
+private fun SlashMenuList(items: List<SlashCommand>, onPick: (SlashCommand) -> Unit) {
+    Column(Modifier.fillMaxWidth().border(1.dp, OnBg.copy(alpha = 0.14f), RoundedCornerShape(16.dp)).clip(RoundedCornerShape(16.dp))) {
+        for (c in items) Column(Modifier.fillMaxWidth().clickable(role = Role.Button, onClickLabel = "Use /${c.name.removePrefix("/")}") { onPick(c) }.padding(horizontal = 14.dp, vertical = 8.dp)) {
+            Text("/" + c.name.removePrefix("/"), color = OnBg, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            if (c.description.isNotEmpty()) Text(c.description, color = Quiet, fontSize = 12.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+        }
+    }
+}
 
 /**
  * The line over a chat while its bridge is away: what you're reading is the phone's copy,
@@ -364,6 +389,17 @@ private fun PromptCard(p: ScreenPrompt, onChoose: (PromptOption) -> Unit, onKeys
             Text("To answer in your own words, write below. Photos and files go along.", color = Quiet, style = MaterialTheme.typography.bodySmall)
             TextButton(onClick = { onKeys(listOf("esc")) }) { Text("Esc", color = Quiet) }
         }
+    }
+}
+
+/** The attach menu: take a photo with the camera or pick photos and files from the phone. */
+@Composable
+internal fun AttachSheet(onTakePhoto: () -> Unit, onChooseFiles: () -> Unit, onClose: () -> Unit) {
+    GroveSheet(onClose) {
+        SheetTitle("Attach", "Photos and files go to the computer your agent runs on.")
+        PillButton("Take a photo", onTakePhoto, Modifier.fillMaxWidth(), primary = true)
+        Spacer(Modifier.height(8.dp))
+        PillButton("Choose photos or files", onChooseFiles, Modifier.fillMaxWidth())
     }
 }
 

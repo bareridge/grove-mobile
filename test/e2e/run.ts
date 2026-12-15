@@ -424,6 +424,33 @@ await check("an agent going blocked in herdr reaches the device once, and opens 
   await p.eval("history.back()");
   await p.waitFor("document.getElementById('pane').hidden");
 });
+await check("a prompt written while the agent works is queued, then sent once it settles", async () => {
+  fake.setStatus("w1:p1", "working");
+  fake.push({ event: "pane.agent_status_changed", data: { pane_id: "w1:p1", agent_status: "working" } });
+  await p.goto(`http://127.0.0.1:${bridge.server.port}/?pane=w1%3Ap1&layout=two`);
+  await p.waitFor("!document.getElementById('pane').hidden");
+  await p.waitFor("document.getElementById('pane-status').textContent === 'working'");
+  const typed = () => fake.calls.filter((c) => c.method === "pane.send_text" && JSON.stringify(c.params).includes("then run the tests")).length;
+  await p.eval("(() => { const t = document.getElementById('text'); t.value = 'then run the tests'; document.getElementById('compose').requestSubmit(); })()");
+  await p.waitFor("!document.getElementById('queue').hidden && document.getElementById('queue').innerText.includes('then run the tests')");
+  await Bun.sleep(300);
+  expect(typed() === 0, "typed into the agent mid-turn");
+  expect((await p.eval<string>("document.getElementById('text').value")) === "", "the box keeps the text");
+  fake.setStatus("w1:p1", "idle");
+  fake.push({ event: "pane.agent_status_changed", data: { pane_id: "w1:p1", agent_status: "idle" } });
+  for (let i = 0; i < 60 && typed() === 0; i++) await Bun.sleep(50);
+  expect(typed() === 1, "the queued prompt wasn't sent when the agent went idle");
+  await p.waitFor("document.getElementById('queue').hidden");
+  // Cancel and Edit take a prompt back out.
+  fake.setStatus("w1:p1", "working");
+  fake.push({ event: "pane.agent_status_changed", data: { pane_id: "w1:p1", agent_status: "working" } });
+  await p.waitFor("document.getElementById('pane-status').textContent === 'working'");
+  await p.eval("(() => { const t = document.getElementById('text'); t.value = 'draft two'; document.getElementById('compose').requestSubmit(); })()");
+  await p.waitFor("!document.getElementById('queue').hidden");
+  await p.clickText("Edit", "#queue", "button");
+  await p.waitFor("document.getElementById('queue').hidden");
+  expect((await p.eval<string>("document.getElementById('text').value")) === "draft two", "Edit didn't bring the text back");
+});
 await check("Notifications off unsubscribes this device", async () => {
   await p.click("#gear");
   await sheetOpen();

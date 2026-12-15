@@ -110,10 +110,6 @@ private fun LazyListScope.everything(t: UsageTotals, days: Int, now: Long, allWo
     item { SummaryCard(t, days) }
     if (t.unpriced.isNotEmpty()) item { Note("No known price for ${t.unpriced.joinToString(", ")}: their tokens are counted, their cost is left out.") }
 
-    item { GroupHeader("Plan limits") }
-    if (t.accounts.isEmpty()) item { Note("Plan limits show once Claude Code's status line runs on a machine (bun scripts/install-statusline.ts there).") }
-    t.accounts.forEach { a -> item { AccountCard(a, now) } }
-
     item { GroupHeader("By machine") }
     item {
         GroupCard {
@@ -138,8 +134,7 @@ private fun LazyListScope.everything(t: UsageTotals, days: Int, now: Long, allWo
             GroupCard { t.byDay.asReversed().forEachIndexed { i, r -> if (i > 0) RowDivider(16.dp); DayLine(r, top) } }
         }
     }
-    breakdown("By agent", t.byAgent)
-    breakdown("By model", t.byModel)
+    plans(t, now)
     breakdown("By repo", t.byRepo)
     if (t.byWorktree.isNotEmpty()) {
         val shown = if (allWorktrees) t.byWorktree else t.byWorktree.take(WORKTREES_SHOWN)
@@ -154,6 +149,22 @@ private fun LazyListScope.everything(t: UsageTotals, days: Int, now: Long, allWo
         }
         if (shown.size < t.byWorktree.size) item { LinkButton("Show all ${t.byWorktree.size}", onAll) }
     }
+}
+
+/** One card per provider (Claude, OpenCode, …): its own total, plan limits where it reports them, and its models. */
+private fun LazyListScope.plans(t: UsageTotals, now: Long) {
+    val plans = Usage.plans(t)
+    plans.forEach { p ->
+        item { GroupHeader(p.label) }
+        item {
+            GroupCard {
+                UsageLine(p.label, Usage.cost(p.usage.costUsd), Usage.detail(p.usage))
+                p.accounts.forEach { a -> RowDivider(16.dp); AccountLimits(a, now) }
+                p.models.forEach { r -> RowDivider(16.dp); UsageLine(r.name, Usage.cost(r.usage.costUsd), Usage.detail(r.usage)) }
+            }
+        }
+    }
+    if (plans.none { it.accounts.isNotEmpty() }) item { Note("Plan limits show once Claude Code's status line runs on a machine (bun scripts/install-statusline.ts there).") }
 }
 
 /** "· on Desk" when more than one machine is counted. */
@@ -231,14 +242,12 @@ private fun Stat(value: String, label: String) = Column {
 }
 
 @Composable
-private fun AccountCard(a: Account, now: Long) {
-    GroupCard {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(listOfNotNull(a.machines.joinToString(" + "), Usage.asOf(a.limits.at, now).takeIf { it.isNotEmpty() }).joinToString(" · "), color = Quiet, fontSize = 13.sp)
-            a.limits.fiveHour?.let { LimitBar("5-hour", it, now) }
-            a.limits.sevenDay?.let { LimitBar("Weekly", it, now) }
-            a.limits.spend?.let { LimitBar("Spend", it, now) }
-        }
+private fun AccountLimits(a: Account, now: Long) {
+    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(listOfNotNull(a.machines.joinToString(" + "), Usage.asOf(a.limits.at, now).takeIf { it.isNotEmpty() }).joinToString(" · "), color = Quiet, fontSize = 13.sp)
+        a.limits.fiveHour?.let { LimitBar("5-hour", it, now) }
+        a.limits.sevenDay?.let { LimitBar("Weekly", it, now) }
+        a.limits.spend?.let { LimitBar("Spend", it, now) }
     }
 }
 

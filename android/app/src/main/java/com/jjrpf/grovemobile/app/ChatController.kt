@@ -52,6 +52,7 @@ class ChatController(
     private val paneFlow = MutableStateFlow<String?>(null)
     private val attachFlow = MutableStateFlow<List<Attachment>>(emptyList())
     private val noticeFlow = MutableStateFlow("")
+    private val commandsFlow = MutableStateFlow<List<SlashCommand>>(emptyList())
     private var nextId = 1
     private var info: ThreadInfo? = null
     private var saving: Job? = null
@@ -62,6 +63,8 @@ class ChatController(
     val attachments: StateFlow<List<Attachment>> = attachFlow
     /** The last thing the bridge refused or couldn't do, for a line under the transcript; empty when fine. */
     val notice: StateFlow<String> = noticeFlow
+    /** The slash commands the open pane's agent offers, for the menu over the box; empty until the bridge answers (or when it has none). */
+    val commands: StateFlow<List<SlashCommand>> = commandsFlow
 
     /** Opens [pane]'s chat; [about] is the pane as the session has it, kept with the saved chat. */
     fun open(pane: String, about: Pane? = null) {
@@ -71,7 +74,9 @@ class ChatController(
         stateFlow.value = ChatState()
         attachFlow.value = emptyList()
         noticeFlow.value = ""
+        commandsFlow.value = emptyList()
         val sent = send(ChatSend.open(pane))
+        if (sent) send(ChatSend.commands(pane))
         if (!sent) stateFlow.value = ChatState(note = "Not connected. It will open when the bridge is back.")
         val c = cache ?: return
         scope.launch {
@@ -94,7 +99,7 @@ class ChatController(
 
     /** The connection came (back): the bridge forgets what a connection watched, so ask again. */
     fun connected() {
-        paneFlow.value?.let { send(ChatSend.open(it)) }
+        paneFlow.value?.let { send(ChatSend.open(it)); send(ChatSend.commands(it)) }
     }
 
     /** A frame from the bridge. Anything about another pane is dropped. */
@@ -103,6 +108,7 @@ class ChatController(
         when (val m = parseChatMessage(text) ?: return) {
             is ChatMsg.Items -> if (m.pane == open) { stateFlow.value = stateFlow.value.apply(m); saveSoon() }
             is ChatMsg.Unavailable -> if (m.pane == open) stateFlow.value = stateFlow.value.unavailable(m.reason)
+            is ChatMsg.Commands -> if (m.pane == open) commandsFlow.value = m.commands
             is ChatMsg.Failed -> noticeFlow.value = m.message
             is ChatMsg.Prompt -> if (m.pane == open) stateFlow.value = stateFlow.value.copy(prompt = m.prompt)
         }
