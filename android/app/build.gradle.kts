@@ -101,6 +101,9 @@ android {
     // Compose UI tests run on the JVM under Robolectric, so CI needs no emulator.
     testOptions {
         unitTests.isIncludeAndroidResources = true
+        unitTests.all {
+            it.systemProperty("robolectric.dependency.repo.url", "https://maven-central.storage-download.googleapis.com/maven2")
+        }
     }
 }
 
