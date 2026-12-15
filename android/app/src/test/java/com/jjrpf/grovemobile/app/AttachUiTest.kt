@@ -3,9 +3,10 @@ package com.jjrpf.grovemobile.app
 import android.Manifest
 import android.content.Intent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -69,10 +70,11 @@ class AttachUiTest {
         compose.onNodeWithText("Take a photo").assertExists()
         compose.onNodeWithText("Choose photos or files").assertExists()
 
-        compose.onNodeWithText("Choose photos or files").performClick()
+        // ModalBottomSheet renders in a separate Dialog window, so trigger OnClick directly under Robolectric.
+        compose.onNodeWithText("Choose photos or files").performSemanticsAction(SemanticsActions.OnClick)
         assertTrue(choseFiles)
 
-        compose.onNodeWithText("Take a photo").performClick()
+        compose.onNodeWithText("Take a photo").performSemanticsAction(SemanticsActions.OnClick)
         assertTrue(tookPhoto)
     }
 }
