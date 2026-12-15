@@ -21,6 +21,7 @@ const val INPUT_VERSION = "grove-input-v1"
 
 /** The vault's seal: the same shape under its own label, so a ciphertext of one can never be taken for the other. */
 const val VAULT_VERSION = "grove-vault-v1"
+const val TOGETHER_VERSION = "grove-together-v1"
 
 /** The longest value (bytes) the bridge accepts. */
 const val MAX_INPUT_BYTES = 4096
@@ -122,3 +123,6 @@ private fun sealWith(label: String, value: ByteArray, pubkey: ByteArray, request
 /** What a device signs to provide a value, byte for byte what the bridge checks: every field that makes it this request's, and a hash of the ciphertext. */
 fun inputText(r: PendingSecret, ciphertext: ByteArray): String =
     listOf(INPUT_VERSION, r.id, r.name, r.nonce, r.expires.toString(), r.fingerprint, hex(sha256(ciphertext))).joinToString("\n")
+
+/** What a device signs to remember a typed value and hand it to its asker in one go: the vault text and the input text, as each is built alone (the bridge's `togetherText`). */
+fun togetherText(vault: String, input: String): String = listOf(TOGETHER_VERSION, vault, input).joinToString("\n")
