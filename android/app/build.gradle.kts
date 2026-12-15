@@ -112,6 +112,9 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.9.3")
     // BiometricPrompt unlocks the Keystore key that signs a secret approval; it needs a FragmentActivity.
     implementation("androidx.biometric:biometric:1.1.0")
+    // biometric:1.1.0 pulls fragment:1.2.5, whose FragmentActivity rejects ActivityResultRegistry's
+    // >16-bit request codes from activity-compose:1.9.3 (GH-21).
+    implementation("androidx.fragment:fragment:1.8.5")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
