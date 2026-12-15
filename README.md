@@ -459,7 +459,9 @@ A secret you type can be **remembered** in a sealed [OpenBao](https://openbao.or
 - **If the key is lost** (a new phone, or new fingerprints locked it), the section offers **Restore the key**: paste the backup from 1Password; the vault is asked to list its names with it, so a wrong key keeps nothing. **Remove the key from this phone** deletes only this phone's copy.
 - It needs Android 13+ like approving does (an older phone says so). What no test covers: a real Keystore wrap and a real fingerprint. The value passes through the phone's memory as text while you type (as for typed input); the vault key is wiped from byte arrays after each use, though a JVM string made from the backup text can't be.
 
-Not in a linked group's page yet: open the bridge itself. The messages are in [the bridge protocol](docs/bridge-protocol.md) (`secrets.*`, from grove-bridge's Secrets section).
+**Where a request shows.** On the bridge's Grove page, at the top. In the **chat** of the agent that asked, it opens as a sheet over the conversation, once per request, with the same card (Approve, Deny, the typed-value field). Closing the sheet leaves the request waiting and puts a **Secret request** button above the message box that reopens it; when the request is answered, expires or is withdrawn, the sheet closes. A chat is matched by its worktree; an agent outside any worktree gets only the requests that name no worktree and its agent's name. On a **linked group's page** each machine's waiting requests show at the top, marked with that machine's square when there are several, for the machines the chip is showing.
+
+The messages are in [the bridge protocol](docs/bridge-protocol.md) (`secrets.*`, from grove-bridge's Secrets section).
 
 ### Prompt links and share links (native app)
 
