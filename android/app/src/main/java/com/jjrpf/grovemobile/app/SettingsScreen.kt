@@ -54,7 +54,7 @@ internal fun appVersion(context: Context): String = try {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
-    model: AppModel, embedded: Boolean = false, onRepos: (() -> Unit)? = null,
+    model: AppModel, embedded: Boolean = false, onRepos: (() -> Unit)? = null, backButton: Boolean = !embedded,
     /** The bridge whose page this is in, for its own notification controls; null where Settings isn't inside one. */
     notify: NotifyController? = null, online: Boolean = false, groves: List<GroveInfo> = emptyList(),
     /** Which sub-page to open on: "" for the list, [NOTIFICATIONS] for Notifications. */
@@ -72,8 +72,8 @@ fun SettingsScreen(
         return
     }
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
-        // In the bottom bar Settings is a page of its own: Back is the bar (and the system Back).
-        LargeHeader("Settings") { if (!embedded) ToolButton("Back", onBack) { Icon(IconKind.Back, OnBg) } }
+        // Settings opens from the cog in a page's header: Back (and the system Back) goes to Grove.
+        LargeHeader("Settings") { if (backButton) ToolButton("Back", onBack) { Icon(IconKind.Back, OnBg) } }
         val pad = PaddingValues(0.dp)
         LazyColumn(Modifier.padding(pad), contentPadding = PaddingValues(start = 22.dp, end = 22.dp, bottom = if (embedded) 110.dp else 32.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             // Repos sits here now that the bar is Grove, Tickets, Usage and Settings. Only where a bridge's page opened Settings.

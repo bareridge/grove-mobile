@@ -137,7 +137,7 @@ class VaultController(
 
     /**
      * Remembers [value] as [name] in the vault, for a value being sent to an agent right now. Throws [BridgeError],
-     * in words for a person, when it can't (the caller sends nothing then). Two fingerprints: the key, then the request.
+     * in words for a person, when it can't (the caller sends nothing then). One fingerprint: it approves the request and opens the key.
      */
     suspend fun store(name: String, value: String) {
         if (!validVaultName(name)) throw BridgeError("A secret's name is letters, digits and _ only (at most 64), so it can't be remembered under \"$name\".")
@@ -147,7 +147,7 @@ class VaultController(
         try {
             requireKey()
             val r = open("store", name)
-            withKey { key -> unseal(r, key, bytes, null) }
+            withKey { key, ok -> unseal(r, key, bytes, null, ok) }
         } finally {
             bytes.fill(0)
         }
@@ -160,14 +160,14 @@ class VaultController(
         if (r.lapsed(now())) throw BridgeError("That request has lapsed.")
         requireKey(fromStatus = false)
         checkKey(r)
-        withKey { key -> unseal(r, key, null, null) }
+        withKey { key, ok -> unseal(r, key, null, null, ok) }
     }
 
     /** Asks the vault which names it holds (one approval). */
     suspend fun loadNames() = guarded {
         requireKey()
         val r = open("list", "")
-        val res = withKey { key -> unseal(r, key, null, null) }
+        val res = withKey { key, ok -> unseal(r, key, null, null, ok) }
         update { copy(names = res.names.sorted()) }
         true
     }
@@ -176,7 +176,7 @@ class VaultController(
     suspend fun forget(name: String) = guarded {
         requireKey()
         val r = open("forget", name)
-        withKey { key -> unseal(r, key, null, null) }
+        withKey { key, ok -> unseal(r, key, null, null, ok) }
         update { copy(names = names?.filterNot { it == name }, message = "Forgot $name.", ok = true) }
         true
     }
@@ -239,10 +239,12 @@ class VaultController(
     }
 
     /** Runs [block] with the kept key, opened with a fingerprint and wiped after. */
-    private suspend fun <T> withKey(block: suspend (ByteArray) -> T): T {
+    private suspend fun <T> withKey(block: suspend (ByteArray, OneSignature) -> T): T {
+        // One fingerprint: it approves the request and opens the kept key, which the phone then uses right away.
+        val approved = try { signer.approveVault() } catch (e: SignerError) { throw BridgeError(e.message ?: "Not approved.") }
         val key = try { keys.open() } catch (e: SignerError) { throw BridgeError(e.message ?: "The vault key couldn't be opened.") }
         try {
-            return block(key)
+            return block(key, approved)
         } finally {
             key.fill(0)
         }
@@ -253,7 +255,7 @@ class VaultController(
      * unseal for it. A setup carries no key, only the one-time [recipient] the new key comes back sealed to.
      * Returns the result, or throws [BridgeError] with the bridge's own fixed words.
      */
-    private suspend fun unseal(r: PendingSecret, key: ByteArray?, value: ByteArray?, recipient: ByteArray?): Msg.VaultResult {
+    private suspend fun unseal(r: PendingSecret, key: ByteArray?, value: ByteArray?, recipient: ByteArray?, approved: OneSignature? = null): Msg.VaultResult {
         if (r.lapsed(now())) throw BridgeError("That request has lapsed.")
         val device = devices.deviceId(bridgeId) ?: throw BridgeError("Pair this phone first: Settings → Secrets.")
         val vaultKey = rawRequesterKey(r.vaultKey) ?: throw BridgeError("This request has no usable key to seal to.")
@@ -261,7 +263,8 @@ class VaultController(
         val sealedKey = key?.let { sealVault(it, vaultKey, r.id, r.nonce) }
         val sealedValue = value?.let { sealVault(it, vaultKey, r.id, r.nonce) }
         val recipientText = recipient?.let { enc.encodeToString(it) }.orEmpty()
-        val signature = try { signer.sign(vaultText(r, sealedKey, sealedValue, recipientText)) } catch (e: SignerError) { throw BridgeError(e.message ?: "Not approved.") }
+        val text = vaultText(r, sealedKey, sealedValue, recipientText)
+        val signature = try { (approved ?: signer.approveVault()).sign(text) } catch (e: SignerError) { throw BridgeError(e.message ?: "Not approved.") }
         val f = JSONObject().put("request", r.id).put("device", device).put("signature", enc.encodeToString(signature))
         sealedKey?.let { f.put("key", enc.encodeToString(it)) }
         sealedValue?.let { f.put("value", enc.encodeToString(it)) }

@@ -97,6 +97,9 @@ object SecretHistory {
 /** Why the key couldn't sign: said in words for a person (cancelled, no biometrics, key lost). */
 class SignerError(message: String) : Exception(message)
 
+/** One approved signature: signs one text, once. */
+fun interface OneSignature { suspend fun sign(text: String): ByteArray }
+
 /** The phone's key for one bridge. Signing asks the person to authenticate, every time. */
 interface SecretSigner {
     /** False when this phone can't hold such a key; [why] says so. */
@@ -108,6 +111,13 @@ interface SecretSigner {
 
     /** Signs [text] after BiometricPrompt. Throws [SignerError] when the person cancels or the key is gone. */
     suspend fun sign(text: String): ByteArray
+
+    /**
+     * Asks the person once for a vault request, before the text to sign is known: a strong biometric only, which
+     * also opens the phone's vault key for a few seconds (KeystoreVaultKey), so the request is one fingerprint.
+     * The answer signs one text. Throws [SignerError] when the person cancels or the key is gone.
+     */
+    suspend fun approveVault(): OneSignature = OneSignature { sign(it) }
 
     /** Deletes the key: nothing can sign with it again. */
     fun delete()

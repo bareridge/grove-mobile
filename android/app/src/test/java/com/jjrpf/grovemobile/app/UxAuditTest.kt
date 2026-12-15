@@ -53,7 +53,7 @@ class UxAuditTest {
     @Test fun `Notifications is a page of Settings and the Grove page's row opens it`() {
         // The row opens Settings on this page; the Settings entry opens the same one.
         assertEquals("notifications", NOTIFICATIONS)
-        assertEquals(listOf("Settings tab", "Notifications"), Nav.route(Destination.Notifications))
+        assertEquals(listOf("Settings button", "Notifications"), Nav.route(Destination.Notifications))
     }
 
     @Test fun `a lone server is opened straight away, and only then`() {
