@@ -76,9 +76,9 @@ internal fun secretOutcomeWords(e: SecretEntry): String = when {
  * worktree's; without, all of them (the Grove page). Draws nothing when none wait.
  */
 @Composable
-fun SecretCards(controller: SecretsController, worktree: String? = null) {
+fun SecretCards(controller: SecretsController, worktree: String? = null, mark: MarkStyle? = null, only: ((PendingSecret) -> Boolean)? = null) {
     val ui by controller.ui.collectAsState()
-    val shown = ui.pending.filter { worktree == null || it.worktree == worktree }
+    val shown = ui.pending.filter { (worktree == null || it.worktree == worktree) && (only == null || only(it)) }
     if (shown.isEmpty()) return
     // While a value can be typed, the phone's screen can't be captured or shown in recents.
     val typing = shown.any { it.isInput }
@@ -90,13 +90,13 @@ fun SecretCards(controller: SecretsController, worktree: String? = null) {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(shown.size) { while (true) { now = System.currentTimeMillis(); delay(1000) } }
     Column(Modifier.padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        shown.forEach { r -> SecretCard(controller, r, ui, now) }
+        shown.forEach { r -> SecretCard(controller, r, ui, now, mark) }
         ui.message?.let { Text(it, color = Bad, style = MaterialTheme.typography.bodySmall) }
     }
 }
 
 @Composable
-private fun SecretCard(controller: SecretsController, r: PendingSecret, ui: SecretsUi, now: Long) {
+private fun SecretCard(controller: SecretsController, r: PendingSecret, ui: SecretsUi, now: Long, mark: MarkStyle? = null) {
     val scope = rememberCoroutineScope()
     var scopeChoice by rememberSaveable(r.id) { mutableStateOf(SecretScope.Once) }
     val lapsed = r.lapsed(now)
@@ -114,7 +114,11 @@ private fun SecretCard(controller: SecretsController, r: PendingSecret, ui: Secr
                 Text(if (r.isInput) "Secret needed" else if (r.isVault) "Stored secret requested" else "Secret requested", Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
                 Text(secretTimeLeft(r.expires, now), color = if (lapsed) Bad else Quiet, style = MaterialTheme.typography.bodySmall)
             }
-            Text(listOf(r.machine, r.worktree, r.agent).filter { it.isNotEmpty() }.joinToString(" · "), color = Quiet, style = MaterialTheme.typography.bodySmall)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                // On a linked group's page the machine's own square says which machine asked.
+                mark?.let { MachineSquare(it, null, 18.dp) }
+                Text(listOf(r.machine, r.worktree, r.agent).filter { it.isNotEmpty() }.joinToString(" · "), color = Quiet, style = MaterialTheme.typography.bodySmall)
+            }
             Text(if (r.isInput) r.label.ifEmpty { r.name } else if (r.isVault) r.name else r.ref, fontWeight = FontWeight.SemiBold)
             if (r.isInput && r.label.isNotEmpty() && r.label != r.name) Text("for ${r.name}", color = Quiet, style = MaterialTheme.typography.bodySmall)
             if (r.reason.isNotEmpty()) Text(r.reason)
