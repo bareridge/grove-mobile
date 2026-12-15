@@ -244,7 +244,16 @@ class SecretsController(
             val sealed = try { sealInput(bytes, key, r.id, r.nonce) } catch (e: Exception) { throw BridgeError("This phone couldn't seal the value.") }
             if (remember) {
                 val v = vault ?: throw BridgeError("This bridge has no vault.")
-                try { v.store(r.name, value) } catch (e: BridgeError) {
+                try {
+                    if (v.ui.value.together) {
+                        // One fingerprint, one signature, one message: the bridge remembers it and hands it over, or does neither.
+                        v.storeAndProvide(r.name, value, r, sealed)
+                        finish(r, "sent", "vault")
+                        sent = true
+                        return@guarded
+                    }
+                    v.store(r.name, value)
+                } catch (e: BridgeError) {
                     throw BridgeError("Nothing was sent: ${e.message} Untick \"Remember in Grove vault\" to send it without keeping it.")
                 }
             }
