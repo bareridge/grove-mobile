@@ -34,6 +34,8 @@ sealed class ChatMsg {
     data class Prompt(val pane: String, val prompt: ScreenPrompt?) : ChatMsg()
     /** The bridge refused something this chat sent. */
     data class Failed(val message: String) : ChatMsg()
+    /** The slash commands to offer for a pane. */
+    data class Commands(val pane: String, val commands: List<SlashCommand>) : ChatMsg()
 }
 
 private fun JSONObject.str(k: String): String = if (isNull(k)) "" else optString(k, "")
@@ -87,6 +89,7 @@ fun parseChatMessage(text: String): ChatMsg? {
             m.str("pane"),
             m.obj("prompt")?.let { p -> ScreenPrompt(p.str("context"), p.optJSONArray("options").objects().map { PromptOption(it.optInt("index", 0), it.str("label")) }, p.optInt("selected", 0)) },
         )
+        "commands" -> ChatMsg.Commands(m.str("pane"), m.optJSONArray("commands").objects().map { SlashCommand(it.str("name"), it.str("description"), it.str("kind")) }.filter { it.name.isNotEmpty() })
         "error" -> if (m.str("id").startsWith(ChatSend.ID_PREFIX)) ChatMsg.Failed(m.str("message")) else null
         else -> null
     }

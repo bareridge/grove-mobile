@@ -65,6 +65,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withLink
@@ -85,6 +86,7 @@ fun ChatScreen(client: BridgeClient, pane: Pane, onTerminal: () -> Unit, draft: 
     val sendingKey by (client.outbox?.sending ?: kotlinx.coroutines.flow.MutableStateFlow<String?>(null)).collectAsState()
     val attachments by chat.attachments.collectAsState()
     val notice by chat.notice.collectAsState()
+    val commands by chat.commands.collectAsState()
     val extensions by client.extensions.collectAsState()
     val visuals = remember(client, pane.id, extensions) { VisualsEnv(client.visuals, pane.id, extensions?.contains(Visuals.EXTENSION) == true) }
     val working = pane.status == "working"
@@ -195,6 +197,8 @@ fun ChatScreen(client: BridgeClient, pane: Pane, onTerminal: () -> Unit, draft: 
                 }
             }
             st.meta?.let { m -> if (m.model.isNotEmpty() || m.context > 0) ChatStrip(modelName(m.model), contextPercent(m), onModel = { sheet = "model" }, onUsage = { sheet = "usage" }) }
+            val suggestions = SlashMenu.suggest(commands, SlashMenu.query(text))
+            if (suggestions.isNotEmpty()) SlashMenuList(suggestions) { text = SlashMenu.insert(it) }
             Composer(text, { text = it }, "Message", canSend = text.isNotBlank() || attachments.isNotEmpty(), onAttach = { sheet = "attach" }, onPaste = onPaste, onSend = { if (chat.submit(text, pane.agent)) text = "" }, working = working, onStop = { chat.keys(listOf("esc")) })
         }
         }
@@ -214,6 +218,17 @@ fun ChatScreen(client: BridgeClient, pane: Pane, onTerminal: () -> Unit, draft: 
     }
 }
 
+
+/** The slash commands that fit what is typed, tappable, over the box. A tap puts the command in the box (with a space for arguments); sending stays the person's. */
+@Composable
+private fun SlashMenuList(items: List<SlashCommand>, onPick: (SlashCommand) -> Unit) {
+    Column(Modifier.fillMaxWidth().border(1.dp, OnBg.copy(alpha = 0.14f), RoundedCornerShape(16.dp)).clip(RoundedCornerShape(16.dp))) {
+        for (c in items) Column(Modifier.fillMaxWidth().clickable(role = Role.Button, onClickLabel = "Use /${c.name.removePrefix("/")}") { onPick(c) }.padding(horizontal = 14.dp, vertical = 8.dp)) {
+            Text("/" + c.name.removePrefix("/"), color = OnBg, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            if (c.description.isNotEmpty()) Text(c.description, color = Quiet, fontSize = 12.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+        }
+    }
+}
 
 /**
  * The line over a chat while its bridge is away: what you're reading is the phone's copy,
