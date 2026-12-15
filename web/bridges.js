@@ -491,6 +491,8 @@
       saveGroup,
       removeGroup,
       bridgeOf,
+      /** What the bridge an id is on said about itself (its `bridge` message), or null. */
+      infoOf: (qid) => (bridgeOf(qid) && bridgeOf(qid).info) || null,
       /** The origin to reach the bridge an id is on (for its /upload), this bridge's when unknown. */
       urlOf: (qid) => (bridgeOf(qid) || bridges[0]).url,
       here: () => bridges[0],

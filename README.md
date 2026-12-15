@@ -477,6 +477,12 @@ A worktree's sheet has **Switch agent…** (Claude, OpenCode or Codex, and a mod
 
 They appear only on a grove that sends a worktree's `modes` on the board, so a grove without them looks exactly as before. The bridge messages (`switch-agent`, `mode`, and the rows' `modes`) are in grove-bridge `v1.2.0-edge.3` or newer, the pinned release; an older bridge doesn't send `modes`, so these stay hidden.
 
+### Review a turn's changes (web app)
+
+A pane with an agent has a **Changes** button in its header. It opens what the agent changed in that worktree: **This turn** (against the state when the agent's current turn began, or its last finished turn when idle) or **Branch** (against the merge-base with the worktree's base branch). Each file shows its added and removed lines; tap a file to open its diff, and tap a line to write a **comment** on it. **Send N comments to the agent** types them into the agent as one message (each with its file, line and the code it points at); nothing is sent until you tap it, and comments you haven't sent are dropped when you switch between This turn and Branch or close the sheet. A binary file, or a lock or generated file, shows only its counts; a diff that is too large to send says it was cut.
+
+The bridge works out the diff (`diff.get` and `diff`, from its `diff` extension: grove-bridge's [Turn diffs](https://github.com/bareridge/grove/blob/edge/docs/bridge-protocol.md#turn-diffs), [bareridge/grove#17](https://github.com/bareridge/grove/issues/17)); the app only draws it. The button shows only where the bridge lists `diff` in `bridge.extensions` (not merely `mobile`, which every bridge with notifications lists), so a bridge without it looks exactly as before. The bridge turns it off with `GM_DIFF=off`. This is the web app (and so the Android shell around it); the native Compose screens don't have it yet.
+
 ## Android app
 
 ### Servers and previews (native app)
@@ -684,7 +690,7 @@ The bridge daemon lives in [`bareridge/grove`'s bridge](https://github.com/barer
 
 ```
 web/
-  index.html, app.js, chat.js, epic.js, notify.js, style.css, sw.js, manifest.webmanifest
+  index.html, app.js, chat.js, diff.js, epic.js, notify.js, style.css, sw.js, manifest.webmanifest
   bridges.js       one WebSocket per bridge: ids made unique, messages merged and routed
 android/           Android: the native app (Kotlin, Jetpack Compose, app/) and the legacy web shell (Java, MainActivity)
 .github/workflows/
