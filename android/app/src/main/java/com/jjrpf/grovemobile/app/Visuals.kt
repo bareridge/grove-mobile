@@ -44,8 +44,15 @@ fun interface FileSource {
 }
 
 object Visuals {
-    /** The `bridge.extensions` entry a bridge lists when it serves `GET /file`. */
-    const val EXTENSION = "files"
+    /** The `bridge.extensions` entry a bridge lists when it serves `GET /file`: the `mobile` extension (docs/bridge-protocol.md). */
+    const val EXTENSION = "mobile"
+
+    /**
+     * Whether a bridge serves `GET /file`, from its `bridge.extensions`: the endpoint is the `mobile` extension's.
+     * Null (the bridge hasn't said: not connected yet, or a saved chat read offline) is no, so a path stays text
+     * rather than a card that can't load. `files` is read too, a name this app once looked for.
+     */
+    fun servesFiles(extensions: Collection<String>?): Boolean = extensions != null && (EXTENSION in extensions || "files" in extensions)
     const val MAX_FILE = 10L * 1024 * 1024
     const val MAX_INLINE_HTML = 2 * 1024 * 1024
     const val MAX_PER_ITEM = 4
@@ -54,6 +61,8 @@ object Visuals {
     private val htmlExt = setOf("html", "htm")
     val imageMimes = setOf("image/png", "image/jpeg", "image/gif", "image/webp")
     private val dataImage = Regex("""^data:(image/(?:png|jpeg|gif|webp));base64,([A-Za-z0-9+/=\s]+)$""")
+    // A data picture written as plain text (on a line of its own, say), not only as ![](data:...).
+    private val bareDataImage = Regex("""(?<![\w(=/:.])data:image/(?:png|jpeg|gif|webp);base64,[A-Za-z0-9+/]+={0,2}""")
     // A path with at least one folder, ending in a picture or page: /tmp/x.png, ./out/chart.html, out\chart.html.
     private val pathRe = Regex("""(?<![\w./\\:@-])((?:[A-Za-z]:)?(?:(?:~?[/\\]|\.{1,2}[/\\])(?:[\w.\-]+[/\\])*|(?:[\w.\-]+[/\\])+)[\w.\-]+\.(?:png|jpe?g|gif|webp|html?))(?![\w])""", RegexOption.IGNORE_CASE)
 
@@ -85,7 +94,10 @@ object Visuals {
                     is Block.Para -> for (s in b.spans) {
                         if (s.image && s.link != null) {
                             if (dataImage.matches(s.link)) add(VisualRef(VisualKind.Image, inline = s.link)) else if (!s.link.contains("://") || s.link.startsWith("file://")) path(s.link)
-                        } else if (!s.image && s.link == null) pathRe.findAll(s.text).forEach { path(it.groupValues[1]) }
+                        } else if (!s.image && s.link == null) {
+                            bareDataImage.findAll(s.text).forEach { add(VisualRef(VisualKind.Image, inline = it.value)) }
+                            pathRe.findAll(s.text).forEach { path(it.groupValues[1]) }
+                        }
                     }
                     else -> {}
                 }
