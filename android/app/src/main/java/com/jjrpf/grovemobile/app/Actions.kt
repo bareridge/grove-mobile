@@ -141,10 +141,16 @@ fun rowActions(r: Row, hasPane: Boolean): List<RowAction> = buildList {
     }
     val n = r.nudge
     if (n != null && n.reviewers.isNotEmpty() && !Regex("approved|changes", RegexOption.IGNORE_CASE).containsMatchIn(n.review)) add(RowAction(RowActionKind.Nudge, "Nudge the reviewers…"))
-    if (hasPane && r.state == "in review") add(RowAction(RowActionKind.Park, "Park: close its workspace"))
-    if (!hasPane && r.kind != "review") add(RowAction(RowActionKind.Open, "Open its workspace"))
-    if (r.running) add(RowAction(RowActionKind.Stop, "Stop what's running"))
+    if (hasPane && r.state == "in review") add(RowAction(RowActionKind.Park, "Park\nClose its workspace while its PR waits on review"))
+    if (!hasPane && r.kind != "review") add(RowAction(RowActionKind.Open, "Open"))
+    if (r.running) add(RowAction(RowActionKind.Stop, "Stop serving"))
     if (r.kind != "main") add(RowAction(RowActionKind.Remove, "Remove the worktree…", danger = true))
+}
+
+/** What the nudge dialog says grove will do, before anything is posted. */
+fun nudgeNotice(n: Nudge): String {
+    val who = n.reviewers.joinToString(", ") { "@$it" }
+    return "grove nudge posts this as a comment on PR #${n.number}, which notifies $who. Nothing else changes: no review is requested or dismissed."
 }
 
 /** The gentle default text of a nudge, for the person to edit before it is posted. */
@@ -204,7 +210,7 @@ fun actionLabel(action: String, subject: String): String {
         "close" -> "Parking"
         "stop" -> "Stopping"
         "nudge" -> "Nudging"
-        "prune" -> "Removing finished worktrees"
+        "prune" -> "Pruning finished worktrees"
         "model" -> "Switching model of"
         "switch-agent" -> "Switching agent of"
         "mode" -> "Changing mode of"

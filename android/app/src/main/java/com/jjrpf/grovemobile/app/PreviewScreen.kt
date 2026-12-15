@@ -51,7 +51,7 @@ internal val LocalOpenPreview = compositionLocalOf<((PreviewFocus) -> Unit)?> { 
 fun PreviewScreen(model: AppModel, focus: PreviewFocus, onBack: () -> Unit) {
     val bridges by model.bridges.collectAsState()
     val bridge = bridges.firstOrNull { it.id == focus.bridgeId }
-    if (bridge == null) { BackHandler(onBack = onBack); Column(Modifier.fillMaxSize().statusBarsPadding()) { LargeHeader(focus.folder, note = "Servers") { ToolButton("Back", onBack) { Icon(IconKind.Back, OnBg) } }; EmptyNote("That machine isn't in the list any more.") }; return }
+    if (bridge == null) { BackHandler(onBack = onBack); Column(Modifier.fillMaxSize().statusBarsPadding()) { LargeHeader(focus.folder, note = "Preview") { ToolButton("Back", onBack) { Icon(IconKind.Back, OnBg) } }; EmptyNote("That machine isn't in the list any more.") }; return }
     val client = model.client(bridge)
     val conn by client.conn.collectAsState()
     val state by client.preview.collectAsState()
@@ -63,6 +63,19 @@ fun PreviewScreen(model: AppModel, focus: PreviewFocus, onBack: () -> Unit) {
     // Ask when the page opens, and again when the machine comes back online.
     LaunchedEffect(conn) { if (conn == Conn.Online) client.askPreview(focus.grove, focus.repo, focus.folder) }
 
+    // With exactly one server there is nothing to choose: open it, and show it, once. Back then lands on the page as before.
+    var autoOpened by rememberSaveable { mutableStateOf(false) }
+    var autoShown by rememberSaveable { mutableStateOf(false) }
+    val sole = Preview.soleServer(state)
+    LaunchedEffect(sole) { if (sole != null && !autoOpened) { autoOpened = true; client.openPreview(focus.grove, focus.repo, focus.folder, sole) } }
+    val ready = (state as? PreviewState.Ports)?.link
+    LaunchedEffect(ready) {
+        if (autoOpened && !autoShown && ready != null) {
+            autoShown = true
+            Preview.urlOf(ready, bridge.url)?.let { browsing = it }
+        }
+    }
+
     val address = browsing
     if (address != null) {
         PreviewBrowser(address, focus.folder, onClose = { browsing = null })
@@ -70,7 +83,7 @@ fun PreviewScreen(model: AppModel, focus: PreviewFocus, onBack: () -> Unit) {
     }
     BackHandler(onBack = onBack)
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
-        LargeHeader(focus.folder, note = "Servers on ${bridge.name}") { ToolButton("Back", onBack) { Icon(IconKind.Back, OnBg) } }
+        LargeHeader(focus.folder, note = "Preview on ${bridge.name}") { ToolButton("Back", onBack) { Icon(IconKind.Back, OnBg) } }
         LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             if (conn is Conn.Offline) { item { EmptyNote("Offline: ${(conn as Conn.Offline).why}") }; return@LazyColumn }
             when (val s = state) {

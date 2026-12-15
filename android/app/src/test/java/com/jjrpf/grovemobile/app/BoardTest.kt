@@ -122,10 +122,4 @@ class BoardTest {
         assertTrue(ticketSources(l.filter { it.source == "github" }).isEmpty()) // one tracker: nothing to choose
     }
 
-    @Test fun `layouts name which pages sit in the bar`() {
-        assertEquals(listOf("grove"), layoutPages("one"))
-        assertEquals(listOf("grove", "tickets"), layoutPages("two"))
-        assertEquals(listOf("grove", "tickets", "repos"), layoutPages("three"))
-        assertEquals(listOf("grove", "tickets"), layoutPages("junk"))
-    }
 }
