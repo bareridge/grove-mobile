@@ -40,7 +40,7 @@ internal val PAGE_TABS = mapOf(
     "grove" to TabSpec("grove", "Grove", IconKind.Leaf),
     "tickets" to TabSpec("tickets", "Tickets", IconKind.Ticket),
     "usage" to TabSpec("usage", "Usage", IconKind.Usage),
-    "settings" to TabSpec("settings", "Settings", IconKind.Gear),
+    "new" to TabSpec("new", "New", IconKind.Plus),
 )
 
 /** What Start work needs to reach every bridge (#48): their connections, each one's hidden groves, and how to open a bridge's page. */
@@ -75,9 +75,9 @@ fun GroveHome(client: BridgeClient, notify: NotifyController, secrets: SecretsCo
     val badge = g?.let { needsYouCount(it.rows, panes) } ?: 0
     val tabs = inBar.mapNotNull { PAGE_TABS[it] }.map { if (it.key == "grove") it.copy(badge = badge) else it }
     val note = when (val c = conn) { is Conn.Offline -> "${client.bridge.name} · offline"; Conn.Connecting -> "${client.bridge.name} · connecting"; Conn.Online -> client.bridge.name }
-    // The bar is the navigation: the header keeps only Start work.
+    // The bar has the pages and New; the header keeps only the cog for Settings.
     val tools: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {
-        ToolButton("Start work", { starting = true }) { Icon(IconKind.Plus, OnBg) }
+        ToolButton("Settings", { settingsStart = ""; page = Nav.SETTINGS }) { Icon(IconKind.Gear, OnBg) }
     }
     val backdrop = rememberBackdrop()
     Box(Modifier.fillMaxSize().statusBarsPadding()) {
@@ -95,11 +95,11 @@ fun GroveHome(client: BridgeClient, notify: NotifyController, secrets: SecretsCo
                     if (reposOpen) {
                         LargeHeader("Repos", note, noteBad = conn is Conn.Offline, onNote = { reposOpen = false }) { ToolButton("Back", { reposOpen = false }) { Icon(IconKind.Back, OnBg) } }
                         ReposPage(client, g?.groves.orEmpty())
-                    } else SettingsScreen(model, embedded = true, onRepos = { reposOpen = true }, notify = notify, online = conn is Conn.Online, groves = g?.groves.orEmpty(), startOn = settingsStart, onBack = { page = Nav.GROVE })
+                    } else SettingsScreen(model, embedded = true, onRepos = { reposOpen = true }, notify = notify, online = conn is Conn.Online, groves = g?.groves.orEmpty(), startOn = settingsStart, onBack = { page = Nav.GROVE }, backButton = true)
                 else -> BoardPage(client, notify, secrets, g, panes, onOpenPane, onSheet = { sheet = it }, onEpic = { epicOpen = it }, onNotifications = { settingsStart = NOTIFICATIONS; page = Nav.SETTINGS })
             }
         }
-        FloatingTabBar(tabs, page, { settingsStart = ""; page = it }, Modifier.align(Alignment.BottomCenter), backdrop)
+        FloatingTabBar(tabs, page, { if (it == Nav.NEW) starting = true else { settingsStart = ""; page = it } }, Modifier.align(Alignment.BottomCenter), backdrop)
     }
     sheet?.let { r ->
         val info = g?.groves?.firstOrNull { it.id == r.grove }
@@ -176,7 +176,7 @@ private fun BoardPage(client: BridgeClient, notify: NotifyController, secrets: S
         if (looseAgents.isNotEmpty()) { item(key = "head-agents") { GroupHeader("Other agents") }; item(key = "card-agents") { PaneCard(looseAgents, bid, onOpen = onOpenPane) } }
         if (looseTerms.isNotEmpty()) { item(key = "head-terms") { GroupHeader("Other terminals") }; item(key = "card-terms") { PaneCard(looseTerms, bid, onOpen = onOpenPane) } }
         if (groups.isEmpty() && !showReviews && looseAgents.isEmpty() && looseTerms.isEmpty() && pinned.isEmpty() && g != null) {
-            item { EmptyNote(if (query.isNotBlank() || !all) "Nothing matches." else "No worktrees open. Tap + to start work.") }
+            item { EmptyNote(if (query.isNotBlank() || !all) "Nothing matches." else "No worktrees open. Tap New to start work.") }
         }
         if (recent.isNotEmpty()) { item { GroupHeader("Just now") }; item { RecentNotices(recent) } }
         item(key = "agent-messages") { AgentMessagesCard(notify, conn is Conn.Online, panes, onOpenPane, uri::openUri) }

@@ -227,7 +227,7 @@ The phone mirrors `grove tui`. **Grove** lists every worktree with its agent, ti
 
 **Settings** has Repos, Notifications, the look and the buzz (each a single row that lists its choices), Secrets, Groves shown (only when a bridge has two or more groves) and Updates. **Notifications** is one page: this bridge's controls and the defaults for a new device; the Grove page ends with a one-line Notifications row that opens it. **Prune** (the Grove page's old Clean up) removes every finished worktree.
 
-**The native app's bottom bar** is its only navigation: **Grove · Tickets · Usage · Settings**, for everyone, with the needs-you badge on Grove. The header of the Grove and Tickets pages keeps only **+** (start work) and the bridge's name and connection. **Repos** is in Settings, as the first entry (**Settings → Repos**). Back from Usage, Settings or Tickets goes to Grove. There is no layout setting any more: an older build's saved choice is read and ignored. The web app keeps its own `?layout=one|two|three` for a visit.
+**The native app's bottom bar** is **Grove · Tickets · Usage · New**, for everyone, with the needs-you badge on Grove; **New** starts work (a quick change, a ticket or a review) over the page you are on. The header of the Grove and Tickets pages keeps only the cog (**Settings**) and the bridge's name and connection. **Repos** is in Settings, as the first entry (**Settings → Repos**). Back from Usage, Settings or Tickets goes to Grove. There is no layout setting any more: an older build's saved choice is read and ignored. The web app keeps its own `?layout=one|two|three` for a visit.
 
 Jira needs `JIRA_SITE`, `JIRA_EMAIL` and `JIRA_API_TOKEN` in the bridge's environment. GitHub uses `gh`.
 
@@ -335,7 +335,7 @@ A **linked group** (#61) is a name for two or more of the phone's bridges (*Home
 - **One machine at a time.** A view that spans more than one bridge (a group, or All groves with several bridges) has a chip for each machine under the filters, with its state (`Lab · offline`). A chip narrows the page to that machine; **All machines** shows them all again.
 - **Machines that are down** stay in the group: their chip and a note at the top say so, their rows and panes go until they're back, and the rest stays fully usable.
 - **Start work** from a group lists the group's groves first. With a machine chip picked, or a group that has only one grove, it starts in that grove; otherwise you choose, because the same repo can be on two machines. **Clean up** removes finished worktrees only on the machines in view.
-- **The native app's group page** is the Grove page, with a bar of Grove · Usage · Settings. Tickets and Repos stay on each bridge's own page for now.
+- **The native app's group page** is the Grove page, with a bar of Grove · Usage · New and the cog for Settings. Tickets and Repos stay on each bridge's own page for now.
 
 ### Machine squares, agent names and pins (native app)
 

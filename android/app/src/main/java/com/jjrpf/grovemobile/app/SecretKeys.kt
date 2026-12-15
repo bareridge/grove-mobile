@@ -3,8 +3,10 @@ package com.jjrpf.grovemobile.app
 import android.content.Context
 import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyInfo
 import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
+import android.security.keystore.UserNotAuthenticatedException
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
@@ -16,6 +18,7 @@ import java.security.Signature
 import java.security.spec.ECGenParameterSpec
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
+import javax.crypto.SecretKeyFactory
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 import kotlin.coroutines.resume
@@ -75,8 +78,27 @@ class KeystoreSigner(private val context: Context, bridgeId: String) : SecretSig
     }
 
     override suspend fun sign(text: String): ByteArray {
+        val authed = authenticate(PromptHost.activity ?: throw SignerError("Open the app to approve."), signature(), vault = false)
+        return signWith(authed, text)
+    }
+
+    // A strong biometric only (no screen lock), so the same touch opens the vault key too: one prompt per vault request.
+    override suspend fun approveVault(): OneSignature {
+        val authed = authenticate(PromptHost.activity ?: throw SignerError("Open the app to approve."), signature(), vault = true)
+        var used = false
+        return OneSignature { text -> if (used) throw SignerError("That approval was already used.") else { used = true; signWith(authed, text) } }
+    }
+
+    private fun signWith(authed: Signature, text: String): ByteArray =
+        try {
+            authed.update(text.toByteArray(Charsets.UTF_8))
+            authed.sign()
+        } catch (e: Exception) {
+            throw SignerError("Signing failed: ${e.message ?: "unknown error"}.")
+        }
+
+    private fun signature(): Signature {
         if (!supported) throw SignerError(why)
-        val activity = PromptHost.activity ?: throw SignerError("Open the app to approve.")
         val sig = try {
             Signature.getInstance("Ed25519").apply { initSign(keyStore().getKey(alias, null) as? java.security.PrivateKey ?: throw SignerError("This phone's key is gone. Pair it again in Settings → Secrets.")) }
         } catch (e: KeyPermanentlyInvalidatedException) {
@@ -90,16 +112,10 @@ class KeystoreSigner(private val context: Context, bridgeId: String) : SecretSig
         if (BiometricManager.from(context).canAuthenticate(allowed) != BiometricManager.BIOMETRIC_SUCCESS) {
             throw SignerError("Set up a fingerprint or a screen lock on this phone to approve secrets.")
         }
-        val authed = authenticate(activity, sig)
-        return try {
-            authed.update(text.toByteArray(Charsets.UTF_8))
-            authed.sign()
-        } catch (e: Exception) {
-            throw SignerError("Signing failed: ${e.message ?: "unknown error"}.")
-        }
+        return sig
     }
 
-    private suspend fun authenticate(activity: FragmentActivity, sig: Signature): Signature = suspendCancellableCoroutine { cont ->
+    private suspend fun authenticate(activity: FragmentActivity, sig: Signature, vault: Boolean): Signature = suspendCancellableCoroutine { cont ->
         val prompt = BiometricPrompt(activity, ContextCompat.getMainExecutor(activity), object : BiometricPrompt.AuthenticationCallback() {
             override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
                 val s = result.cryptoObject?.signature
@@ -111,9 +127,15 @@ class KeystoreSigner(private val context: Context, bridgeId: String) : SecretSig
             }
         })
         val info = BiometricPrompt.PromptInfo.Builder()
-            .setTitle("Approve this secret")
-            .setSubtitle("The agent gets it only if you do")
-            .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.DEVICE_CREDENTIAL)
+            .apply {
+                if (vault) {
+                    setTitle("Open the vault").setSubtitle("For this one request")
+                    setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG).setNegativeButtonText("Cancel")
+                } else {
+                    setTitle("Approve this secret").setSubtitle("The agent gets it only if you do")
+                    setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.DEVICE_CREDENTIAL)
+                }
+            }
             .setConfirmationRequired(false)
             .build()
         prompt.authenticate(info, BiometricPrompt.CryptoObject(sig))
@@ -137,15 +159,20 @@ class PrefsSecretStore(context: Context) : SecretStore {
 
 /**
  * The Grove vault's key on this phone, for one bridge: wrapped (AES-256-GCM) under an Android Keystore key that
- * needs a strong biometric (fingerprint or face) for every single use, with no "recently unlocked" window and no
- * screen-lock fallback, and that is locked for good when the enrolled biometrics change. Only the wrapped bytes
+ * opens only for a few seconds after a strong biometric (fingerprint or face; no screen-lock fallback): the vault
+ * request's own prompt (SecretSigner.approveVault), so one fingerprint both opens it and signs the request. It is
+ * locked for good when the enrolled biometrics change. Only the wrapped bytes
  * are kept (in private preferences); the key itself exists in memory only while an approved operation uses it.
  * If it is lost, it is restored from the person's backup (Settings → Secrets).
  */
 class KeystoreVaultKey(private val context: Context, bridgeId: String) : VaultKeyHolder {
-    private val alias = "grove-vault-$bridgeId"
+    private companion object { const val UNLOCKED_SECONDS = 10 }
+    private val base = "grove-vault-$bridgeId"
     private val slot = "wrapped-$bridgeId"
     private val prefs = context.getSharedPreferences("grove-vault", 0)
+    // Which Keystore entry wraps the kept key: moving an older key to the new kind writes a second one first.
+    private val aliasSlot = "alias-$bridgeId"
+    private val alias: String get() = prefs.getString(aliasSlot, null) ?: base
 
     override val supported: Boolean get() = Build.VERSION.SDK_INT >= 33
     override val why: String get() = if (supported) "" else "Keeping the vault key needs Android 13 or newer."
@@ -154,15 +181,16 @@ class KeystoreVaultKey(private val context: Context, bridgeId: String) : VaultKe
 
     override fun has(): Boolean = prefs.contains(slot) && try { keyStore().containsAlias(alias) } catch (e: Exception) { false }
 
-    private fun make(): SecretKey {
-        try { keyStore().deleteEntry(alias) } catch (_: Exception) {}
-        val spec = KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+    private fun make(name: String = alias): SecretKey {
+        try { keyStore().deleteEntry(name) } catch (_: Exception) {}
+        val spec = KeyGenParameterSpec.Builder(name, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
             .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
             .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
             .setKeySize(256)
-            // Every use asks for a strong biometric, and a new fingerprint or face being enrolled locks the key for good.
+            // Usable for a few seconds after a strong biometric (the vault request's own prompt, so one fingerprint
+            // opens the key and signs the request), and a new fingerprint or face being enrolled locks it for good.
             .setUserAuthenticationRequired(true)
-            .setUserAuthenticationParameters(0, KeyProperties.AUTH_BIOMETRIC_STRONG)
+            .setUserAuthenticationParameters(UNLOCKED_SECONDS, KeyProperties.AUTH_BIOMETRIC_STRONG)
             .setInvalidatedByBiometricEnrollment(true)
             .build()
         return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").apply { init(spec) }.generateKey()
@@ -172,14 +200,32 @@ class KeystoreVaultKey(private val context: Context, bridgeId: String) : VaultKe
         if (!supported) throw SignerError(why)
         val activity = PromptHost.activity ?: throw SignerError("Open the app to keep the vault key.")
         needBiometrics()
-        val cipher = try {
-            Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, make()) }
-        } catch (e: Exception) {
-            throw SignerError("This phone couldn't make a key for the vault: ${e.message ?: "unknown error"}.")
-        }
-        val authed = prompt(activity, cipher, "Keep the vault key", "It is locked behind your fingerprint or face")
-        val wrapped = try { authed.iv + authed.doFinal(key) } catch (e: Exception) { throw SignerError("Keeping the vault key failed: ${e.message ?: "unknown error"}.") }
-        prefs.edit().putString(slot, java.util.Base64.getEncoder().encodeToString(wrapped)).apply()
+        val secret = try { make() } catch (e: Exception) { throw SignerError("This phone couldn't make a key for the vault: ${e.message ?: "unknown error"}.") }
+        // Right after a vault request's fingerprint the new key is already open; otherwise it asks.
+        val cipher = encryptor(secret) ?: run { prompt(activity, null, "Keep the vault key", "It is locked behind your fingerprint or face"); encryptor(secret) }
+            ?: throw SignerError("This phone couldn't use its new vault key.")
+        wrap(cipher, key)
+    }
+
+    private fun encryptor(secret: SecretKey): Cipher? = try {
+        Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, secret) }
+    } catch (e: UserNotAuthenticatedException) {
+        null
+    } catch (e: Exception) {
+        throw SignerError("This phone couldn't make a key for the vault: ${e.message ?: "unknown error"}.")
+    }
+
+    private fun wrap(cipher: Cipher, key: ByteArray, name: String = alias) {
+        val wrapped = try { cipher.iv + cipher.doFinal(key) } catch (e: Exception) { throw SignerError("Keeping the vault key failed: ${e.message ?: "unknown error"}.") }
+        prefs.edit().putString(slot, java.util.Base64.getEncoder().encodeToString(wrapped)).putString(aliasSlot, name).commit()
+    }
+
+    /** Whether [secret] asks for a fingerprint on every use: kept by a build before the one-fingerprint vault. */
+    private fun perUse(secret: SecretKey): Boolean = try {
+        val info = SecretKeyFactory.getInstance(secret.algorithm, "AndroidKeyStore").getKeySpec(secret, KeyInfo::class.java) as KeyInfo
+        @Suppress("DEPRECATION") (info.userAuthenticationValidityDurationSeconds <= 0)
+    } catch (e: Exception) {
+        false
     }
 
     override suspend fun open(): ByteArray {
@@ -188,9 +234,19 @@ class KeystoreVaultKey(private val context: Context, bridgeId: String) : VaultKe
         val wrapped = try { java.util.Base64.getDecoder().decode(prefs.getString(slot, null) ?: "") } catch (e: IllegalArgumentException) { ByteArray(0) }
         if (wrapped.size <= 12 + 16) throw SignerError("This phone doesn't hold the vault key: restore it from your backup in Settings → Secrets.")
         needBiometrics()
+        var old = false
         val cipher = try {
             val secret = keyStore().getKey(alias, null) as? SecretKey ?: throw SignerError("This phone's vault key is gone: restore it from your backup in Settings → Secrets.")
-            Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.DECRYPT_MODE, secret, GCMParameterSpec(128, wrapped, 0, 12)) }
+            old = perUse(secret)
+            val c = Cipher.getInstance("AES/GCM/NoPadding")
+            try {
+                c.init(Cipher.DECRYPT_MODE, secret, GCMParameterSpec(128, wrapped, 0, 12))
+            } catch (e: UserNotAuthenticatedException) {
+                // No vault fingerprint in the last few seconds (approved with the screen lock, or too slow): ask now.
+                prompt(activity, null, "Unseal the vault", "The vault opens only for this one request")
+                c.init(Cipher.DECRYPT_MODE, secret, GCMParameterSpec(128, wrapped, 0, 12))
+            }
+            c
         } catch (e: KeyPermanentlyInvalidatedException) {
             throw SignerError("Your biometrics changed, so this phone's vault key was locked for good: restore it from your backup in Settings → Secrets.")
         } catch (e: SignerError) {
@@ -198,13 +254,32 @@ class KeystoreVaultKey(private val context: Context, bridgeId: String) : VaultKe
         } catch (e: Exception) {
             throw SignerError("This phone's vault key can't be used: ${e.message ?: "unknown error"}. Restore it from your backup in Settings → Secrets.")
         }
-        val authed = prompt(activity, cipher, "Unseal the vault", "The vault opens only for this one request")
-        return try { authed.doFinal(wrapped, 12, wrapped.size - 12) } catch (e: Exception) { throw SignerError("The vault key couldn't be opened: restore it from your backup in Settings → Secrets.") }
+        // A key kept by an older build needs its own fingerprint, every time: once more, then it moves to the new kind.
+        val authed = if (old) prompt(activity, cipher, "Unseal the vault", "The vault opens only for this one request")!! else cipher
+        val key = try { authed.doFinal(wrapped, 12, wrapped.size - 12) } catch (e: Exception) { throw SignerError("The vault key couldn't be opened: restore it from your backup in Settings → Secrets.") }
+        if (old) try { rewrap(key) } catch (_: Exception) { /* kept as it was: it still works, with two fingerprints */ }
+        return key
+    }
+
+    /** Wraps [key] again under a key of the new kind, just after a fingerprint, so the next request asks once. */
+    private fun rewrap(key: ByteArray) {
+        // The new Keystore entry is made beside the old one, and the old one is deleted only once the key is kept under the new.
+        val was = alias
+        val next = if (was == base) "$base-1" else base
+        try {
+            val cipher = encryptor(make(next)) ?: throw SignerError("The new vault key isn't open.")
+            wrap(cipher, key, next)
+        } catch (e: Exception) {
+            try { keyStore().deleteEntry(next) } catch (_: Exception) {}
+            throw e
+        }
+        try { keyStore().deleteEntry(was) } catch (_: Exception) {}
     }
 
     override fun forget() {
-        prefs.edit().remove(slot).apply()
-        try { keyStore().deleteEntry(alias) } catch (_: Exception) {}
+        val name = alias
+        prefs.edit().remove(slot).remove(aliasSlot).apply()
+        try { keyStore().deleteEntry(name) } catch (_: Exception) {}
     }
 
     private fun needBiometrics() {
@@ -213,9 +288,11 @@ class KeystoreVaultKey(private val context: Context, bridgeId: String) : VaultKe
         }
     }
 
-    private suspend fun prompt(activity: FragmentActivity, cipher: Cipher, title: String, subtitle: String): Cipher = suspendCancellableCoroutine { cont ->
+    /** A strong-biometric prompt: bound to [cipher] for a per-use key (returns it unlocked), or plain for a timed key (returns null). */
+    private suspend fun prompt(activity: FragmentActivity, cipher: Cipher?, title: String, subtitle: String): Cipher? = suspendCancellableCoroutine { cont ->
         val p = BiometricPrompt(activity, ContextCompat.getMainExecutor(activity), object : BiometricPrompt.AuthenticationCallback() {
             override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                if (cipher == null) { if (cont.isActive) cont.resume(null); return }
                 val c = result.cryptoObject?.cipher
                 if (cont.isActive) if (c != null) cont.resume(c) else cont.resumeWithException(SignerError("The phone didn't unlock the key."))
             }
@@ -231,7 +308,7 @@ class KeystoreVaultKey(private val context: Context, bridgeId: String) : VaultKe
             .setNegativeButtonText("Cancel")
             .setConfirmationRequired(false)
             .build()
-        p.authenticate(info, BiometricPrompt.CryptoObject(cipher))
+        if (cipher != null) p.authenticate(info, BiometricPrompt.CryptoObject(cipher)) else p.authenticate(info)
         cont.invokeOnCancellation { p.cancelAuthentication() }
     }
 }
