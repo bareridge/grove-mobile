@@ -52,7 +52,7 @@ object Visuals {
      * an older bridge that sends no list is `["mobile"]` by the protocol (one without the endpoint answers 404, shown as
      * "can't serve files yet"). `files` is read too, a name this app once looked for.
      */
-    fun servesFiles(extensions: List<String>?): Boolean = extensions == null || EXTENSION in extensions || "files" in extensions
+    fun servesFiles(extensions: Collection<String>?): Boolean = extensions == null || EXTENSION in extensions || "files" in extensions
     const val MAX_FILE = 10L * 1024 * 1024
     const val MAX_INLINE_HTML = 2 * 1024 * 1024
     const val MAX_PER_ITEM = 4
