@@ -49,6 +49,8 @@ fun GroupRoot(model: AppModel, group: LinkedGroup, bridges: List<Bridge>, settin
     var openPane by rememberSaveable { mutableStateOf<String?>(null) }
     var terminal by rememberSaveable { mutableStateOf(false) }
     var last by remember { mutableStateOf<Pair<String, Pane>?>(null) }
+    var more by remember { mutableStateOf<Row?>(null) }
+    var moreContinuing by remember { mutableStateOf<Row?>(null) }
     val o = openBridge?.let { b -> openPane?.let { OpenPane(b, it) } }
     val close = { openBridge = null; openPane = null; terminal = false }
     val client = o?.let { p -> clients.firstOrNull { it.bridge.id == p.bridge } }
@@ -57,7 +59,11 @@ fun GroupRoot(model: AppModel, group: LinkedGroup, bridges: List<Bridge>, settin
     if (pane != null && client != null) {
         last = client.bridge.id to pane
         BackHandler { close() }
-        if (pane.chat && !terminal) ChatScreen(client, pane, onTerminal = { terminal = true }) { close() }
+        // The worktree's sheet from the pane's header; an agent outside any worktree has none.
+        val member = members.firstOrNull { it.bridge.id == client.bridge.id }
+        val row = member?.grove?.rows?.firstOrNull { r -> panesOf(r, member.panes).any { it.id == pane.id } }
+        val onMore: (() -> Unit)? = row?.let { r -> { more = r } }
+        if (pane.chat && !terminal) ChatScreen(client, pane, onTerminal = { terminal = true }, onMore = onMore) { close() }
         else {
             val input by model.input.collectAsState()
             val k = InputPrefs.paneKey(client.bridge.id, pane.id)
@@ -65,9 +71,16 @@ fun GroupRoot(model: AppModel, group: LinkedGroup, bridges: List<Bridge>, settin
                 client, pane, model.viewModelScope,
                 mode = input.mode(k, agent = pane.agent.isNotEmpty()), onMode = { m -> model.updateInput { it.withMode(k, m) } },
                 enterAfter = input.enterAfter(k), onEnterAfter = { on -> model.updateInput { it.withEnterAfter(k, on) } },
-                onChat = if (pane.chat) ({ terminal = false }) else null,
+                onChat = if (pane.chat) ({ terminal = false }) else null, onMore = onMore,
             ) { close() }
         }
+        more?.let { r ->
+            val info = member?.grove?.groves?.firstOrNull { it.id == r.grove }
+            RowSheet(client, r, member?.panes.orEmpty(), groveName = GroupBoard.badge(r.grove, member?.grove?.groves.orEmpty(), client.bridge), epicsOn = false,
+                onOpenPane = { more = null; openPane = it.id; terminal = false }, onEpic = {}, onClose = { more = null },
+                handoffOn = Handoffs.offered(r, info), onContinue = { more = null; moreContinuing = r })
+        }
+        moreContinuing?.let { r -> ContinueSheet(client, r, StartWhere(bridges.map { model.client(it) }, { settings.hidden(it) }) { id -> if (id !in group.members) model.open(id) }, onClose = { moreContinuing = null }) }
         return
     }
     val start = StartWhere(bridges.map { model.client(it) }, { settings.hidden(it) }) { id -> if (id !in group.members) model.open(id) }
@@ -144,7 +157,7 @@ private fun GroupHome(group: LinkedGroup, clients: List<BridgeClient>, members: 
                 }
                 groups.forEach { (k, list) ->
                     item(key = "head-$k") {
-                        GroupHeader(groupLabel(k), action = if (k == "done" || (k == "reviewed" && groups.none { it.first == "done" })) ({ LinkButton("Clean up") { pruning = true } }) else null)
+                        GroupHeader(groupLabel(k), action = if (k == "done" || (k == "reviewed" && groups.none { it.first == "done" })) ({ LinkButton("Prune") { pruning = true } }) else null)
                     }
                     item(key = "card-$k") {
                         GroupCard {
@@ -198,7 +211,7 @@ private fun GroupHome(group: LinkedGroup, clients: List<BridgeClient>, members: 
     }
     if (pruning) {
         ConfirmDialog(
-            "Remove every finished worktree on ${shown.joinToString(" and ") { it.bridge.name }}?", "Removes each done and reviewed worktree, one at a time, as grove remove does. grove refuses any that aren't merged and clean.", "Remove them", danger = true,
+            "Prune finished worktrees on ${shown.joinToString(" and ") { it.bridge.name }}?", "Removes each done and reviewed worktree, one at a time, as grove remove does. grove refuses any that aren't merged and clean.", "Remove them", danger = true,
             onYes = {
                 pruning = false
                 shown.forEach { m ->

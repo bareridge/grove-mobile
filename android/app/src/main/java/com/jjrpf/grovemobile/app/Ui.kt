@@ -130,6 +130,11 @@ private fun BridgeRoot(model: AppModel, client: BridgeClient, notify: NotifyCont
     val paneToOpen by model.paneToOpen.collectAsState()
     androidx.compose.runtime.LaunchedEffect(paneToOpen) { paneToOpen?.let { openId = it; terminal = false; model.paneOpened() } }
     var last by remember { mutableStateOf<Pane?>(null) }
+    // The worktree's sheet, opened from the pane's header: over the chat or terminal, so the agent stays one tap away.
+    val grove by client.grove.collectAsState()
+    val g = grove?.without(hiddenGroves)
+    var more by remember { mutableStateOf<Row?>(null) }
+    var moreContinuing by remember { mutableStateOf<Row?>(null) }
     // The pane as the session has it now; if it vanished, the last we knew, so its screen can say it is gone.
     // With the bridge away and no session yet (the app opened offline), a saved chat opens from the phone's copy.
     val pane = openId?.let { id -> session?.panes?.firstOrNull { it.id == id } ?: last?.takeIf { it.id == id } ?: saved.firstOrNull { it.pane == id }?.toPane() }
@@ -138,7 +143,10 @@ private fun BridgeRoot(model: AppModel, client: BridgeClient, notify: NotifyCont
         BackHandler { openId = null; terminal = false }
         val draft by model.draft.collectAsState()
         val mine = draft?.takeIf { it.bridge == client.bridge.id && it.pane == pane.id }
-        if (pane.chat && !terminal) ChatScreen(client, pane, onTerminal = { terminal = true }, draft = mine?.text.orEmpty(), onDraftUsed = model::draftUsed) { openId = null }
+        // An agent outside any worktree has no sheet to open.
+        val row = g?.rows?.firstOrNull { r -> panesOf(r, session?.panes.orEmpty()).any { it.id == pane.id } }
+        val onMore: (() -> Unit)? = row?.let { r -> { more = r } }
+        if (pane.chat && !terminal) ChatScreen(client, pane, onTerminal = { terminal = true }, draft = mine?.text.orEmpty(), onDraftUsed = model::draftUsed, onMore = onMore) { openId = null }
         else {
             val input by model.input.collectAsState()
             val key = InputPrefs.paneKey(client.bridge.id, pane.id)
@@ -146,9 +154,16 @@ private fun BridgeRoot(model: AppModel, client: BridgeClient, notify: NotifyCont
                 client, pane, scope,
                 mode = input.mode(key, agent = pane.agent.isNotEmpty()), onMode = { m -> model.updateInput { it.withMode(key, m) } },
                 enterAfter = input.enterAfter(key), onEnterAfter = { on -> model.updateInput { it.withEnterAfter(key, on) } },
-                onChat = if (pane.chat) ({ terminal = false }) else null,
+                onChat = if (pane.chat) ({ terminal = false }) else null, onMore = onMore,
             ) { openId = null; terminal = false }
         }
+        more?.let { r ->
+            val info = g?.groves?.firstOrNull { it.id == r.grove }
+            // Its epic plan is a page of the Grove page, so the entry isn't offered from here.
+            RowSheet(client, r, session?.panes.orEmpty(), groveName = info?.name?.takeIf { (g?.groves?.size ?: 0) > 1 }, epicsOn = false, secrets = secrets, onOpenPane = { more = null; openId = it.id; terminal = false },
+                onEpic = {}, onClose = { more = null }, handoffOn = Handoffs.offered(r, info), onContinue = { more = null; moreContinuing = r })
+        }
+        moreContinuing?.let { r -> ContinueSheet(client, r, start, onClose = { moreContinuing = null }) }
     } else GroveHome(client, notify, secrets, onOpenPane = { openId = it.id }, hiddenGroves = hiddenGroves, model = model, start = start, onBack = onBack, updater = model.appUpdater)
 }
 

@@ -33,9 +33,10 @@ class NavTest {
         assertEquals(listOf("Usage tab"), Nav.groupRoute(Destination.Usage))
         assertEquals(listOf("Settings tab"), Nav.groupRoute(Destination.Settings))
         assertEquals(listOf("Epic chip"), Nav.groupRoute(Destination.Epics))
-        // Tickets, Repos and the notifications card stay on each bridge's own page, as before.
+        // Tickets and Repos stay on each bridge's own page, as before.
         assertNull(Nav.groupRoute(Destination.Tickets))
         assertNull(Nav.groupRoute(Destination.Repos))
-        assertNull(Nav.groupRoute(Destination.Notifications))
+        // Notifications: the defaults page is in the group's Settings (the bridge's own controls are on its page).
+        assertEquals(listOf("Settings tab", "Notifications"), Nav.groupRoute(Destination.Notifications))
     }
 }

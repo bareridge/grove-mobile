@@ -29,13 +29,13 @@ object Nav {
         Destination.Repos -> listOf("Settings tab", "Repos")
         // A worktree's epic chip, on the Grove page.
         Destination.Epics -> listOf("Epic chip")
-        // The card on the Grove page; its defaults for a new device are in Settings too.
-        Destination.Notifications -> listOf("Notifications card")
+        // The Grove page's Notifications row, or Settings' Notifications entry: one page either way.
+        Destination.Notifications -> listOf("Settings tab", "Notifications")
     }
 
     /** The same, from a linked group's Grove page; null for what that page doesn't have (as before). */
     fun groupRoute(d: Destination): List<String>? = when (d) {
-        Destination.Tickets, Destination.Repos, Destination.Notifications -> null
+        Destination.Tickets, Destination.Repos -> null
         else -> route(d)
     }
 }

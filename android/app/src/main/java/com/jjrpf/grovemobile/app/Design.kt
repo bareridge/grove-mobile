@@ -64,6 +64,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.shadow
@@ -213,7 +214,7 @@ fun FilterRow(chips: List<Pair<String, String>>, current: String, start: Dp = 22
 
 // ---- Groups, cards and rows ----
 
-/** A group's title above its card (web's .group): small, bold, muted; [action] sits on the right (Clean up). */
+/** A group's title above its card (web's .group): small, bold, muted; [action] sits on the right (Prune). */
 @Composable
 fun GroupHeader(text: String, grove: String? = null, groveColor: Color? = null, action: (@Composable () -> Unit)? = null) {
     Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 4.dp, top = 18.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -435,7 +436,13 @@ fun SheetMenu(items: List<Triple<String, Boolean, () -> Unit>>) {
     Column(Modifier.fillMaxWidth().padding(top = 14.dp).clip(RoundedCornerShape(16.dp)).background(Panel2).padding(horizontal = 14.dp)) {
         items.forEachIndexed { i, (label, danger, go) ->
             if (i > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(Line))
-            Text(label, fontSize = 17.sp, color = if (danger) Bad else OnBg, modifier = Modifier.fillMaxWidth().clickable { buzz(); go() }.padding(horizontal = 8.dp, vertical = 15.dp))
+            // A label may carry a second line, a hint, after a newline.
+            val head = label.substringBefore('\n')
+            val hint = label.substringAfter('\n', "")
+            Column(Modifier.fillMaxWidth().clickable { buzz(); go() }.padding(horizontal = 8.dp, vertical = 15.dp)) {
+                Text(head, fontSize = 17.sp, color = if (danger) Bad else OnBg)
+                if (hint.isNotEmpty()) Text(hint, fontSize = 13.sp, color = Quiet)
+            }
         }
     }
 }
@@ -452,7 +459,7 @@ fun SheetField(label: String, value: String, onChange: (String) -> Unit, placeho
 
 // ---- Icons (drawn, so the app needs no icon library) ----
 
-enum class IconKind { Plus, Gear, Search, Leaf, Ticket, Repos, Back, Inbox, Clip, Copy, Check, Usage }
+enum class IconKind { Plus, Gear, Search, Leaf, Ticket, Repos, Back, Inbox, Clip, Copy, Check, Usage, More }
 
 @Composable
 fun Icon(kind: IconKind, tint: Color, size: Dp = 26.dp) {
@@ -464,6 +471,7 @@ private fun DrawScope.drawIcon(kind: IconKind, tint: Color) {
     val stroke = Stroke(1.7f * s, cap = StrokeCap.Round, join = StrokeJoin.Round)
     fun p(x: Float, y: Float) = Offset(x * s, y * s)
     when (kind) {
+        IconKind.More -> { drawCircle(tint, 1.6f * s, p(5f, 12f)); drawCircle(tint, 1.6f * s, p(12f, 12f)); drawCircle(tint, 1.6f * s, p(19f, 12f)) }
         IconKind.Plus -> { drawLine(tint, p(12f, 5f), p(12f, 19f), 1.7f * s, StrokeCap.Round); drawLine(tint, p(5f, 12f), p(19f, 12f), 1.7f * s, StrokeCap.Round) }
         IconKind.Back -> drawPath(Path().apply { moveTo(14.5f * s, 5.5f * s); lineTo(8f * s, 12f * s); lineTo(14.5f * s, 18.5f * s) }, tint, style = stroke)
         IconKind.Search -> { drawCircle(tint, 6.5f * s, p(11f, 11f), style = stroke); drawLine(tint, p(16f, 16f), p(20.5f, 20.5f), 1.7f * s, StrokeCap.Round) }
@@ -524,7 +532,7 @@ fun WithHaptics(level: String, content: @Composable () -> Unit) = CompositionLoc
 
 /** A pane's header (web's .bar): the inbox button back to the list, its name and place, and its state as a pill. */
 @Composable
-fun PaneHeader(title: String, sub: String, status: String, onBack: () -> Unit) {
+fun PaneHeader(title: String, sub: String, status: String, onBack: () -> Unit, onMore: (() -> Unit)? = null) {
     val buzz = rememberBuzz()
     Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Box(Modifier.size(42.dp).clip(CircleShape).clickable(role = Role.Button, onClickLabel = "Back to the list") { buzz(); onBack() }, contentAlignment = Alignment.Center) { Icon(IconKind.Inbox, Accent, 26.dp) }
@@ -538,6 +546,8 @@ fun PaneHeader(title: String, sub: String, status: String, onBack: () -> Unit) {
             else -> Panel2 to Quiet
         }
         Text(status.replaceFirstChar { it.uppercase() }.ifEmpty { "Idle" }, Modifier.defaultMinSize(minWidth = 42.dp).background(bg, RoundedCornerShape(12.dp)).padding(horizontal = 10.dp, vertical = 5.dp), color = fg, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+        // The worktree's sheet (finish, mode, usage, remove...), the same one a row's long-press opens.
+        if (onMore != null) Box(Modifier.size(42.dp).clip(CircleShape).clickable(role = Role.Button, onClickLabel = "Worktree actions") { buzz(); onMore() }, contentAlignment = Alignment.Center) { Icon(IconKind.More, OnBg, 24.dp) }
     }
 }
 
@@ -558,10 +568,11 @@ fun PaneModes(terminal: Boolean, onChat: () -> Unit, onTerminal: () -> Unit) {
 
 /** The model chip and the context ring (web's .strip). */
 @Composable
-fun ChatStrip(model: String, pct: Int, onModel: () -> Unit = {}, onUsage: () -> Unit = {}) {
+fun ChatStrip(model: String, pct: Int, onModel: () -> Unit = {}, onUsage: () -> Unit = {}, modelBusy: Boolean = false) {
     val buzz = rememberBuzz()
     Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-        Text(model, Modifier.height(34.dp).clip(RoundedCornerShape(17.dp)).clickable(role = Role.Button, onClickLabel = "Choose the model") { buzz(); onModel() }.border(1.dp, OnBg.copy(alpha = 0.14f), RoundedCornerShape(17.dp)).padding(horizontal = 14.dp).wrapContentHeight(Alignment.CenterVertically), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        // While the agent works the model can't be switched: the chip is dimmed, and its tap says why (the Model sheet's title).
+        Text(model, Modifier.height(34.dp).alpha(if (modelBusy) 0.45f else 1f).clip(RoundedCornerShape(17.dp)).clickable(role = Role.Button, onClickLabel = if (modelBusy) "The model can't be switched while the agent works" else "Choose the model") { buzz(); onModel() }.border(1.dp, OnBg.copy(alpha = 0.14f), RoundedCornerShape(17.dp)).padding(horizontal = 14.dp).wrapContentHeight(Alignment.CenterVertically), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
         val color = if (pct >= 90) Bad else if (pct >= 70) Warn else Accent
         val track = Panel2
         Row(Modifier.height(34.dp).clip(RoundedCornerShape(17.dp)).clickable(role = Role.Button, onClickLabel = "Show usage") { buzz(); onUsage() }.padding(start = 8.dp, end = 12.dp).semantics { contentDescription = "$pct percent of the context used" }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {

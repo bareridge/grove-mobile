@@ -121,7 +121,7 @@ lists them all.
   [Automatic updates](#automatic-updates). Merge, and the machine is on it within
   half an hour.
 - `-AutoUpdate off`: the run copy stays where it is until you move it, from the
-  phone (Settings → Check for updates) or here:
+  phone (Settings → Check bridges for updates) or here:
   - `... install-bridge-task.ps1 -Update` moves it to origin/main's newest commit,
     prints the commits that came in, and restarts the bridge. `-Ref <commit or tag>`
     moves it to that one instead.
@@ -221,9 +221,11 @@ an idle pane are expected and aren't lag.
 
 ## The Grove, Tickets and Repos pages
 
-The phone mirrors `grove tui`. **Grove** lists every worktree with its agent, ticket and PR, grouped by what needs you; tap one to open its agent, or open its sheet for Finish, Switch model, Nudge reviewers, Park, Stop, Open workspace and Remove (grove's own checks apply, never `--force`). **+** starts work: a quick change, a ticket, a ticket picked from the tracker (or a new GitHub issue filed and started), or a PR to review. **Tickets** lists open GitHub issues and Jira tickets of every repo grove tracks. **Repos** shows each repo's policy, edits it, and adds a repo. Every action runs `grove` on the bridge's machine.
+The phone mirrors `grove tui`. **Grove** lists every worktree with its agent, ticket and PR, grouped by what needs you; tap one to open its agent, or its **⋯** button (or a long-press) for its sheet: Finish, Switch agent, Permission mode, Nudge reviewers, Park, Stop serving, Open and Remove, named as `grove tui` names them (grove's own checks apply, never `--force`). The same **⋯** is in the header of an agent's chat and terminal. **+** starts work: a quick change, a ticket, a ticket picked from the tracker (or a new GitHub issue filed and started), or a PR to review. **Tickets** lists open GitHub issues and Jira tickets of every repo grove tracks. **Repos** shows each repo's policy, edits it, and adds a repo. Every action runs `grove` on the bridge's machine.
 
 **Epics.** An epic's integration branch has a chip with the epic's key, and the worktrees cut from it sit indented under it. The chip opens the epic page, read from `grove epic <EPIC> --json`: the branch against main, the integration PR, each step with its status, agent, PR and what it waits on, and the next step to start. From there a step is started, its PR merged into the branch, or marked done, and a step is added by its summary, each through `grove epic` after a confirmation. When grove refuses something it would do with `--anyway`, its refusal shows first, then the offer to go ahead anyway.
+
+**Settings** has Repos, Notifications, the look and the buzz (each a single row that lists its choices), Secrets, Groves shown (only when a bridge has two or more groves) and Updates. **Notifications** is one page: this bridge's controls and the defaults for a new device; the Grove page ends with a one-line Notifications row that opens it. **Prune** (the Grove page's old Clean up) removes every finished worktree.
 
 **The native app's bottom bar** is its only navigation: **Grove · Tickets · Usage · Settings**, for everyone, with the needs-you badge on Grove. The header of the Grove and Tickets pages keeps only **+** (start work) and the bridge's name and connection. **Repos** is in Settings, as the first entry (**Settings → Repos**). Back from Usage, Settings or Tickets goes to Grove. There is no layout setting any more: an older build's saved choice is read and ignored. The web app keeps its own `?layout=one|two|three` for a visit.
 
@@ -359,7 +361,7 @@ The bridge checks `origin/main` every `GM_UPDATE_MINUTES` (default 30), or `orig
 Each machine chooses how closely it follows main:
 
 - **Follow main** (the default): merge, and every bridge is on it within `GM_UPDATE_MINUTES`.
-- **Only when asked**: `GM_AUTO_UPDATE=0`. The bridge never moves by itself; Settings → Check for updates still moves it, and on Windows so does `install-bridge-task.ps1 -Update`. Right for a machine you depend on during the day.
+- **Only when asked**: `GM_AUTO_UPDATE=0`. The bridge never moves by itself; Settings → Check bridges for updates still moves it, and on Windows so does `install-bridge-task.ps1 -Update`. Right for a machine you depend on during the day.
 - **Green only**: `GM_UPDATE_REQUIRE_CHECKS=1`, on top of either. An update, timed or from Settings, moves only to the newest `origin/main` commit whose GitHub checks all passed (the test workflow runs on every push to main), skipping newer commits still being checked or that failed. It reads them with `gh`, so the machine needs `gh auth login`; if the checks can't be read (no `gh`, not logged in, offline) it doesn't update, and says why in Settings and in the log.
 
 On Windows, `install-bridge-task.ps1 -AutoUpdate on|off -RequireChecks on|off -Channel stable|edge` (and `-WebApp on|off`, off by default: the legacy web app) writes these into the launcher, and the bridge runs from its own run copy rather than a checkout you work in; see [Run it at logon on Windows](#run-it-at-logon-on-windows).
@@ -487,7 +489,7 @@ The bridge works out the diff (`diff.get` and `diff`, from its `diff` extension:
 
 ### Servers and previews (native app)
 
-**Servers: preview a dev server** on a worktree's sheet lists the ports that worktree's processes listen on (`preview.list`: the process's name and script, like `node vite`, never its arguments). Tap one, then **Open here** to see the page in the app's own browser (hot reload works) or **In browser** for the system's. The page is the dev server's own, shown through the bridge's preview listener behind your Tailscale login; one preview at a time per browser, opening another replaces it.
+**Serve** on a worktree's sheet (its **Preview** page) lists the ports that worktree's processes listen on (`preview.list`: the process's name and script, like `node vite`, never its arguments). Tap one, then **Open here** to see the page in the app's own browser (hot reload works) or **In browser** for the system's. With exactly one server listening, the page opens it straight away. The page is the dev server's own, shown through the bridge's preview listener behind your Tailscale login; one preview at a time per browser, opening another replaces it.
 
 Nothing changes for a machine that hasn't turned it on: the bridge needs `GM_PREVIEW=1` and `tailscale serve --bg --https=8443 http://127.0.0.1:7342` (grove-bridge's [Previews](https://github.com/bareridge/grove/blob/v1.2.0-edge.13/docs/bridge-protocol.md#previews)); otherwise the page says previews aren't on for that machine. The bridge sends the address when it knows it; if not, the app uses the bridge's host on the preview's https port.
 

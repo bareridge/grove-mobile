@@ -69,6 +69,13 @@ object Preview {
         if (message.startsWith("unknown message")) "Previews aren't on for this machine. Its bridge needs GM_PREVIEW=1 (and to be up to date)." else message.ifEmpty { "The bridge refused." }
 
     /** The address to browse: the bridge's own `url` when it sent one, else its host on the preview's https port. Null when [bridgeUrl] has no host. */
+    /** The one port to open straight away: only when exactly one server listens and nothing is open or opening yet. */
+    fun soleServer(state: PreviewState?): Int? {
+        val s = state as? PreviewState.Ports ?: return null
+        if (s.link != null || s.opening != null) return null
+        return s.ports.singleOrNull()?.port
+    }
+
     fun urlOf(link: PreviewLink, bridgeUrl: String): String? {
         link.url?.takeIf { it.startsWith("https://") || it.startsWith("http://") }?.let { return it }
         val host = hostOf(bridgeUrl) ?: return null
