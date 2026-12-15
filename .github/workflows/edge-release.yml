@@ -51,7 +51,12 @@ jobs:
 
       - name: Version
         run: |
-          version="$(bun scripts/edge-release.ts version "${{ github.run_number }}")"
+          # The run number plus 100: this repository's runs restarted at 1 when it moved, and
+          # Android only installs a higher version code over the edge app already on a phone
+          # (the old repository's edge builds went up to 11).
+          build=$(( ${{ github.run_number }} + 100 ))
+          echo "BUILD=$build" >> "$GITHUB_ENV"
+          version="$(bun scripts/edge-release.ts version "$build")"
           echo "VERSION=$version" >> "$GITHUB_ENV"
           echo "TAG=v$version" >> "$GITHUB_ENV"
           echo "Edge build $version"
@@ -109,7 +114,7 @@ jobs:
           GM_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           GM_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
           # Monotonic per workflow for the edge app id (com.jjrpf.grovemobile.edge).
-          GM_VERSION_CODE: ${{ github.run_number }}
+          GM_VERSION_CODE: ${{ env.BUILD }}
           GM_VERSION_NAME: ${{ env.VERSION }}
         run: |
           gradle -p android --no-daemon assembleRelease
