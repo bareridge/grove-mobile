@@ -1,4 +1,4 @@
-// Made-up `diff` answers in the shape the bridge's `diff.get` gives (bareridge/grove#17), and a fake
+// Made-up `diff` answers in the shape the bridge's `diff` extension gives for `diff.get` (bareridge/grove#17), and a fake
 // extension that serves them, so the Changes view is built and tested before a released bridge has it.
 import type { ExtensionFactory } from "grove-bridge/bridge/extension";
 
@@ -21,7 +21,7 @@ export const DIFF_TURN = {
 export const DIFF_BRANCH = {
   ...DIFF_TURN,
   base: "branch",
-  ref: "main",
+  ref: "origin/main",
   files: [DIFF_TURN.files[0]],
   stats: { files: 1, added: 2, deleted: 1 },
 };
@@ -31,11 +31,11 @@ export const DIFF_ERROR = { t: "diff", base: "turn", error: "That pane isn't in 
 
 /** A fake extension answering `diff.get`; `asked` records what the phone sent. */
 export const fakeDiffExtension = (asked: any[] = []): ExtensionFactory => () => ({
-  name: "fake-diff",
+  name: "diff",
   messages: {
     "diff.get": (conn, m) => {
       asked.push(m);
-      conn.send({ ...(m.base === "branch" ? DIFF_BRANCH : DIFF_TURN), pane: m.pane });
+      conn.send({ ...(m.base === "branch" ? DIFF_BRANCH : DIFF_TURN), id: m.id, pane: m.pane });
     },
   },
 });

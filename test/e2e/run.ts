@@ -822,7 +822,7 @@ await check("Changes: a turn's diff, a comment on a line, and the comments go to
   await p.eval("document.getElementById('diff-btn').click()");
   await sheetOpen();
   await p.waitFor("document.querySelectorAll('#sheet-card .diff-file').length === 4");
-  expect(diffAsked.at(-1)?.base === "turn" && String(diffAsked.at(-1)?.pane).includes("w1:p1"), `asked ${JSON.stringify(diffAsked.at(-1))}`);
+  expect(diffAsked.at(-1)?.base === "turn" && typeof diffAsked.at(-1)?.id === "number" && String(diffAsked.at(-1)?.pane).includes("w1:p1"), `asked ${JSON.stringify(diffAsked.at(-1))}`);
   const t = await p.eval<string>("document.getElementById('sheet-card').innerText");
   for (const s of ["src/a.ts", "logo.png", "binary", "src/old.ts → src/new.ts", "4 files, +123 −81", "turn start"]) expect(t.includes(s), `missing "${s}"`);
   await p.eval("document.querySelector('#sheet-card .diff-file-head').click()");
@@ -841,7 +841,7 @@ await check("Changes: a turn's diff, a comment on a line, and the comments go to
   expect(sent.includes("Review comments on your changes (turn start):") && sent.includes("src/a.ts:2") && sent.includes("Why 2?"), `sent ${JSON.stringify(sent)}`);
   await p.eval("document.querySelectorAll('#sheet-card .diff-seg')[1].click()");
   await p.waitFor("document.querySelectorAll('#sheet-card .diff-file').length === 1");
-  expect(diffAsked.at(-1).base === "branch" && (await p.eval<string>("document.getElementById('sheet-card').innerText")).includes("main"), "the branch diff, against main");
+  expect(diffAsked.at(-1).base === "branch" && (await p.eval<string>("document.getElementById('sheet-card').innerText")).includes("origin/main"), "the branch diff, against origin/main");
   await p.eval("document.getElementById('sheet-back').click()");
   await sheetClosed();
   await p.eval("history.back()");

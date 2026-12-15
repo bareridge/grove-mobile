@@ -4,9 +4,13 @@
 (() => {
   "use strict";
 
-  /** True where the bridge lists the extension that serves `diff.get`; an older bridge hides the view. */
+  /**
+   * True only where the bridge lists the `diff` extension, the one that serves `diff.get`. Not `mobile`:
+   * every bridge with notifications lists that, with or without diffs. A bridge from before extensions
+   * sends no list, and has no diffs either.
+   */
   function supported(info) {
-    return !!info && Array.isArray(info.extensions) && info.extensions.includes("mobile");
+    return !!info && Array.isArray(info.extensions) && info.extensions.includes("diff");
   }
 
   /**
@@ -60,6 +64,7 @@
     let base = "turn";
     let doc = null; // the last `diff` answer
     let loading = true;
+    let asked = 0; // the id of the latest request: an answer to an earlier one is stale
     const open = new Set(); // paths expanded
     const comments = []; // {path, line, side, code, text}
     let editing = null; // key of the row being commented
@@ -68,7 +73,7 @@
     function ask() {
       loading = true;
       paint();
-      deps.send({ t: "diff.get", pane, base });
+      deps.send({ t: "diff.get", id: ++asked, pane, base });
     }
 
     function seg(label, value) {
@@ -213,7 +218,7 @@
 
     return {
       answer(m) {
-        if (m.pane !== pane) return;
+        if (m.pane !== pane || (m.id !== undefined && m.id !== asked)) return;
         loading = false;
         doc = m;
         // A bridge with no turn baseline answers the branch diff: show the choice it made.

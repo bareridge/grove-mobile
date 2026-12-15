@@ -59,7 +59,8 @@ describe("GMDiff.target and message", () => {
 
 describe("GMDiff.supported", () => {
   test("only where the bridge lists the extension", () => {
-    expect(D.supported({ extensions: ["mobile"] })).toBe(true);
+    expect(D.supported({ extensions: ["mobile", "diff"] })).toBe(true);
+    expect(D.supported({ extensions: ["mobile"] })).toBe(false); // every bridge with notifications lists this
     expect(D.supported({ extensions: ["preview"] })).toBe(false);
     expect(D.supported({})).toBe(false); // an older bridge: it has no `diff.get`
     expect(D.supported(null)).toBe(false);
@@ -75,7 +76,7 @@ describe("the fake answers against the pinned bridge schema", () => {
   test.skipIf(!has)("diff.get and diff validate (runs once the pinned bridge has them)", () => {
     const to = ajv.getSchema(`${schema.$id}#/$defs/to.diff.get`)!;
     const from = ajv.getSchema(`${schema.$id}#/$defs/from.diff`)!;
-    expect(to({ t: "diff.get", pane: "p_3", base: "turn" })).toBe(true);
-    for (const a of [DIFF_TURN, DIFF_BRANCH, DIFF_ERROR]) expect({ ok: from({ ...a, pane: "p_3" }), why: ajv.errorsText(from.errors) }).toEqual({ ok: true, why: "No errors" });
+    expect(to({ t: "diff.get", id: 1, pane: "p_3", base: "turn" })).toBe(true);
+    for (const a of [DIFF_TURN, DIFF_BRANCH, DIFF_ERROR]) expect({ ok: from({ ...a, id: 1, pane: "p_3" }), why: ajv.errorsText(from.errors) }).toEqual({ ok: true, why: "No errors" });
   });
 });
