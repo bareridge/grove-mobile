@@ -151,7 +151,7 @@ class ChatTest {
 
     @Test fun `suggestions put prefix matches first, then name, then description matches, without repeats`() {
         assertEquals(listOf("compact", "cost", "finish-ticket", "review-pr"), SlashMenu.suggest(cmds, "").map { it.name })
-        assertEquals(listOf("compact"), SlashMenu.suggest(cmds, "COMP").map { it.name })
+        assertEquals(listOf("compact", "review-pr"), SlashMenu.suggest(cmds, "COMP").map { it.name })
         assertEquals(listOf("finish-ticket", "review-pr"), SlashMenu.suggest(cmds, "i").map { it.name })
         assertEquals(listOf("compact", "review-pr"), SlashMenu.suggest(cmds, "compact").map { it.name })
         assertTrue(SlashMenu.suggest(cmds, "zzz").isEmpty())
