@@ -216,6 +216,20 @@ await check("the filter chips narrow the Grove page", async () => {
   await p.clickText("All", "#filters", "button");
 });
 
+await check("a PR's chip opens it on GitHub, and the sheet spells out its checks and review", async () => {
+  await p.eval("window.__opened = []; window.open = (u) => (window.__opened.push(u), null)");
+  await p.clickText("#88", "#list", ".chip.link");
+  const opened = await p.eval<string[]>("window.__opened");
+  expect(JSON.stringify(opened) === '["https://github.com/demo/pr/88"]', `the chip opened ${JSON.stringify(opened)}`);
+  expect(await p.eval<boolean>("document.getElementById('sheet').hidden"), "tapping the chip should not also open the row's sheet");
+  await p.clickText("quick-DarkFooter", "#list", ".row-name");
+  await p.waitFor("!document.getElementById('sheet').hidden && document.querySelector('#sheet-card h2').innerText === 'quick-DarkFooter'");
+  const t = await p.text("#sheet-card");
+  expect(t.includes("Checks") && t.includes("1 passed") && t.includes("Review") && t.includes("Approved"), `the sheet says ${t}`);
+  await p.eval("document.getElementById('sheet-back').click()");
+  await sheetClosed();
+});
+
 const epicCall = (flag: string, key: string) => ["epic", "LED-40", "--repo", "ledger", flag, key];
 const same = (a: string[], b: string[]) => JSON.stringify(a) === JSON.stringify(b);
 const resultSheet = (title: string) => p.waitFor(`!document.getElementById('sheet').hidden && document.querySelector('#sheet-card h2').innerText.startsWith(${JSON.stringify(title)})`, 4000);

@@ -507,6 +507,17 @@
     else if (c.passed) (text += " ✓"), (cls = "ok");
     return { text, cls };
   }
+  /** The checks of a PR as words: "2 passed, 1 failing, 1 pending", or "" when grove sent none (never guessed). */
+  function prChecksText(pr) {
+    const c = (pr && pr.checks) || {};
+    const bits = [c.failed && `${c.failed} failing`, c.pending && `${c.pending} pending`, c.passed && `${c.passed} passed`].filter(Boolean);
+    return bits.join(", ");
+  }
+  /** The review state of a PR as words; "" for a decision this app doesn't know (grove's JSON may grow). */
+  function prReviewText(pr) {
+    if (!pr || pr.state === "MERGED" || pr.state === "CLOSED") return "";
+    return { APPROVED: "Approved", CHANGES_REQUESTED: "Changes requested", REVIEW_REQUIRED: "Review required" }[pr.decision] || "";
+  }
   function groveGroup(r) {
     if (r.removing) return "removing";
     if (r.needsYou || r.agentTop === "blocked" || r.agentTop === "done") return "needs";
@@ -546,7 +557,17 @@
     const end = el("span", "row-end");
     for (const pb of pluginBadges(r)) end.append(pb);
     const chip = prChip(r.pr);
-    if (chip) end.append(el("span", "chip small " + chip.cls, chip.text));
+    if (chip) {
+      const pc = el("span", "chip small " + chip.cls, chip.text);
+      if (safeUrl(r.pr.url)) {
+        // Opens the PR on GitHub (a span, as a button can't hold a button), not the agent.
+        pc.classList.add("link");
+        pc.setAttribute("role", "link");
+        pc.setAttribute("aria-label", `Open PR #${r.pr.number} on GitHub`);
+        pc.onclick = (e) => (e.stopPropagation(), window.open(r.pr.url, "_blank", "noopener"));
+      }
+      end.append(pc);
+    }
     if (r.agentTop === "blocked" || r.needsYou) end.append(el("span", "chip", "Needs you"));
     else if (r.agentTop === "working") {
       const sp = el("span", "spinner");
@@ -865,6 +886,10 @@
       kv("Ticket", r.ticket ? r.ticket + (r.ticketStatus ? " · " + r.ticketStatus : "") : "");
       const chip = prChip(r.pr);
       kv("PR", chip ? chip.text : "");
+      if (r.pr && r.pr.state === "OPEN") {
+        kv("Checks", prChecksText(r.pr));
+        kv("Review", prReviewText(r.pr));
+      }
       kv("Git", [r.ahead ? `${r.ahead} ahead` : "", r.behind ? `${r.behind} behind` : "", r.dirty ? `${r.dirty} uncommitted` : ""].filter(Boolean).join(", ") || "clean");
       kv("Model", r.model);
       kv("Base", r.base && r.base !== "main" ? r.base : "");

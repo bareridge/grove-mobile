@@ -293,6 +293,7 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round
 .chip.ok { color: var(--ok); }
 .chip.warn { color: var(--blocked); }
 .chip.bad { color: var(--bad); }
+.chip.link { cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
 .hint.bad { color: var(--bad); }
 .note { margin: 8px 16px; padding: 10px 12px; border-radius: 12px; background: var(--panel); color: var(--muted); font-size: 13px; }
 a.row { text-decoration: none; color: inherit; display: flex; align-items: center; }
