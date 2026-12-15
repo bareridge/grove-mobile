@@ -450,7 +450,7 @@ fun SheetField(label: String, value: String, onChange: (String) -> Unit, placeho
 
 // ---- Icons (drawn, so the app needs no icon library) ----
 
-enum class IconKind { Plus, Gear, Search, Leaf, Ticket, Repos, Back, Inbox, Clip, Copy, Check }
+enum class IconKind { Plus, Gear, Search, Leaf, Ticket, Repos, Back, Inbox, Clip, Copy, Check, Usage }
 
 @Composable
 fun Icon(kind: IconKind, tint: Color, size: Dp = 26.dp) {
@@ -501,6 +501,11 @@ private fun DrawScope.drawIcon(kind: IconKind, tint: Color) {
             drawPath(Path().apply { moveTo(5f * s, 15f * s); quadraticTo(4f * s, 15f * s, 4f * s, 14f * s); lineTo(4f * s, 6f * s); quadraticTo(4f * s, 4f * s, 6f * s, 4f * s); lineTo(14f * s, 4f * s); quadraticTo(15f * s, 4f * s, 15f * s, 5f * s) }, tint, style = stroke)
         }
         IconKind.Check -> drawPath(Path().apply { moveTo(5f * s, 12.5f * s); lineTo(10f * s, 17.5f * s); lineTo(19.5f * s, 7f * s) }, tint, style = stroke)
+        IconKind.Usage -> {
+            drawLine(tint, p(6f, 19f), p(6f, 13f), 2.6f * s, StrokeCap.Round)
+            drawLine(tint, p(12f, 19f), p(12f, 5f), 2.6f * s, StrokeCap.Round)
+            drawLine(tint, p(18f, 19f), p(18f, 10f), 2.6f * s, StrokeCap.Round)
+        }
         IconKind.Repos -> {
             drawRoundRect(tint, p(4f, 4f), androidx.compose.ui.geometry.Size(16f * s, 16f * s), androidx.compose.ui.geometry.CornerRadius(3f * s), style = stroke)
             drawLine(tint, p(4f, 9.5f), p(20f, 9.5f), 1.7f * s, StrokeCap.Round)
