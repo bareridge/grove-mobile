@@ -48,11 +48,11 @@ object Visuals {
     const val EXTENSION = "mobile"
 
     /**
-     * Whether a bridge serves `GET /file`, from its `bridge.extensions`. The endpoint is the `mobile` extension's;
-     * an older bridge that sends no list is `["mobile"]` by the protocol (one without the endpoint answers 404, shown as
-     * "can't serve files yet"). `files` is read too, a name this app once looked for.
+     * Whether a bridge serves `GET /file`, from its `bridge.extensions`: the endpoint is the `mobile` extension's.
+     * Null (the bridge hasn't said: not connected yet, or a saved chat read offline) is no, so a path stays text
+     * rather than a card that can't load. `files` is read too, a name this app once looked for.
      */
-    fun servesFiles(extensions: Collection<String>?): Boolean = extensions == null || EXTENSION in extensions || "files" in extensions
+    fun servesFiles(extensions: Collection<String>?): Boolean = extensions != null && (EXTENSION in extensions || "files" in extensions)
     const val MAX_FILE = 10L * 1024 * 1024
     const val MAX_INLINE_HTML = 2 * 1024 * 1024
     const val MAX_PER_ITEM = 4

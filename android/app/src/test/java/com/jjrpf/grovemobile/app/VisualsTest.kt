@@ -40,9 +40,9 @@ class VisualsTest {
         assertTrue(Visuals.refs(assistant("see https://example.com/?u=data:image/png;base64,AAAA"), canFetch = false).isEmpty())
     }
 
-    @Test fun `the mobile extension serves files, and a bridge with no list is mobile`() {
-        assertTrue(Visuals.servesFiles(listOf("mobile", "diff")))
-        assertTrue(Visuals.servesFiles(null))
+    @Test fun `the mobile extension serves files, and a bridge that hasn't said doesn't`() {
+        assertTrue(Visuals.servesFiles(setOf("mobile", "diff")))
+        assertFalse(Visuals.servesFiles(null))
         assertTrue(Visuals.servesFiles(listOf("files")))
         assertFalse(Visuals.servesFiles(emptyList()))
         assertFalse(Visuals.servesFiles(listOf("diff", "share")))
