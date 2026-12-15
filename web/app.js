@@ -90,6 +90,8 @@
         renderList();
         renderPaneHeader();
         if (current && paneById(current)) Chat.status(paneById(current).status);
+        flushQueues();
+        renderQueue();
         break;
       case "chat":
         if (m.pane === current && mode === "chat") {
@@ -1989,6 +1991,7 @@
     live = null;
     agyInfo = null;
     clearAttachments();
+    renderQueue();
     send({ t: "commands", pane: id });
     const p = paneById(id);
     const saved = localStorageGet("gm.mode");
@@ -2111,11 +2114,76 @@
     const text = [...refs, box.value.trim()].filter(Boolean).join(" ");
     const p = paneById(current);
     const clear = /^\//.test(text) && !!p && /^(claude|agy)$/i.test(p.agent_id || "");
-    send({ t: "send", id: reqId++, pane: current, text, submit: true, clear });
+    // An agent mid-turn: hold the prompt here and send it once the agent settles,
+    // rather than typing into (and interrupting) the running turn.
+    if (p && p.agent && p.status === "working") {
+      (queues.get(current) || queues.set(current, []).get(current)).push({ id: queueSeq++, text, clear });
+      renderQueue();
+      toast("Queued: it sends when the agent is done", 2500);
+    } else send({ t: "send", id: reqId++, pane: current, text, submit: true, clear });
     box.value = "";
     clearAttachments();
     autosize();
     updateSlash();
+  }
+
+  // ---- queued prompts: written while an agent works, sent when it settles ----
+  // Held in the app only (a reload drops them, so an old prompt never fires later).
+  const queues = new Map(); // pane id -> [{id, text, clear}]
+  const sentAt = new Map(); // pane id -> when a queued prompt was last sent
+  let queueSeq = 1;
+  function flushQueues() {
+    for (const [pane, list] of queues) {
+      const p = paneById(pane);
+      if (!p) {
+        queues.delete(pane);
+        continue;
+      }
+      if (!list.length) continue;
+      if (p.status === "working") {
+        sentAt.delete(pane); // the agent took the last one; the next waits for it to finish
+        continue;
+      }
+      if (p.status !== "idle" && p.status !== "done") continue;
+      // One at a time. The status still reads idle until the agent starts on what was
+      // just sent, so wait for it to show working, or a few seconds in case it never does.
+      if (sentAt.has(pane) && Date.now() - sentAt.get(pane) < 5000) continue;
+      const next = list.shift();
+      sentAt.set(pane, Date.now());
+      send({ t: "send", id: reqId++, pane, text: next.text, submit: true, clear: next.clear });
+      if (list.length) setTimeout(flushQueues, 5100);
+    }
+  }
+  function renderQueue() {
+    const box = $("queue");
+    const list = (current && queues.get(current)) || [];
+    box.textContent = "";
+    box.hidden = !list.length;
+    if (!list.length) return;
+    box.append(el("div", "queue-head", `Queued (${list.length}): sends when the agent is done`));
+    for (const q of list) {
+      const row = el("div", "queue-item");
+      row.append(el("span", "queue-text", q.text));
+      const edit = el("button", "", "Edit");
+      edit.type = "button";
+      edit.onclick = () => {
+        const t = $("text");
+        t.value = t.value ? q.text + "\n" + t.value : q.text;
+        list.splice(list.indexOf(q), 1);
+        renderQueue();
+        autosize();
+        updateSlash();
+        t.focus();
+      };
+      const cancel = el("button", "", "Cancel");
+      cancel.type = "button";
+      cancel.onclick = () => {
+        list.splice(list.indexOf(q), 1);
+        renderQueue();
+      };
+      row.append(edit, cancel);
+      box.append(row);
+    }
   }
 
   // ---- attachments: photos and files go to the computer, the agent gets the path ----

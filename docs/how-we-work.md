@@ -230,6 +230,10 @@ The other way, not taken: keep the bridge's WebSocket open from a foreground ser
 - **Settings is a page, not a sheet.** It keeps the web look (large title, same tokens) but stays a full page: it holds per-bridge controls that need the room.
 - **Not run on a device.** There is no emulator on this machine, so the Compose is only compiled and its logic JVM-tested; the screenshots against the web app's come from a phone.
 
+## Queued prompts (GH-24)
+
+Typing into an agent mid-turn interrupts it, so a prompt written while a pane's agent is `working` is held in the app instead: it shows above the box with Edit and Cancel, and goes out when the pane's status reads `idle` or `done`, one prompt per settle. The app never decides what "settled" means beyond the status herdr reports (`blocked` is not settled: typing there answers the dialog). After a send the status still reads idle until the agent starts, so the next prompt waits for `working` to show, or five seconds if it never does. The queue lives in memory only: a prompt that fired after a reload, long after it was written, would be worse than one lost. It is separate from "Not sent yet" (offline chats), which holds what the bridge could not take.
+
 ## Offline chats (#45)
 
 **Built:** in the native app, a chat stays readable when the phone loses the bridge, and what you write offline is typed into the agent once the bridge is back, in order, once. Decisions made before building, as the issue asked:
