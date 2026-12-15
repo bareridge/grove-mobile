@@ -77,7 +77,7 @@ import androidx.compose.ui.unit.sp
 /** A pane's conversation, the way the web app's chat draws it: the transcript, tool calls you can open, a dialog to answer, and a box to write in. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ChatScreen(client: BridgeClient, pane: Pane, onTerminal: () -> Unit, draft: String = "", onDraftUsed: () -> Unit = {}, onMore: (() -> Unit)? = null, onBack: () -> Unit) {
+fun ChatScreen(client: BridgeClient, pane: Pane, onTerminal: () -> Unit, draft: String = "", onDraftUsed: () -> Unit = {}, onMore: (() -> Unit)? = null, secrets: SecretsController? = null, worktree: String? = null, onBack: () -> Unit) {
     val chat = client.chat
     val st by chat.state.collectAsState()
     androidx.compose.runtime.DisposableEffect(pane.id) { chat.open(pane.id, pane); onDispose { chat.close() } }
@@ -104,6 +104,19 @@ fun ChatScreen(client: BridgeClient, pane: Pane, onTerminal: () -> Unit, draft: 
     var dockHeight by remember { mutableStateOf(0.dp) }
     var sheet by remember { mutableStateOf("") }
     val density = androidx.compose.ui.platform.LocalDensity.current
+    // A secret request from this agent opens over the chat once; closing it keeps the request pending, behind a chip that reopens it.
+    val secretUi = secrets?.ui?.collectAsState()
+    val mySecrets = if (secrets == null) emptyList() else SecretSelect.forChat(secretUi?.value?.pending.orEmpty(), pane, worktree)
+    var secretsOpen by remember { mutableStateOf(false) }
+    var secretsSeen by rememberSaveable { mutableStateOf(listOf<String>()) }
+    val mySecretIds = mySecrets.map { it.id }
+    LaunchedEffect(mySecretIds) {
+        if (mySecretIds.isEmpty()) secretsOpen = false
+        else SecretSelect.nextToOpen(mySecrets, secretsSeen)?.let { secretsSeen = secretsSeen + it.id; secretsOpen = true }
+    }
+    if (secrets != null && secretsOpen && mySecrets.isNotEmpty()) {
+        GroveSheet(onClose = { secretsOpen = false }) { SecretCards(secrets, only = { r -> r.id in mySecretIds }) }
+    }
 
     // Follow the end of the conversation, unless you scrolled up to read: always on a new conversation.
     val total = st.items.size + st.queued.size + pending.size
@@ -191,6 +204,8 @@ fun ChatScreen(client: BridgeClient, pane: Pane, onTerminal: () -> Unit, draft: 
         Box(Modifier.matchParentSize().backdropBlur(backdrop, androidx.compose.ui.graphics.RectangleShape, Panel2.copy(alpha = Palette.PROMPT_BAR_TINT), opaque = true))
         Column(Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (notice.isNotEmpty()) Text(notice, color = Bad, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 4.dp))
+            // A request waiting behind the closed sheet: one tap brings it back.
+            if (mySecrets.isNotEmpty() && !secretsOpen) PillButton("Secret request", { secretsOpen = true }, Modifier.fillMaxWidth(), primary = true)
             if (attachments.isNotEmpty()) {
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     for (a in attachments) AttachmentChip(a) { chat.removeAttachment(a.id) }

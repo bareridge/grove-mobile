@@ -63,7 +63,7 @@ fun GroupRoot(model: AppModel, group: LinkedGroup, bridges: List<Bridge>, settin
         val member = members.firstOrNull { it.bridge.id == client.bridge.id }
         val row = member?.grove?.rows?.firstOrNull { r -> panesOf(r, member.panes).any { it.id == pane.id } }
         val onMore: (() -> Unit)? = row?.let { r -> { more = r } }
-        if (pane.chat && !terminal) ChatScreen(client, pane, onTerminal = { terminal = true }, onMore = onMore) { close() }
+        if (pane.chat && !terminal) ChatScreen(client, pane, onTerminal = { terminal = true }, onMore = onMore, secrets = model.secrets(client.bridge), worktree = member?.let { SecretSelect.worktreeOf(pane, it.grove?.rows.orEmpty(), it.panes) }) { close() }
         else {
             val input by model.input.collectAsState()
             val k = InputPrefs.paneKey(client.bridge.id, pane.id)
@@ -123,6 +123,8 @@ private fun GroupHome(group: LinkedGroup, clients: List<BridgeClient>, members: 
     val looseAgents = if (all) loose.filter { it.item.agent.isNotEmpty() } else emptyList()
     val looseTerms = if (all && query.isNotBlank()) loose.filter { it.item.agent.isEmpty() } else emptyList()
     val recent = GroupBoard.notices(shown)
+    // Each machine's waiting secret requests, collected so the page follows them.
+    val pendingSecrets = members.associate { m -> m.bridge.id to key(m.bridge.id) { model.secrets(m.bridge).ui.collectAsState().value.pending } }
     val health = GroupBoard.health(members)
     // The bar has the pages and New; the header keeps only the cog for Settings.
     val tools: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {
@@ -144,6 +146,10 @@ private fun GroupHome(group: LinkedGroup, clients: List<BridgeClient>, members: 
             LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 110.dp)) {
                 // What each machine's last action is doing, from this phone.
                 shown.forEach { m -> item(key = "run-${m.bridge.id}") { RunBanner(clientOf(m.bridge)) } }
+                // An agent asking for a secret waits on a fingerprint: first on the page, as on a bridge's own page.
+                SecretSelect.forGroup(members, shown) { b -> pendingSecrets[b.id].orEmpty() }.forEach { (b, _) ->
+                    item(key = "secrets-${b.id}") { SecretCards(model.secrets(b), mark = if (members.size > 1) machineMarks[b.id] else null) }
+                }
                 GroupBoard.downNotes(shown).forEach { n -> item { Note(n, bad = true) } }
                 shown.forEach { m ->
                     val g = m.grove

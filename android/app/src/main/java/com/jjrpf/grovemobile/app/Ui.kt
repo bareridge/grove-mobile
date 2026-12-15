@@ -146,7 +146,7 @@ private fun BridgeRoot(model: AppModel, client: BridgeClient, notify: NotifyCont
         // An agent outside any worktree has no sheet to open.
         val row = g?.rows?.firstOrNull { r -> panesOf(r, session?.panes.orEmpty()).any { it.id == pane.id } }
         val onMore: (() -> Unit)? = row?.let { r -> { more = r } }
-        if (pane.chat && !terminal) ChatScreen(client, pane, onTerminal = { terminal = true }, draft = mine?.text.orEmpty(), onDraftUsed = model::draftUsed, onMore = onMore) { openId = null }
+        if (pane.chat && !terminal) ChatScreen(client, pane, onTerminal = { terminal = true }, draft = mine?.text.orEmpty(), onDraftUsed = model::draftUsed, onMore = onMore, secrets = secrets, worktree = SecretSelect.worktreeOf(pane, g?.rows.orEmpty(), session?.panes.orEmpty())) { openId = null }
         else {
             val input by model.input.collectAsState()
             val key = InputPrefs.paneKey(client.bridge.id, pane.id)
