@@ -106,9 +106,9 @@ fun AppRoot(model: AppModel) {
                 previewOpen != null -> PreviewScreen(model, previewOpen!!) { model.openPreview(null) }
                 usageOpen != null -> UsageScreen(model, usageOpen!!) { model.openUsage(null) }
                 settingsOpen -> SettingsScreen(model) { model.openSettings(false) }
-                group != null -> GroupRoot(model, group, bridges, settings, onSettings = { model.openSettings(true) }) { model.open(null) }
+                group != null -> GroupRoot(model, group, bridges, settings) { model.open(null) }
                 bridge == null -> BridgeListScreen(model, bridges, groups)
-                else -> BridgeRoot(model, model.client(bridge), model.notify(bridge), model.secrets(bridge), model.viewModelScope, settings.hidden(bridge.id), settings.layout, onSettings = { model.openSettings(true) },
+                else -> BridgeRoot(model, model.client(bridge), model.notify(bridge), model.secrets(bridge), model.viewModelScope, settings.hidden(bridge.id),
                     start = StartWhere(bridges.map { model.client(it) }, { settings.hidden(it) }, { model.open(it) })) { model.open(null) }
             }
         }
@@ -120,7 +120,7 @@ fun AppRoot(model: AppModel) {
 
 /** One bridge: its Grove page, or a pane opened from it. */
 @Composable
-private fun BridgeRoot(model: AppModel, client: BridgeClient, notify: NotifyController, secrets: SecretsController, scope: kotlinx.coroutines.CoroutineScope, hiddenGroves: Set<String>, layout: String, onSettings: () -> Unit, start: StartWhere, onBack: () -> Unit) {
+private fun BridgeRoot(model: AppModel, client: BridgeClient, notify: NotifyController, secrets: SecretsController, scope: kotlinx.coroutines.CoroutineScope, hiddenGroves: Set<String>, start: StartWhere, onBack: () -> Unit) {
     val session by client.session.collectAsState()
     val saved by client.saved.collectAsState()
     var openId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -149,7 +149,7 @@ private fun BridgeRoot(model: AppModel, client: BridgeClient, notify: NotifyCont
                 onChat = if (pane.chat) ({ terminal = false }) else null,
             ) { openId = null; terminal = false }
         }
-    } else GroveHome(client, notify, secrets, onOpenPane = { openId = it.id }, hiddenGroves = hiddenGroves, layout = layout, onSettings = onSettings, start = start, onBack = onBack, updater = model.appUpdater)
+    } else GroveHome(client, notify, secrets, onOpenPane = { openId = it.id }, hiddenGroves = hiddenGroves, model = model, start = start, onBack = onBack, updater = model.appUpdater)
 }
 
 @Composable

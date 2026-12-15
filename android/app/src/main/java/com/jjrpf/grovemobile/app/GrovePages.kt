@@ -33,21 +33,21 @@ import androidx.compose.ui.unit.sp
 // group, and a floating pill of pages. What goes where is Board.kt's; whether a worktree can be
 // removed or finished is grove's, answered after the tap.
 
-private val PAGE_TABS = mapOf(
+internal val PAGE_TABS = mapOf(
     "grove" to TabSpec("grove", "Grove", IconKind.Leaf),
     "tickets" to TabSpec("tickets", "Tickets", IconKind.Ticket),
-    "repos" to TabSpec("repos", "Repos", IconKind.Repos),
+    "usage" to TabSpec("usage", "Usage", IconKind.Usage),
+    "settings" to TabSpec("settings", "Settings", IconKind.Gear),
 )
-
-/** The pages that sit in the bottom bar for each layout option. */
-fun layoutPages(layout: String): List<String> = when (layout) { "one" -> listOf("grove"); "three" -> listOf("grove", "tickets", "repos"); else -> listOf("grove", "tickets") }
 
 /** What Start work needs to reach every bridge (#48): their connections, each one's hidden groves, and how to open a bridge's page. */
 class StartWhere(val clients: List<BridgeClient>, val hiddenOf: (String) -> Set<String>, val openBridge: (String) -> Unit)
 
 @Composable
-fun GroveHome(client: BridgeClient, notify: NotifyController, secrets: SecretsController, onOpenPane: (Pane) -> Unit, hiddenGroves: Set<String>, layout: String, onSettings: () -> Unit, start: StartWhere, onBack: () -> Unit, updater: AppUpdateController? = null) {
-    var page by rememberSaveable { mutableStateOf("grove") }
+fun GroveHome(client: BridgeClient, notify: NotifyController, secrets: SecretsController, onOpenPane: (Pane) -> Unit, hiddenGroves: Set<String>, model: AppModel, start: StartWhere, onBack: () -> Unit, updater: AppUpdateController? = null) {
+    var page by rememberSaveable { mutableStateOf(Nav.GROVE) }
+    // Settings' Repos entry opens the Repos page over Settings; Back goes back to Settings.
+    var reposOpen by rememberSaveable { mutableStateOf(false) }
     var epicOpen by remember { mutableStateOf<EpicRef?>(null) }
     var starting by remember { mutableStateOf(false) }
     var continuing by remember { mutableStateOf<Row?>(null) }
@@ -57,9 +57,9 @@ fun GroveHome(client: BridgeClient, notify: NotifyController, secrets: SecretsCo
     val session by client.session.collectAsState()
     val g = grove?.without(hiddenGroves)
     val panes = session?.panes.orEmpty()
-    val inBar = layoutPages(layout)
-    // A page the layout doesn't put in the bar is still reached from the header.
-    BackHandler(enabled = page != "grove") { page = "grove" }
+    val inBar = Nav.bridgeBar
+    BackHandler(enabled = page == Nav.SETTINGS && reposOpen) { reposOpen = false }
+    BackHandler(enabled = page != Nav.GROVE && !(page == Nav.SETTINGS && reposOpen)) { page = Nav.GROVE }
     epicOpen?.let { ref ->
         BackHandler { epicOpen = null }
         val several = (g?.groves?.size ?: 0) > 1
@@ -70,23 +70,27 @@ fun GroveHome(client: BridgeClient, notify: NotifyController, secrets: SecretsCo
     val badge = g?.let { needsYouCount(it.rows, panes) } ?: 0
     val tabs = inBar.mapNotNull { PAGE_TABS[it] }.map { if (it.key == "grove") it.copy(badge = badge) else it }
     val note = when (val c = conn) { is Conn.Offline -> "${client.bridge.name} · offline"; Conn.Connecting -> "${client.bridge.name} · connecting"; Conn.Online -> client.bridge.name }
-    val openUsage = LocalOpenUsage.current
+    // The bar is the navigation: the header keeps only Start work.
     val tools: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {
-        if (page == "grove" && "tickets" !in inBar) ToolButton("Tickets", { page = "tickets" }) { Icon(IconKind.Ticket, OnBg) }
-        if (page == "grove" && "repos" !in inBar) ToolButton("Repos", { page = "repos" }) { Icon(IconKind.Repos, OnBg) }
         ToolButton("Start work", { starting = true }) { Icon(IconKind.Plus, OnBg) }
-        ToolButton("Usage", { openUsage?.invoke(UsageFocus()) }) { Icon(IconKind.Usage, OnBg) }
-        ToolButton("Settings", onSettings) { Icon(IconKind.Gear, OnBg) }
     }
     val backdrop = rememberBackdrop()
     Box(Modifier.fillMaxSize().statusBarsPadding()) {
         Column(Modifier.fillMaxSize().backdropSource(backdrop)) {
             val title = PAGE_TABS[page]?.label ?: "Grove"
-            LargeHeader(title, note, noteBad = conn is Conn.Offline, onNote = onBack, tools = tools)
-            updater?.let { AppUpdateBanner(it) }
+            // Usage and Settings are whole pages with their own headers; the others share this one.
+            if (page == Nav.GROVE || page == Nav.TICKETS) {
+                LargeHeader(title, note, noteBad = conn is Conn.Offline, onNote = onBack, tools = tools)
+                updater?.let { AppUpdateBanner(it) }
+            }
             when (page) {
-                "tickets" -> TicketsPage(client, g) { sheet = it }
-                "repos" -> ReposPage(client, g?.groves.orEmpty())
+                Nav.TICKETS -> TicketsPage(client, g) { sheet = it }
+                Nav.USAGE -> UsageScreen(model, UsageFocus(), onBack = { page = Nav.GROVE }, embedded = true)
+                Nav.SETTINGS ->
+                    if (reposOpen) {
+                        LargeHeader("Repos", note, noteBad = conn is Conn.Offline, onNote = { reposOpen = false }) { ToolButton("Back", { reposOpen = false }) { Icon(IconKind.Back, OnBg) } }
+                        ReposPage(client, g?.groves.orEmpty())
+                    } else SettingsScreen(model, onBack = { page = Nav.GROVE }, embedded = true, onRepos = { reposOpen = true })
                 else -> BoardPage(client, notify, secrets, g, panes, onOpenPane, onSheet = { sheet = it }, onEpic = { epicOpen = it })
             }
         }

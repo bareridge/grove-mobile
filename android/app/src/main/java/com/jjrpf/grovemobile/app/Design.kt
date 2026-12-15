@@ -356,6 +356,8 @@ data class TabSpec(val key: String, val label: String, val icon: IconKind, val b
 fun FloatingTabBar(tabs: List<TabSpec>, current: String, onPick: (String) -> Unit, modifier: Modifier = Modifier, backdrop: Backdrop? = null) {
     if (tabs.size < 2) return
     val buzz = rememberBuzz()
+    // Four tabs must fit a 360 dp phone: 4 x 80 plus gaps and padding is 342.
+    val tabWidth = if (tabs.size > 3) 80.dp else 96.dp
     Row(
         modifier.navigationBarsPadding().padding(bottom = 14.dp)
             .shadow(14.dp, RoundedCornerShape(34.dp)).clip(RoundedCornerShape(34.dp)).let { if (backdrop != null) it.backdropBlur(backdrop, RoundedCornerShape(34.dp), Panel2.copy(alpha = Palette.TAB_BAR_TINT)) else it.background(Panel2) }
@@ -365,7 +367,7 @@ fun FloatingTabBar(tabs: List<TabSpec>, current: String, onPick: (String) -> Uni
         tabs.forEach { t ->
             val on = t.key == current
             Box(
-                Modifier.width(96.dp).clip(RoundedCornerShape(28.dp)).background(if (on) OnBg.copy(alpha = 0.09f) else Color.Transparent)
+                Modifier.width(tabWidth).clip(RoundedCornerShape(28.dp)).background(if (on) OnBg.copy(alpha = 0.09f) else Color.Transparent)
                     .clickable { buzz(); onPick(t.key) }.semantics { role = Role.Tab; selected = on; contentDescription = t.label + if (t.badge > 0) ", ${t.badge} need you" else "" },
                 contentAlignment = Alignment.TopCenter,
             ) {
@@ -375,7 +377,7 @@ fun FloatingTabBar(tabs: List<TabSpec>, current: String, onPick: (String) -> Uni
                 }
                 if (t.badge > 0) Text(
                     if (t.badge > 99) "99+" else t.badge.toString(), color = Pal.onBadge.color(), fontSize = 12.sp, lineHeight = 20.sp, textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(start = 40.dp, top = 3.dp).defaultMinSize(minWidth = 20.dp, minHeight = 20.dp).background(Pal.badge.color(), RoundedCornerShape(10.dp)).padding(horizontal = 6.dp),
+                    modifier = Modifier.padding(start = tabWidth / 2 - 8.dp, top = 3.dp).defaultMinSize(minWidth = 20.dp, minHeight = 20.dp).background(Pal.badge.color(), RoundedCornerShape(10.dp)).padding(horizontal = 6.dp),
                 )
             }
         }

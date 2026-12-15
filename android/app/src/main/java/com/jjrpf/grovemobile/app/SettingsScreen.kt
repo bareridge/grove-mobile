@@ -45,14 +45,24 @@ internal fun appVersion(context: Context): String = try {
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(model: AppModel, onBack: () -> Unit) {
+fun SettingsScreen(model: AppModel, embedded: Boolean = false, onRepos: (() -> Unit)? = null, onBack: () -> Unit) {
     val settings by model.settings.collectAsState()
     val bridges by model.bridges.collectAsState()
     val quiet = MaterialTheme.colorScheme.onSurfaceVariant
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
-        LargeHeader("Settings") { ToolButton("Back", onBack) { Icon(IconKind.Back, OnBg) } }
+        // In the bottom bar Settings is a page of its own: Back is the bar (and the system Back).
+        LargeHeader("Settings") { if (!embedded) ToolButton("Back", onBack) { Icon(IconKind.Back, OnBg) } }
         val pad = PaddingValues(0.dp)
-        LazyColumn(Modifier.padding(pad), contentPadding = PaddingValues(start = 22.dp, end = 22.dp, bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        LazyColumn(Modifier.padding(pad), contentPadding = PaddingValues(start = 22.dp, end = 22.dp, bottom = if (embedded) 110.dp else 32.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            // Repos sits here now that the bar is Grove, Tickets, Usage and Settings. Only where a bridge's page opened Settings.
+            onRepos?.let { open ->
+                item(key = "repos") {
+                    Column(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClickLabel = "Repos", onClick = open).padding(top = 12.dp)) {
+                        Text("Repos", style = MaterialTheme.typography.titleMedium)
+                        Text("Every repo grove knows, its rules, and adding one.", color = quiet, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
             item { Heading("Look") }
             ThemeChoice.entries.forEach { t ->
                 item(key = "theme-${t.key}") {
@@ -63,21 +73,6 @@ fun SettingsScreen(model: AppModel, onBack: () -> Unit) {
                         RadioButton(settings.theme == t, onClick = null)
                         Spacer(Modifier.size(12.dp))
                         Text(t.label)
-                    }
-                }
-            }
-
-            item { Heading("Pages") }
-            item { Text("Which pages sit in the bar at the bottom. The others are one tap away in the header.", color = quiet, style = MaterialTheme.typography.bodySmall) }
-            listOf("one" to "Grove only", "two" to "Grove and Tickets", "three" to "Grove, Tickets and Repos").forEach { (key, label) ->
-                item(key = "layout-$key") {
-                    Row(
-                        Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(settings.layout == key, role = Role.RadioButton) { model.updateSettings { it.copy(layout = key) } },
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        RadioButton(settings.layout == key, onClick = null)
-                        Spacer(Modifier.size(12.dp))
-                        Text(label)
                     }
                 }
             }

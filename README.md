@@ -225,7 +225,7 @@ The phone mirrors `grove tui`. **Grove** lists every worktree with its agent, ti
 
 **Epics.** An epic's integration branch has a chip with the epic's key, and the worktrees cut from it sit indented under it. The chip opens the epic page, read from `grove epic <EPIC> --json`: the branch against main, the integration PR, each step with its status, agent, PR and what it waits on, and the next step to start. From there a step is started, its PR merged into the branch, or marked done, and a step is added by its summary, each through `grove epic` after a confirmation. When grove refuses something it would do with `--anyway`, its refusal shows first, then the offer to go ahead anyway.
 
-Layouts: Settings → Layout picks One page (Tickets and Repos from the header and Settings), Grove + Tickets (default) or all three in the bottom bar. `?layout=one|two|three` sets it for a visit.
+**The native app's bottom bar** is its only navigation: **Grove · Tickets · Usage · Settings**, for everyone, with the needs-you badge on Grove. The header of the Grove and Tickets pages keeps only **+** (start work) and the bridge's name and connection. **Repos** is in Settings, as the first entry (**Settings → Repos**). Back from Usage, Settings or Tickets goes to Grove. There is no layout setting any more: an older build's saved choice is read and ignored. The web app keeps its own `?layout=one|two|three` for a visit.
 
 Jira needs `JIRA_SITE`, `JIRA_EMAIL` and `JIRA_API_TOKEN` in the bridge's environment. GitHub uses `gh`.
 
@@ -333,7 +333,7 @@ A **linked group** (#61) is a name for two or more of the phone's bridges (*Home
 - **One machine at a time.** A view that spans more than one bridge (a group, or All groves with several bridges) has a chip for each machine under the filters, with its state (`Lab · offline`). A chip narrows the page to that machine; **All machines** shows them all again.
 - **Machines that are down** stay in the group: their chip and a note at the top say so, their rows and panes go until they're back, and the rest stays fully usable.
 - **Start work** from a group lists the group's groves first. With a machine chip picked, or a group that has only one grove, it starts in that grove; otherwise you choose, because the same repo can be on two machines. **Clean up** removes finished worktrees only on the machines in view.
-- **The native app's group page** is the Grove page. Tickets and Repos stay on each bridge's own page for now.
+- **The native app's group page** is the Grove page, with a bar of Grove · Usage · Settings. Tickets and Repos stay on each bridge's own page for now.
 
 ### Machine squares, agent names and pins (native app)
 
@@ -467,7 +467,7 @@ Not in a linked group's page yet: open the bridge itself. The messages are in [t
 
 ### Usage across machines (native app)
 
-The **Usage** button in the header of the home screens (beside Settings) shows what the agents on every bridge in the list used: the estimated cost, tokens, cache hit rate and responses, today and over **Today**, **7 days** or **30 days**, then **By machine**, **By day**, one card per provider (**Claude**, **OpenCode**, …: its total, its models, and for Claude the plan limits, the 5-hour, weekly and spend windows as bars with when each resets), **By repo** and **By worktree**. Tap a worktree there, or **Usage: tokens and cost** on a worktree's sheet, for that worktree alone, on each machine that ran it.
+The **Usage** tab in the bottom bar shows what the agents on every bridge in the list used: the estimated cost, tokens, cache hit rate and responses, today and over **Today**, **7 days** or **30 days**, then **By machine**, **By day**, one card per provider (**Claude**, **OpenCode**, …: its total, its models, and for Claude the plan limits, the 5-hour, weekly and spend windows as bars with when each resets), **By repo** and **By worktree**. Tap a worktree there, or **Usage: tokens and cost** on a worktree's sheet, for that worktree alone, on each machine that ran it.
 
 Each bridge answers for its own machine (`usage.summary`, in grove-bridge's [bridge protocol](https://github.com/bareridge/grove/blob/v1.2.0-edge.13/docs/bridge-protocol.md#usage)) and the app adds the answers up: counts and costs are summed, rows with the same name (a day, agent, model, repo or `<repo>/<folder>`) are one row, and the cache hit rate is worked out from the sums. Plan limits belong to an account, so two machines signed in to the same one (the same windows) show one set of bars naming both. A machine that is offline, too old to report usage (it needs a grove-bridge with `usage.summary`, from the Canopy branch on) or whose read failed is listed under By machine with why, and isn't counted. Costs are estimates at the API's list prices, never a bill: a subscription isn't billed per token. Only agents that record token counts are counted (Claude Code, OpenCode; not agy), each machine lists its 50 busiest worktrees, and plan limits appear once Claude Code's status line has run on that machine (`bun scripts/install-statusline.ts` there, once).
 

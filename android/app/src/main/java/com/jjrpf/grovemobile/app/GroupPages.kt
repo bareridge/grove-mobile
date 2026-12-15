@@ -16,6 +16,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.dp
@@ -31,7 +32,7 @@ import androidx.lifecycle.viewModelScope
 private data class OpenPane(val bridge: String, val pane: String)
 
 @Composable
-fun GroupRoot(model: AppModel, group: LinkedGroup, bridges: List<Bridge>, settings: Settings, onSettings: () -> Unit, onBack: () -> Unit) {
+fun GroupRoot(model: AppModel, group: LinkedGroup, bridges: List<Bridge>, settings: Settings, onBack: () -> Unit) {
     val memberBridges = group.members.mapNotNull { id -> bridges.firstOrNull { it.id == id } }
     val clients = memberBridges.map { model.client(it) }
     // The bridge as saved now (a client keeps the one it was made with, before a rename or a new square).
@@ -70,11 +71,13 @@ fun GroupRoot(model: AppModel, group: LinkedGroup, bridges: List<Bridge>, settin
         return
     }
     val start = StartWhere(bridges.map { model.client(it) }, { settings.hidden(it) }) { id -> if (id !in group.members) model.open(id) }
-    GroupHome(group, clients, members, bridges, start, onOpenPane = { b, p -> openBridge = b.id; openPane = p.id; terminal = false }, onSettings = onSettings, onBack = onBack)
+    GroupHome(group, clients, members, bridges, start, onOpenPane = { b, p -> openBridge = b.id; openPane = p.id; terminal = false }, model = model, onBack = onBack)
 }
 
 @Composable
-private fun GroupHome(group: LinkedGroup, clients: List<BridgeClient>, members: List<Member>, bridges: List<Bridge>, start: StartWhere, onOpenPane: (Bridge, Pane) -> Unit, onSettings: () -> Unit, onBack: () -> Unit) {
+private fun GroupHome(group: LinkedGroup, clients: List<BridgeClient>, members: List<Member>, bridges: List<Bridge>, start: StartWhere, onOpenPane: (Bridge, Pane) -> Unit, model: AppModel, onBack: () -> Unit) {
+    var page by rememberSaveable { mutableStateOf(Nav.GROVE) }
+    BackHandler(enabled = page != Nav.GROVE) { page = Nav.GROVE }
     var machine by rememberSaveable { mutableStateOf("") }
     var query by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableStateOf("all") }
@@ -108,19 +111,24 @@ private fun GroupHome(group: LinkedGroup, clients: List<BridgeClient>, members: 
     val looseTerms = if (all && query.isNotBlank()) loose.filter { it.item.agent.isEmpty() } else emptyList()
     val recent = GroupBoard.notices(shown)
     val health = GroupBoard.health(members)
-    val openUsage = LocalOpenUsage.current
+    // The bar is the navigation: the header keeps only Start work.
     val tools: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {
         ToolButton("Start work", { starting = true }) { Icon(IconKind.Plus, OnBg) }
-        ToolButton("Usage", { openUsage?.invoke(UsageFocus()) }) { Icon(IconKind.Usage, OnBg) }
-        ToolButton("Settings", onSettings) { Icon(IconKind.Gear, OnBg) }
     }
+    val needs = members.sumOf { m -> m.grove?.let { needsYouCount(it.rows, m.panes) } ?: 0 }
+    val tabs = Nav.groupBar.mapNotNull { PAGE_TABS[it] }.map { if (it.key == Nav.GROVE) it.copy(badge = needs) else it }
+    val backdrop = rememberBackdrop()
     Box(Modifier.fillMaxSize().statusBarsPadding()) {
-        Column(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().backdropSource(backdrop)) {
+          when (page) {
+            Nav.USAGE -> UsageScreen(model, UsageFocus(), onBack = { page = Nav.GROVE }, embedded = true)
+            Nav.SETTINGS -> SettingsScreen(model, onBack = { page = Nav.GROVE }, embedded = true)
+            else -> {
             LargeHeader(group.name, health.ifEmpty { "${members.size} machines" }, noteBad = health.isNotEmpty(), onNote = onBack, tools = tools)
             FilterRow(listOf("" to "All machines") + members.map { it.bridge.id to GroupBoard.machineLabel(it) }, machine, marks = machineMarks) { machine = it }
             SearchBox(query, { query = it }, "Search worktrees…")
             FilterRow(BOARD_FILTERS, filter) { filter = it }
-            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 40.dp)) {
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 110.dp)) {
                 // What each machine's last action is doing, from this phone.
                 shown.forEach { m -> item(key = "run-${m.bridge.id}") { RunBanner(clientOf(m.bridge)) } }
                 GroupBoard.downNotes(shown).forEach { n -> item { Note(n, bad = true) } }
@@ -169,7 +177,10 @@ private fun GroupHome(group: LinkedGroup, clients: List<BridgeClient>, members: 
                 }
                 if (recent.isNotEmpty()) { item { GroupHeader("Just now") }; item { RecentNotices(recent.map { it.item }) } }
             }
+            }
+          }
         }
+        FloatingTabBar(tabs, page, { page = it }, Modifier.align(Alignment.BottomCenter), backdrop)
     }
     sheet?.let { s ->
         val info = groveOf(s.bridge, s.item.grove)

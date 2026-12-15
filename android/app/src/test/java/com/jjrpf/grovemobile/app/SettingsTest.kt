@@ -7,7 +7,7 @@ import org.junit.Test
 
 class SettingsTest {
     @Test fun `settings survive being saved and read`() {
-        val s = Settings(ThemeChoice.Light, mapOf("b1" to setOf("g2")), Settings.NOTICE_KINDS.associateWith { it != "finished" }, quiet = true, layout = "three", haptics = "off")
+        val s = Settings(ThemeChoice.Light, mapOf("b1" to setOf("g2")), Settings.NOTICE_KINDS.associateWith { it != "finished" }, quiet = true, haptics = "off")
         assertEquals(s, Settings.decode(s.encode()))
     }
 
@@ -20,6 +20,24 @@ class SettingsTest {
         assertEquals("medium", Settings.decode("""{"haptics":true}""").haptics)
         assertEquals("strong", Settings.decode("""{"haptics":"strong"}""").haptics)
         assertEquals(Settings(), Settings.decode("""{"layout":"seven","haptics":"maybe"}"""))
+    }
+
+    @Test fun `a layout saved by an older build is read past and ignored`() {
+        // The bar is the same for everyone now; every other value in the same record still counts.
+        for (old in listOf("one", "two", "three", "seven", "")) {
+            val s = Settings.decode("""{"layout":"$old","theme":"dark","haptics":"strong","quiet":true,"kinds":{"pr":false},"hidden":{"b1":["g2"]},"ongoing":true}""")
+            assertEquals(ThemeChoice.Dark, s.theme)
+            assertEquals("strong", s.haptics)
+            assertTrue(s.quiet)
+            assertTrue(s.ongoing)
+            assertFalse(s.notifyKinds.getValue("pr"))
+            assertEquals(setOf("g2"), s.hidden("b1"))
+        }
+        // A number or null where the text was is just as harmless.
+        assertEquals(Settings(), Settings.decode("""{"layout":3}"""))
+        assertEquals(Settings(), Settings.decode("""{"layout":null}"""))
+        // And it is not written back.
+        assertFalse(Settings().encode().contains("layout"))
     }
 
     @Test fun `hiding and showing a grove is per bridge, and the last one shown drops the entry`() {
