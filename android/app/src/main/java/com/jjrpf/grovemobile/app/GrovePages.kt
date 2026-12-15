@@ -70,10 +70,12 @@ fun GroveHome(client: BridgeClient, notify: NotifyController, secrets: SecretsCo
     val badge = g?.let { needsYouCount(it.rows, panes) } ?: 0
     val tabs = inBar.mapNotNull { PAGE_TABS[it] }.map { if (it.key == "grove") it.copy(badge = badge) else it }
     val note = when (val c = conn) { is Conn.Offline -> "${client.bridge.name} · offline"; Conn.Connecting -> "${client.bridge.name} · connecting"; Conn.Online -> client.bridge.name }
+    val openUsage = LocalOpenUsage.current
     val tools: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {
         if (page == "grove" && "tickets" !in inBar) ToolButton("Tickets", { page = "tickets" }) { Icon(IconKind.Ticket, OnBg) }
         if (page == "grove" && "repos" !in inBar) ToolButton("Repos", { page = "repos" }) { Icon(IconKind.Repos, OnBg) }
         ToolButton("Start work", { starting = true }) { Icon(IconKind.Plus, OnBg) }
+        ToolButton("Usage", { openUsage?.invoke(UsageFocus()) }) { Icon(IconKind.Usage, OnBg) }
         ToolButton("Settings", onSettings) { Icon(IconKind.Gear, OnBg) }
     }
     val backdrop = rememberBackdrop()
