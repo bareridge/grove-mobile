@@ -119,7 +119,7 @@ fun RowSheet(client: BridgeClient, r: Row, panes: List<Pane>, groveName: String?
     }
     confirm?.let { a ->
         when (a.kind) {
-            RowActionKind.Nudge -> TextPrompt("Nudge on #${r.nudge?.number}", r.nudge?.let(::nudgeDraft).orEmpty(), "Post comment", "Posts this as a comment on the PR, which notifies the reviewers.", onDone = { run(a, it) }, onClose = { confirm = null })
+            RowActionKind.Nudge -> TextPrompt("Nudge on #${r.nudge?.number}", r.nudge?.let(::nudgeDraft).orEmpty(), "Post comment", r.nudge?.let(::nudgeNotice).orEmpty(), onDone = { run(a, it) }, onClose = { confirm = null })
             else -> ConfirmDialog(
                 if (a.kind == RowActionKind.Finish) "Finish ${r.folder}?" else "Remove ${r.folder}?",
                 if (a.kind == RowActionKind.Finish) "Types /finish-ticket into its agent: it rebases, pushes and opens the PR." else "grove refuses unless it is merged and clean, and never forces.",
@@ -153,7 +153,7 @@ fun RowSheet(client: BridgeClient, r: Row, panes: List<Pane>, groveName: String?
             // Its tokens, cache hits and estimated cost, on every machine that ran it.
             openUsage?.let { open -> add(Triple("Usage: tokens and cost", false) { onClose(); open(UsageFocus(Usage.worktreeOf(r.repo, r.folder), r.folder)) }) }
             // Its dev servers, and the page of one in the app: the bridge says which ports there are and whether it can show them.
-            if (r.kind != "review") openPreview?.let { open -> add(Triple("Servers: preview a dev server", false) { onClose(); open(PreviewFocus(client.bridge.id, r.grove, r.repo, r.folder)) }) }
+            if (r.kind != "review") openPreview?.let { open -> add(Triple("Serve\nPreview a dev server in the app", false) { onClose(); open(PreviewFocus(client.bridge.id, r.grove, r.repo, r.folder)) }) }
             // Only where the row's grove says it has handoff (#48); grove checks the rest after the tap.
             if (handoffOn) add(Triple("Continue on another machine…", false, onContinue))
             // Its agent pinned to the top of the Grove page, like any other agent.

@@ -50,7 +50,7 @@ private const val WORKTREES_SHOWN = 12
  * for its own machine (`usage.summary`); the page adds them up ([Usage.merge]).
  */
 @Composable
-fun UsageScreen(model: AppModel, focus: UsageFocus, onBack: () -> Unit) {
+fun UsageScreen(model: AppModel, focus: UsageFocus, embedded: Boolean = false, onBack: () -> Unit) {
     // A worktree tapped on the page opens over it; Back goes back to the page, then out.
     var picked by rememberSaveable { mutableStateOf<String?>(null) }
     val worktree = picked ?: focus.worktree
@@ -73,9 +73,10 @@ fun UsageScreen(model: AppModel, focus: UsageFocus, onBack: () -> Unit) {
     val totals = Usage.merge(machines)
 
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
-        LargeHeader(title ?: "Usage", note = if (worktree != null) "Usage" else null) { ToolButton("Back", back) { Icon(IconKind.Back, OnBg) } }
+        // In the bottom bar the page has no Back of its own, except out of a worktree opened on it.
+        LargeHeader(title ?: "Usage", note = if (worktree != null) "Usage" else null) { if (!embedded || picked != null) ToolButton("Back", back) { Icon(IconKind.Back, OnBg) } }
         FilterRow(Usage.WINDOWS.map { (d, label) -> d.toString() to label }, days.toString()) { days = it.toInt() }
-        LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = if (embedded) 110.dp else 32.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             if (bridges.isEmpty()) {
                 item { EmptyNote("Add a bridge first: each machine reports its own usage.") }
                 return@LazyColumn
