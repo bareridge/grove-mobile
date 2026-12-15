@@ -88,7 +88,7 @@ fun ChatScreen(client: BridgeClient, pane: Pane, onTerminal: () -> Unit, draft: 
     val notice by chat.notice.collectAsState()
     val commands by chat.commands.collectAsState()
     val extensions by client.extensions.collectAsState()
-    val visuals = remember(client, pane.id, extensions) { VisualsEnv(client.visuals, pane.id, extensions?.contains(Visuals.EXTENSION) == true) }
+    val visuals = remember(client, pane.id, extensions) { VisualsEnv(client.visuals, pane.id, Visuals.servesFiles(extensions)) }
     val working = pane.status == "working"
     val blocked = pane.status == "blocked"
     var text by rememberSaveable { mutableStateOf("") }

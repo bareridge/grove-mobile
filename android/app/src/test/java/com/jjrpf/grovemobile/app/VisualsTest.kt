@@ -3,6 +3,7 @@ package com.jjrpf.grovemobile.app
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -28,6 +29,23 @@ class VisualsTest {
         val r = Visuals.refs(assistant("![plot]($png)\n\n![x](https://example.com/a.png)"), canFetch = true)
         assertEquals(listOf(VisualKind.Image), r.map { it.kind })
         assertEquals(png, r[0].inline)
+    }
+
+    @Test fun `a data picture written as plain text shows inline too`() {
+        val r = Visuals.refs(assistant("Here is the picture:\n\n$png\n\nand again inline $png."), canFetch = false)
+        assertEquals(listOf(VisualKind.Image), r.map { it.kind })
+        assertEquals(png, r[0].inline)
+        assertNotNull(Visuals.decodeDataImage(r[0].inline))
+        // A web address with data: in it is not a picture.
+        assertTrue(Visuals.refs(assistant("see https://example.com/?u=data:image/png;base64,AAAA"), canFetch = false).isEmpty())
+    }
+
+    @Test fun `the mobile extension serves files, and a bridge that hasn't said doesn't`() {
+        assertTrue(Visuals.servesFiles(setOf("mobile", "diff")))
+        assertFalse(Visuals.servesFiles(null))
+        assertTrue(Visuals.servesFiles(listOf("files")))
+        assertFalse(Visuals.servesFiles(emptyList()))
+        assertFalse(Visuals.servesFiles(listOf("diff", "share")))
     }
 
     @Test fun `a file path is a visual only when the bridge serves files`() {
