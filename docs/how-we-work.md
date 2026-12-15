@@ -204,6 +204,15 @@ The other way, not taken: keep the bridge's WebSocket open from a foreground ser
 - **The bridge keeps typing in order.** Each herdr request has its own socket, so two messages sent at once could land either way round; a connection's `send`, `keys` and `choose` now run one after another (the protocol says so). Direct typing needs a bridge with this.
 - **Not run on a device:** the input logic is JVM-tested; the screen is compiled only.
 
+## Reviewing a turn's changes (#5)
+
+**Built:** a **Changes** button in a pane's header opens a sheet with the agent's diff, per turn or against the branch, and line comments sent back to the agent. Decisions made along the way:
+- **The bridge computes the diff, the app draws it.** Which files changed, against what, and what is too big or generated to send is the bridge's call (`diff.get` / `diff`, grove#17); `web/diff.js` only parses the unified diff it is given and numbers its lines. We don't run `git` or guess a baseline on the phone.
+- **Shown only where the bridge says it can.** The button needs `mobile` in `bridge.extensions` and a pane with an agent; an older bridge, which would answer `unknown message diff.get`, never sees it. The code that talks to it lives in `diff.js` rather than `app.js`, so the web client's protocol test, which checks every message `app.js` sends against the pinned schema, isn't bent for a message the pin doesn't have yet. `test/diff.test.ts` validates the fake's answers against the pinned schema as soon as the pin has them.
+- **Comments are one message, not a new protocol.** The bridge has no comment message: the phone types them into the agent like any prompt, each with `path:line`, the code line and the comment. Nothing goes without a tap, and unsent comments aren't kept (they point at a diff that moves as the agent works).
+- **Built against a fake.** `test/diff-fixture.ts` has made-up answers in the shape grove#17 proposes and a fake extension that serves them, which the e2e run uses. The pin bump comes once the bridge release exists.
+- **Not done:** the native Compose app has no Changes screen; comments don't survive closing the sheet; the sheet doesn't refresh on its own while the agent works (Refresh does).
+
 ## The native app's actions (#30)
 
 **Built:** the native app's Grove page acts through `grove.do`, the same actions the web app sends, and shows `grove.result` as grove printed it. Decisions made along the way:

@@ -19,6 +19,8 @@
   let mode = "term"; // "chat" or "term"
   const Chat = window.GMChat;
   const Epic = window.GMEpic;
+  const Diff = window.GMDiff;
+  let diffView = null; // the open Changes sheet's {answer(m)}
   let term = null;
   let fontSize = Number(localStorageGet("gm.font")) || 0; // 0 = fit to width
   let lastSize = { cols: 80, rows: 24 };
@@ -76,6 +78,11 @@
   }
 
   function onMessage(m) {
+    // An extension's answer (the bridge's `mobile` extension), kept out of the core switch below.
+    if (m.t === "diff") {
+      if (diffView) diffView.answer(m);
+      return;
+    }
     switch (m.t) {
       case "session":
         noteVersion(m.version);
@@ -1970,6 +1977,8 @@
     pill.textContent = p.agent ? p.status : "";
     pill.className = `pill ${p.status}`;
     pill.hidden = !p.agent;
+    // Only where the bridge lists the extension that serves it; an older bridge never sees the button.
+    $("diff-btn").hidden = !p.agent || !Diff.supported(bridges && bridges.infoOf(current));
   }
 
   function openPane(id) {
@@ -2231,6 +2240,7 @@
     $("strip").hidden = !show;
     if (!show) return;
     $("usage-btn").hidden = agy; // agy exposes no token counts
+
     if (agy) {
       $("model-name").textContent = agyInfo ? `${agyInfo.model.replace(/^Gemini\s*\d*\s*/i, "")} · ${agyInfo.effort}` : "Model";
       return;
@@ -2425,6 +2435,22 @@
   $("tix").onclick = () => setTab("tickets");
   $("page-back").onclick = () => setTab("grove");
   $("model-chip").onclick = modelSheet;
+  $("diff-btn").onclick = () => {
+    const pane = current;
+    openSheet(
+      (card) => {
+        diffView = Diff.open(card, pane, {
+          el,
+          send,
+          sendText: (text) => send({ t: "send", id: reqId++, pane, text, submit: true, clear: true }),
+          toast,
+        });
+      },
+      () => {
+        diffView = null;
+      },
+    );
+  };
   $("usage-btn").onclick = usageSheet;
   $("attach").onclick = () => $("file").click();
   $("file").addEventListener("change", (e) => {

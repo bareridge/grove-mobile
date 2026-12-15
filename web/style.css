@@ -90,6 +90,7 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round
 .pane-name { font-size: 17px; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pane-sub { font-size: 12.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pill { flex: none; min-width: 42px; text-align: center; font-size: 12.5px; font-weight: 600; padding: 5px 10px; border-radius: 12px; background: var(--panel2); color: var(--muted); text-transform: capitalize; }
+.diff-open { color: var(--accent); }
 .pill.blocked { background: rgba(240, 179, 90, .16); color: var(--blocked); }
 .pill.working, .pill.done { background: rgba(126, 164, 245, .16); color: var(--accent); }
 
@@ -349,3 +350,36 @@ a.btn { text-decoration: none; display: inline-flex; align-items: center; justif
 .menu-item .grove-dot { display: inline-block; margin-right: 8px; }
 .notify h3 { margin: 18px 0 2px; font-size: 15px; }
 .notify .btn { margin-top: 8px; }
+
+/* The Changes sheet: a turn's or a branch's diff, with line comments. */
+.diff-bar { display: flex; gap: 8px; align-items: center; margin: 8px 0; }
+.diff-seg, .diff-refresh { height: 34px; padding: 0 14px; border-radius: 17px; background: var(--panel2); font-size: 14px; font-weight: 600; color: var(--muted); }
+.diff-seg.on { color: var(--text); box-shadow: inset 0 0 0 1px var(--accent); }
+.diff-refresh { margin-left: auto; }
+.diff-body { max-height: 60vh; overflow: auto; -webkit-overflow-scrolling: touch; }
+.diff-sum { color: var(--muted); font-size: 13px; margin: 4px 0 8px; }
+.diff-note { color: var(--muted); font-size: 13px; padding: 8px 2px; }
+.diff-file { border: 1px solid var(--line); border-radius: 10px; margin-bottom: 8px; overflow: hidden; }
+.diff-file-head { display: flex; align-items: center; gap: 8px; width: 100%; padding: 10px 12px; text-align: left; background: var(--panel); }
+.diff-name { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 14px; font-weight: 600; }
+.diff-tag { font-size: 11px; text-transform: uppercase; color: var(--muted); }
+.diff-tag.added { color: var(--ok); }
+.diff-tag.deleted { color: var(--bad); }
+.diff-stats { font-size: 12px; color: var(--muted); white-space: nowrap; }
+.diff-lines { overflow-x: auto; font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; }
+.diff-row { min-width: max-content; }
+.diff-row.hunk { padding: 4px 12px; background: var(--panel2); color: var(--muted); }
+.diff-row.note { padding: 2px 12px; color: var(--muted); }
+.diff-line { display: flex; gap: 6px; width: 100%; min-width: max-content; padding: 1px 8px; text-align: left; font: inherit; }
+.diff-no { flex: none; width: 3.2em; text-align: right; color: var(--muted); }
+.diff-sign { flex: none; width: 1em; }
+.diff-code { white-space: pre; }
+.diff-row.add .diff-line { background: rgba(143, 209, 138, .13); }
+.diff-row.del .diff-line { background: rgba(240, 112, 127, .13); }
+.diff-comment { display: flex; gap: 8px; margin: 2px 8px 4px 52px; padding: 6px 10px; border-radius: 8px; background: var(--panel2); font: 13px/1.35 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+.diff-comment span { flex: 1; overflow-wrap: anywhere; }
+.diff-x { color: var(--muted); font-size: 12px; }
+.diff-form { display: flex; gap: 8px; margin: 4px 8px 6px; }
+.diff-input { flex: 1; min-width: 0; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--text); font: 14px/1.35 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; resize: none; }
+.diff-add { padding: 0 14px; border-radius: 8px; background: var(--accent); color: #0e0f11; font-weight: 600; }
+.diff-send { width: 100%; height: 42px; margin-top: 10px; border-radius: 21px; background: var(--accent); color: #0e0f11; font-weight: 600; }
