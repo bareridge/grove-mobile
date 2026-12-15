@@ -124,9 +124,9 @@ private fun GroupHome(group: LinkedGroup, clients: List<BridgeClient>, members: 
     val looseTerms = if (all && query.isNotBlank()) loose.filter { it.item.agent.isEmpty() } else emptyList()
     val recent = GroupBoard.notices(shown)
     val health = GroupBoard.health(members)
-    // The bar is the navigation: the header keeps only Start work.
+    // The bar has the pages and New; the header keeps only the cog for Settings.
     val tools: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {
-        ToolButton("Start work", { starting = true }) { Icon(IconKind.Plus, OnBg) }
+        ToolButton("Settings", { page = Nav.SETTINGS }) { Icon(IconKind.Gear, OnBg) }
     }
     val needs = members.sumOf { m -> m.grove?.let { needsYouCount(it.rows, m.panes) } ?: 0 }
     val tabs = Nav.groupBar.mapNotNull { PAGE_TABS[it] }.map { if (it.key == Nav.GROVE) it.copy(badge = needs) else it }
@@ -135,7 +135,7 @@ private fun GroupHome(group: LinkedGroup, clients: List<BridgeClient>, members: 
         Column(Modifier.fillMaxSize().backdropSource(backdrop)) {
           when (page) {
             Nav.USAGE -> UsageScreen(model, UsageFocus(), onBack = { page = Nav.GROVE }, embedded = true)
-            Nav.SETTINGS -> SettingsScreen(model, onBack = { page = Nav.GROVE }, embedded = true)
+            Nav.SETTINGS -> SettingsScreen(model, onBack = { page = Nav.GROVE }, embedded = true, backButton = true)
             else -> {
             LargeHeader(group.name, health.ifEmpty { "${members.size} machines" }, noteBad = health.isNotEmpty(), onNote = onBack, tools = tools)
             FilterRow(listOf("" to "All machines") + members.map { it.bridge.id to GroupBoard.machineLabel(it) }, machine, marks = machineMarks) { machine = it }
@@ -193,7 +193,7 @@ private fun GroupHome(group: LinkedGroup, clients: List<BridgeClient>, members: 
             }
           }
         }
-        FloatingTabBar(tabs, page, { page = it }, Modifier.align(Alignment.BottomCenter), backdrop)
+        FloatingTabBar(tabs, page, { if (it == Nav.NEW) starting = true else page = it }, Modifier.align(Alignment.BottomCenter), backdrop)
     }
     sheet?.let { s ->
         val info = groveOf(s.bridge, s.item.grove)

@@ -94,7 +94,14 @@ private class VaultFakeSigner : SecretSigner {
     override val why = ""
     val signed = ArrayList<String>()
     var cancel = false
+    /** Each is one prompt on a real phone. */
+    var approvals = 0
     override fun publicKey(): ByteArray? = ByteArray(32) { it.toByte() }
+    override suspend fun approveVault(): OneSignature {
+        if (cancel) throw SignerError("Cancelled: nothing was approved.")
+        approvals++
+        return OneSignature { signed += it; "sig".toByteArray() }
+    }
     override suspend fun sign(text: String): ByteArray {
         if (cancel) throw SignerError("Cancelled: nothing was approved.")
         signed += text
@@ -301,6 +308,28 @@ class VaultTest {
         assertFalse(unseal.toString().contains("s3cret-fake-value"))
         assertFalse(unseal.toString().contains(FAKE_UNSEAL_KEY))
         assertEquals(1, holder.opens)
+        // One prompt: the approval comes first and its fingerprint opens the key.
+        assertEquals(1, signer.approvals)
+    }
+
+    @Test fun `every vault request asks for one approval, before the key is opened`() = runBlocking {
+        withKey()
+        bridge.names = mutableListOf("A")
+        val v = ready()
+        val order = ArrayList<String>()
+        val s = object : SecretSigner by signer {
+            override suspend fun approveVault(): OneSignature = signer.approveVault().also { order += "approve" }
+        }
+        val h = object : VaultKeyHolder by holder {
+            override suspend fun open(): ByteArray = holder.open().also { order += "open" }
+        }
+        val c = VaultController("b1", bridge, s, h, mem, now = { bridge.clock }).also { it.refresh() }
+        c.store("B", "v")
+        c.loadNames()
+        c.forget("B")
+        assertEquals(List(3) { listOf("approve", "open") }.flatten(), order)
+        assertEquals(3, signer.signed.size)
+        assertNotNull(v)
     }
 
     @Test fun `remembering refuses a bad name, an empty value, a missing key or an unpaired phone before anything is asked`() = runBlocking {
@@ -405,6 +434,7 @@ class VaultTest {
         assertEquals(listOf("API_TOKEN"), bridge.names)
         assertEquals(2, holder.opens)
         assertEquals(2, signer.signed.size)
+        assertEquals(2, signer.approvals)
     }
 
     @Test fun `remembering adds the name to a list already shown`() = runBlocking {
