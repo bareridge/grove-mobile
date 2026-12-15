@@ -26,6 +26,10 @@ private class FakeVaultBridge : Link {
     var installed = true
     var setup = true
     var noVault = false
+    var together = false
+    var noProvided = false
+    /** What the bridge handed its asker in the last together-unseal. */
+    var provided: JSONObject? = null
     var denyUnseal: String? = null
     var names = mutableListOf("API_TOKEN")
     /** What the bridge opened in the last unseal: what the phone sealed to it. */
@@ -56,7 +60,7 @@ private class FakeVaultBridge : Link {
         sent += type to fields
         if (noVault) throw BridgeError("unknown message vault.status")
         return when (type) {
-            "vault.status" -> Msg.VaultStatus(1, installed, setup)
+            "vault.status" -> Msg.VaultStatus(1, installed, setup, together)
             "vault.request" -> Msg.VaultRequested(2, newRequest(fields.getString("op"), fields.optString("name", "")))
             "vault.unseal" -> unseal(fields)
             else -> throw BridgeError("unknown message $type")
@@ -76,11 +80,14 @@ private class FakeVaultBridge : Link {
         openedKey = key?.let { openVault(it, sk, pk, r.id, r.nonce)?.toString(Charsets.UTF_8) }
         openedValue = value?.let { openVault(it, sk, pk, r.id, r.nonce)?.toString(Charsets.UTF_8) }
         if (key != null && openedKey == null) throw BridgeError("The key couldn't be opened.")
+        val input = f.optJSONObject("input")
+        if (input != null && !together) throw BridgeError("unknown field input")
+        if (input != null) provided = input
         if (wrongKey) return Msg.VaultResult(3, r.id, r.op, false, "", emptyList(), "", "The vault wouldn't unseal with that key.")
         return when (r.op) {
             "setup" -> Msg.VaultResult(3, r.id, r.op, true, "", emptyList(), b64e.encodeToString(sealVault(FAKE_UNSEAL_KEY.toByteArray(), b64d.decode(recipient), r.id, r.nonce)), "")
             "list" -> Msg.VaultResult(3, r.id, r.op, true, "", names.toList(), "", "")
-            "store" -> { names.add(r.name); Msg.VaultResult(3, r.id, r.op, true, r.name, emptyList(), "", "") }
+            "store" -> { names.add(r.name); Msg.VaultResult(3, r.id, r.op, true, r.name, emptyList(), "", "", provided = input != null && !noProvided) }
             "forget" -> { names.remove(r.name); Msg.VaultResult(3, r.id, r.op, true, r.name, emptyList(), "", "") }
             else -> Msg.VaultResult(3, r.id, r.op, true, r.name, emptyList(), "", "")
         }
@@ -490,6 +497,87 @@ class VaultTest {
         assertTrue(order.indexOf("vault.unseal") < order.indexOf("secrets.provide"))
         assertEquals("sent", c.ui.value.history.single().outcome)
         assertEquals("sent, sealed to the agent, and remembered in the vault", secretOutcomeWords(c.ui.value.history.single()))
+    }
+
+    // ---- one fingerprint to remember and send ----
+
+    @Test fun `the together text is the bridge's, built from the vault text and the input text`() {
+        val vaultPart = "grove-vault-v1\nr1\nstore\nAPI_TOKEN\nn1\n2000000\nAAA8-FFF7-03B5-0B22\nKH\nVH\n"
+        val inputPart = "grove-input-v1\nin1\nAPI_TOKEN\nn1\n2000000\nAAA8-FFF7-03B5-0B22\nCH"
+        assertEquals("grove-together-v1", TOGETHER_VERSION)
+        assertEquals("grove-together-v1\n$vaultPart\n$inputPart", togetherText(vaultPart, inputPart))
+    }
+
+    @Test fun `the bridge's together and provided are read, and are false when it doesn't say`() {
+        assertEquals(Msg.VaultStatus(20, true, true, true), parseMessage("""{"t":"vault.status","id":20,"installed":true,"setup":true,"together":true}"""))
+        assertFalse((parseMessage("""{"t":"vault.status","id":20,"installed":true,"setup":true}""") as Msg.VaultStatus).together)
+        assertTrue((parseMessage("""{"t":"vault.result","id":22,"request":"r1","op":"store","ok":true,"name":"A","provided":true}""") as Msg.VaultResult).provided)
+        assertFalse((parseMessage("""{"t":"vault.result","id":22,"request":"r1","op":"store","ok":true,"name":"A"}""") as Msg.VaultResult).provided)
+    }
+
+    @Test fun `with together, remembering and sending asks once and sends one vault unseal that carries the input`() = runBlocking {
+        withKey()
+        bridge.together = true
+        val c = secrets(ready())
+        val r = input()
+        c.onPending(listOf(r))
+        assertTrue(c.vaultUi.value.together)
+        assertTrue(c.provide(r, "s3cret-fake-value", remember = true))
+        assertEquals(1, signer.approvals)
+        assertEquals(1, signer.signed.size)
+        assertEquals(0, bridge.sent.count { it.first == "secrets.provide" })
+        val unseal = bridge.sent.single { it.first == "vault.unseal" }.second
+        assertEquals("in1", unseal.getJSONObject("input").getString("request"))
+        val ct = b64d.decode(unseal.getJSONObject("input").getString("ciphertext"))
+        // The one signature is over the bridge's together text: the vault text and the input text, each as it is alone.
+        val sealedKey = b64d.decode(unseal.getString("key"))
+        val sealedValue = b64d.decode(unseal.getString("value"))
+        val vt = bridge.requests[unseal.getString("request")]!!.first
+        assertEquals(togetherText(vaultText(vt, sealedKey, sealedValue, ""), inputText(r, ct)), signer.signed.single())
+        assertTrue(signer.signed.single().startsWith("grove-together-v1\ngrove-vault-v1\n"))
+        assertTrue(signer.signed.single().contains("\ngrove-input-v1\nin1\nAPI_TOKEN\n"))
+        assertEquals("s3cret-fake-value", bridge.openedValue)
+        assertEquals("sent", c.ui.value.history.single().outcome)
+        assertEquals(0, c.ui.value.pending.size)
+    }
+
+    @Test fun `with together a refused unseal sends nothing and says how to send without remembering`() = runBlocking {
+        withKey()
+        bridge.together = true
+        val c = secrets(ready())
+        val r = input()
+        c.onPending(listOf(r))
+        bridge.denyUnseal = "The vault wouldn't unseal with that key."
+        assertFalse(c.provide(r, "s3cret-fake-value", remember = true))
+        assertEquals(0, bridge.sent.count { it.first == "secrets.provide" })
+        assertNull(bridge.provided)
+        assertTrue(c.ui.value.message!!.startsWith("Nothing was sent:"))
+        assertTrue(c.ui.value.message!!.contains("Untick"))
+        assertEquals(1, c.ui.value.pending.size)
+        assertTrue(c.ui.value.history.isEmpty())
+    }
+
+    @Test fun `with together a bridge that stored but didn't hand the value over is not a send`() = runBlocking {
+        withKey()
+        bridge.together = true
+        val c = secrets(ready())
+        val r = input()
+        c.onPending(listOf(r))
+        bridge.noProvided = true
+        assertFalse(c.provide(r, "s3cret-fake-value", remember = true))
+        assertEquals(1, c.ui.value.pending.size)
+    }
+
+    @Test fun `without together the two steps are as they were`() = runBlocking {
+        withKey()
+        val c = secrets(ready())
+        val r = input()
+        c.onPending(listOf(r))
+        assertFalse(c.vaultUi.value.together)
+        assertTrue(c.provide(r, "s3cret-fake-value", remember = true))
+        assertEquals(2, signer.signed.size)
+        assertEquals(1, bridge.sent.count { it.first == "secrets.provide" })
+        assertFalse(bridge.sent.single { it.first == "vault.unseal" }.second.has("input"))
     }
 
     @Test fun `without the tick nothing touches the vault`() = runBlocking {

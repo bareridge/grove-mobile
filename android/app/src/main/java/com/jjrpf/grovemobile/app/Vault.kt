@@ -55,6 +55,8 @@ data class VaultUi(
     /** The bridge has the vault turned on (it answered `vault.status`). Nothing is drawn when it hasn't. */
     val available: Boolean = false,
     val installed: Boolean = false,
+    /** The bridge takes a remembered, typed secret under one signature (`vault.status` said `together`); without it the app asks twice, as before. */
+    val together: Boolean = false,
     /** The vault was set up on the bridge's machine. */
     val setup: Boolean = false,
     /** This phone holds the vault key. */
@@ -97,7 +99,7 @@ class VaultController(
     /** Asks the bridge whether it has the vault, and whether it is set up. A bridge without it (or out of reach) leaves it undrawn. */
     suspend fun refresh() {
         val s = try { link.ask("vault.status") as? Msg.VaultStatus } catch (e: BridgeError) { null }
-        update { copy(available = s != null, installed = s?.installed ?: false, setup = s?.setup ?: false, hasKey = keys.has()) }
+        update { copy(available = s != null, installed = s?.installed ?: false, setup = s?.setup ?: false, together = s?.together ?: false, hasKey = keys.has()) }
     }
 
     /** Sets the vault up: the bridge makes the key and hands it back sealed to a one-time key of this phone, which keeps it and shows it once for the backup. */
@@ -140,10 +142,7 @@ class VaultController(
      * in words for a person, when it can't (the caller sends nothing then). One fingerprint: it approves the request and opens the key.
      */
     suspend fun store(name: String, value: String) {
-        if (!validVaultName(name)) throw BridgeError("A secret's name is letters, digits and _ only (at most 64), so it can't be remembered under \"$name\".")
-        val bytes = value.toByteArray(Charsets.UTF_8)
-        if (bytes.isEmpty()) throw BridgeError("Type or paste the value first.")
-        if (bytes.size > MAX_INPUT_BYTES) throw BridgeError("That value is too long to remember (at most $MAX_INPUT_BYTES bytes).")
+        val bytes = storable(name, value)
         try {
             requireKey()
             val r = open("store", name)
@@ -152,6 +151,32 @@ class VaultController(
             bytes.fill(0)
         }
         update { copy(names = names?.let { (it + name).distinct().sorted() }) }
+    }
+
+    /**
+     * Remembers [value] as [name] and hands [sealed] (the value sealed for the waiting input request [input]) to its asker,
+     * under one fingerprint and one signature, for a bridge that said `together`. Throws [BridgeError] when it can't; then
+     * nothing was handed over (the bridge checks everything before it stores, and hands over only after it stored).
+     */
+    suspend fun storeAndProvide(name: String, value: String, input: PendingSecret, sealed: ByteArray) {
+        val bytes = storable(name, value)
+        try {
+            requireKey()
+            val r = open("store", name)
+            val res = withKey { key, ok -> unseal(r, key, bytes, null, ok, input to sealed) }
+            if (!res.provided) throw BridgeError("The value was remembered, but the bridge didn't hand it over.")
+        } finally {
+            bytes.fill(0)
+        }
+        update { copy(names = names?.let { (it + name).distinct().sorted() }) }
+    }
+
+    private fun storable(name: String, value: String): ByteArray {
+        if (!validVaultName(name)) throw BridgeError("A secret's name is letters, digits and _ only (at most 64), so it can't be remembered under \"$name\".")
+        val bytes = value.toByteArray(Charsets.UTF_8)
+        if (bytes.isEmpty()) throw BridgeError("Type or paste the value first.")
+        if (bytes.size > MAX_INPUT_BYTES) { bytes.fill(0); throw BridgeError("That value is too long to remember (at most $MAX_INPUT_BYTES bytes).") }
+        return bytes
     }
 
     /** Approves an agent's read of a stored secret ([r], kind `vault`, op `read`): unseals for that one read. Throws [BridgeError] when it can't. */
@@ -255,7 +280,7 @@ class VaultController(
      * unseal for it. A setup carries no key, only the one-time [recipient] the new key comes back sealed to.
      * Returns the result, or throws [BridgeError] with the bridge's own fixed words.
      */
-    private suspend fun unseal(r: PendingSecret, key: ByteArray?, value: ByteArray?, recipient: ByteArray?, approved: OneSignature? = null): Msg.VaultResult {
+    private suspend fun unseal(r: PendingSecret, key: ByteArray?, value: ByteArray?, recipient: ByteArray?, approved: OneSignature? = null, input: Pair<PendingSecret, ByteArray>? = null): Msg.VaultResult {
         if (r.lapsed(now())) throw BridgeError("That request has lapsed.")
         val device = devices.deviceId(bridgeId) ?: throw BridgeError("Pair this phone first: Settings → Secrets.")
         val vaultKey = rawRequesterKey(r.vaultKey) ?: throw BridgeError("This request has no usable key to seal to.")
@@ -263,12 +288,15 @@ class VaultController(
         val sealedKey = key?.let { sealVault(it, vaultKey, r.id, r.nonce) }
         val sealedValue = value?.let { sealVault(it, vaultKey, r.id, r.nonce) }
         val recipientText = recipient?.let { enc.encodeToString(it) }.orEmpty()
-        val text = vaultText(r, sealedKey, sealedValue, recipientText)
+        val vaultPart = vaultText(r, sealedKey, sealedValue, recipientText)
+        // With an input request the one signature covers both texts, each built as it is alone.
+        val text = input?.let { (ir, ct) -> togetherText(vaultPart, inputText(ir, ct)) } ?: vaultPart
         val signature = try { (approved ?: signer.approveVault()).sign(text) } catch (e: SignerError) { throw BridgeError(e.message ?: "Not approved.") }
         val f = JSONObject().put("request", r.id).put("device", device).put("signature", enc.encodeToString(signature))
         sealedKey?.let { f.put("key", enc.encodeToString(it)) }
         sealedValue?.let { f.put("value", enc.encodeToString(it)) }
         if (recipient != null) f.put("recipient", recipientText)
+        input?.let { (ir, ct) -> f.put("input", JSONObject().put("request", ir.id).put("ciphertext", enc.encodeToString(ct))) }
         // A second or two on a Pi, and the bridge stops the vault itself after 30 s: wait a little longer than that.
         val res = link.ask("vault.unseal", f, 45_000) as? Msg.VaultResult ?: throw BridgeError("The bridge answered something unexpected.")
         if (!res.ok) throw BridgeError(res.error.ifEmpty { "The vault didn't do that." })
