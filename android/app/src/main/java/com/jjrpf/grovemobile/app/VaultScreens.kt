@@ -6,6 +6,16 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.os.PersistableBundle
+import android.os.Handler
+import android.os.Looper
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.key
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -34,67 +44,186 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 
-// The Grove vault in Settings → Secrets, under the phone's pairing: set it up, show the backup key once,
-// restore it, list the stored names and forget one. Thin on purpose: VaultController decides, this draws.
-// Nothing here is drawn for a bridge without the vault, so a bridge that never turns it on looks as before.
+// The Vault page (Settings → Vault): see, edit, add and delete what a bridge's vault remembers, and set the vault
+// up or restore its key. One page, no search, folders or history. Thin on purpose: VaultController decides and
+// vaultOffers (VaultPage.kt) says what is offered; this draws. The window can't be captured while the page is
+// open, and a value lives only in this page's own state: nothing is cached, leaving the page forgets it.
 
-/** The vault's part of Settings → Secrets for one bridge. [paired] is whether this phone is registered with the bridge. */
+/** The Vault page. With more than one bridge, the machine is picked at the top. */
 @Composable
-fun VaultSection(vault: VaultController, paired: Boolean) {
+fun VaultPage(model: AppModel, embedded: Boolean, back: () -> Unit) {
+    val bridges by model.bridges.collectAsState()
+    var picked by rememberSaveable { mutableStateOf("") }
+    val bridge = bridges.firstOrNull { it.id == picked } ?: bridges.firstOrNull()
+    val context = LocalContext.current
+    DisposableEffect(Unit) {
+        ScreenGuard.hold(context)
+        onDispose { ScreenGuard.release(context) }
+    }
+    Column(Modifier.fillMaxSize().statusBarsPadding()) {
+        LargeHeader("Vault") { ToolButton("Back", back) { Icon(IconKind.Back, OnBg) } }
+        if (bridge == null) { EmptyNote("Add a bridge first."); return@Column }
+        if (bridges.size > 1) FilterRow(bridges.map { it.id to it.name }, bridge.id) { picked = it }
+        // A new bridge, a new page: whatever was shown for the last one is forgotten.
+        key(bridge.id) {
+            val secrets = model.secrets(bridge)
+            val vault = secrets.vault
+            if (vault == null) Note("This phone can't use the vault here.", bad = true)
+            else VaultBody(bridge.name, vault, secrets, embedded)
+        }
+    }
+}
+
+@Composable
+private fun VaultBody(bridgeName: String, vault: VaultController, secrets: SecretsController, embedded: Boolean) {
     val ui by vault.ui.collectAsState()
+    val sui by secrets.ui.collectAsState()
     val scope = rememberCoroutineScope()
-    // Not rememberSaveable: the backup key being pasted never goes into saved state.
+    var open by rememberSaveable { mutableStateOf<String?>(null) }
+    var adding by rememberSaveable { mutableStateOf(false) }
     var restoreText by remember { mutableStateOf("") }
-    var forgetName by remember { mutableStateOf<String?>(null) }
     var confirmRemove by remember { mutableStateOf(false) }
-    LaunchedEffect(paired) { vault.refresh() }
-    if (!ui.available) return
-    Column(Modifier.fillMaxWidth().padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text("Grove vault", fontWeight = FontWeight.SemiBold)
+    val state = vaultPageState(ui)
+    val offers = vaultOffers(ui)
+    BackHandler(enabled = open != null || adding) { open = null; adding = false }
+    // Opening the page asks for one fingerprint, to list the names: nothing is unsealed but names.
+    LaunchedEffect(sui.registered) {
+        vault.refresh()
+        val now = vault.ui.value
+        if (sui.registered && vaultOffers(now).list && now.names == null) vault.loadNames()
+    }
+    val pad = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 22.dp, end = 22.dp, top = 8.dp, bottom = if (embedded) 110.dp else 32.dp)
+    Column(pad, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        val quiet = MaterialTheme.typography.bodySmall
+        val name = open
         when {
-            !ui.supported -> Text(ui.unsupportedWhy, color = Bad, style = MaterialTheme.typography.bodySmall)
-            !ui.installed -> Text("The vault isn't installed on the bridge's machine, so secrets can't be remembered.", color = Quiet, style = MaterialTheme.typography.bodySmall)
-            !ui.setup -> {
-                Text("A secret you type here can be remembered in a sealed vault on the bridge's machine, and read back for an agent only when you approve it. The key stays on this phone, behind your fingerprint or face; a backup goes in your 1Password.", color = Quiet, style = MaterialTheme.typography.bodySmall)
-                if (!paired) Text("Pair this phone first, above.", color = Bad, style = MaterialTheme.typography.bodySmall)
-                PillButton("Set up the vault", { scope.launch { vault.setUp() } }, Modifier.fillMaxWidth(), primary = true, enabled = !ui.busy && paired)
+            state == VaultPageState.NoVault -> Text("$bridgeName has no vault turned on, or can't be reached.", color = Quiet, style = quiet)
+            state == VaultPageState.Unsupported -> Text(ui.unsupportedWhy, color = Bad, style = quiet)
+            state == VaultPageState.NotInstalled -> Text("The vault isn't installed on this bridge's machine, so secrets can't be remembered.", color = Quiet, style = quiet)
+            state == VaultPageState.NotSetUp -> {
+                Text("A secret you type can be remembered in a sealed vault on the bridge's machine, and read back for an agent only when you approve it. The key stays on this phone, behind your fingerprint or face; a backup goes in your 1Password.", color = Quiet, style = quiet)
+                if (!sui.registered) Text("Pair this phone first: Settings → Secrets.", color = Bad, style = quiet)
+                PillButton("Set up the vault", { scope.launch { vault.setUp() } }, Modifier.fillMaxWidth(), primary = true, enabled = !ui.busy && sui.registered)
             }
-            !ui.hasKey -> {
-                Text("The vault is set up, but this phone doesn't hold its key. Paste the backup key from your 1Password to bring it back.", color = Quiet, style = MaterialTheme.typography.bodySmall)
+            state == VaultPageState.NoKey -> {
+                Text("The vault is set up, but this phone doesn't hold its key. Paste the backup key from your 1Password to bring it back.", color = Quiet, style = quiet)
+                if (!sui.registered) Text("Pair this phone first: Settings → Secrets.", color = Bad, style = quiet)
                 SecureField(restoreText, { restoreText = it }, false, "Paste the vault's backup key")
-                PillButton("Restore the key", { scope.launch { if (vault.restore(restoreText)) restoreText = "" } }, Modifier.fillMaxWidth(), primary = true, enabled = !ui.busy && paired && restoreText.isNotBlank())
+                PillButton("Restore the key", { scope.launch { if (vault.restore(restoreText)) restoreText = "" } }, Modifier.fillMaxWidth(), primary = true, enabled = !ui.busy && sui.registered && restoreText.isNotBlank())
             }
+            name != null -> VaultDetail(name, vault, ui, offers, onGone = { open = null })
             else -> {
-                Text("This phone holds the vault key. It opens only with your fingerprint or face, once for each thing asked of the vault.", color = Quiet, style = MaterialTheme.typography.bodySmall)
+                offers.note?.let { Text(it, color = Quiet, style = quiet) }
+                if (!sui.registered) Text("Pair this phone first: Settings → Secrets.", color = Bad, style = quiet)
                 val names = ui.names
-                if (names == null) {
-                    PillButton("Show remembered secrets", { scope.launch { vault.loadNames() } }, Modifier.fillMaxWidth(), enabled = !ui.busy)
-                } else if (names.isEmpty()) {
-                    Text("Nothing is remembered yet. Tick \"Remember in Grove vault\" when you send a secret.", color = Quiet, style = MaterialTheme.typography.bodySmall)
-                } else {
-                    names.forEach { n ->
-                        Row(Modifier.fillMaxWidth().heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (adding) VaultAdd(vault, ui, names, onDone = { adding = false })
+                else PillButton("Add a secret", { adding = true }, Modifier.fillMaxWidth(), primary = true, enabled = !ui.busy && sui.registered)
+                when {
+                    names == null -> PillButton("Show remembered names", { scope.launch { vault.loadNames() } }, Modifier.fillMaxWidth(), enabled = !ui.busy && sui.registered)
+                    names.isEmpty() -> EmptyNote("Nothing is remembered yet. Add a secret here, or tick \"Remember in Grove vault\" when you send one.")
+                    else -> names.forEach { n ->
+                        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClickLabel = "Open $n") { open = n }, verticalAlignment = Alignment.CenterVertically) {
                             Text(n, Modifier.weight(1f), fontFamily = FontFamily.Monospace)
-                            LinkButton("Forget") { forgetName = n }
                         }
                     }
                 }
                 LinkButton("Remove the key from this phone") { confirmRemove = true }
             }
         }
-        ui.message?.let { Text(it, color = if (ui.ok) Quiet else Bad, style = MaterialTheme.typography.bodySmall) }
+        ui.message?.let { Text(it, color = if (ui.ok) Quiet else Bad, style = quiet) }
     }
     ui.backup?.let { VaultBackupDialog(it) { vault.dismissBackup() } }
-    forgetName?.let { n ->
-        ConfirmDialog(
-            "Forget $n?", "The vault deletes this secret. Agents can't read it again, and you will have to approve with your fingerprint.", "Forget", danger = true,
-            onYes = { forgetName = null; scope.launch { vault.forget(n) } }, onNo = { forgetName = null },
-        )
-    }
     if (confirmRemove) ConfirmDialog(
         "Remove the vault key from this phone?", "This phone can no longer unseal the vault, so it can't remember or read anything until you restore the key from your backup. The vault and its secrets stay as they are.", "Remove", danger = true,
         onYes = { confirmRemove = false; vault.forgetKey() }, onNo = { confirmRemove = false },
     )
+}
+
+/** One remembered name: its value (masked, with Show and Copy) when the bridge can reveal it, a field to change it, and Delete. */
+@Composable
+private fun VaultDetail(name: String, vault: VaultController, ui: VaultUi, offers: VaultOffers, onGone: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    // Not rememberSaveable: a value never goes into saved state.
+    var value by remember(name) { mutableStateOf<String?>(null) }
+    var shown by remember(name) { mutableStateOf(false) }
+    var edit by remember(name) { mutableStateOf("") }
+    var copied by remember(name) { mutableStateOf(false) }
+    var confirmDelete by remember(name) { mutableStateOf(false) }
+    // One fingerprint to read it, only on a bridge that can.
+    LaunchedEffect(name) {
+        if (offers.view) vault.reveal(name)?.let { value = it; edit = it }
+    }
+    DisposableEffect(name) { onDispose { value = null; edit = "" } }
+    Text(name, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleMedium)
+    if (offers.view) {
+        val v = value
+        if (v != null) {
+            Text(if (shown) v else VAULT_MASK, fontFamily = FontFamily.Monospace, softWrap = true)
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                PillButton(if (shown) "Hide" else "Show", { shown = !shown }, Modifier.weight(1f))
+                PillButton(if (copied) "Copied" else "Copy", { VaultClip.copy(context, "Grove vault value", v); copied = true }, Modifier.weight(1f))
+            }
+            Text("Copy marks the clipboard sensitive and clears it after $VAULT_CLIP_SECONDS seconds.", color = Quiet, style = MaterialTheme.typography.bodySmall)
+        } else if (ui.busy) {
+            Text("Waiting for your fingerprint…", color = Quiet)
+        } else {
+            PillButton("Show the value", { scope.launch { vault.reveal(name)?.let { value = it; edit = it } } }, Modifier.fillMaxWidth())
+        }
+    } else {
+        offers.note?.let { Text(it, color = Quiet, style = MaterialTheme.typography.bodySmall) }
+    }
+    Text(if (offers.view) "Change the value" else "Replace the value", color = Quiet, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 8.dp))
+    SecureField(edit, { edit = it }, shown && offers.view, "New value")
+    PillButton("Save", { scope.launch { if (vault.save(name, edit)) { value = edit.takeIf { offers.view } } } }, Modifier.fillMaxWidth(), primary = true, enabled = !ui.busy && edit.isNotEmpty() && edit != value)
+    PillButton("Delete", { confirmDelete = true }, Modifier.fillMaxWidth(), danger = true, enabled = !ui.busy)
+    LinkButton("Back to the list") { onGone() }
+    if (confirmDelete) ConfirmDialog(
+        "Forget $name?", "The vault deletes this secret. Agents can't read it again, and you will have to approve with your fingerprint.", "Forget", danger = true,
+        onYes = { confirmDelete = false; scope.launch { if (vault.forget(name)) onGone() } }, onNo = { confirmDelete = false },
+    )
+}
+
+/** Adding a secret: a name (an environment variable's, as typed input requires) and a value. Adding a name already there replaces it, and says so. */
+@Composable
+private fun VaultAdd(vault: VaultController, ui: VaultUi, names: List<String>?, onDone: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    var name by rememberSaveable { mutableStateOf("") }
+    // Not rememberSaveable: a typed value never goes into saved state.
+    var value by remember { mutableStateOf("") }
+    var shown by remember { mutableStateOf(false) }
+    val problem = vaultNameProblem(name)
+    SheetField("Name", name, { name = it.trim() }, "API_TOKEN")
+    SecureField(value, { value = it }, shown)
+    LinkButton(if (shown) "Hide" else "Show") { shown = !shown }
+    if (name.isNotEmpty() && problem != null) Text(problem, color = Bad, style = MaterialTheme.typography.bodySmall)
+    else if (vaultReplaces(name, names)) Text("$name is already remembered: this replaces its value.", color = Quiet, style = MaterialTheme.typography.bodySmall)
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        PillButton("Cancel", { value = ""; onDone() }, Modifier.weight(1f))
+        PillButton("Save", { scope.launch { if (vault.save(name, value)) { value = ""; onDone() } } }, Modifier.weight(1f), primary = true, enabled = !ui.busy && problem == null && value.isNotEmpty())
+    }
+}
+
+/** The clipboard, for a value: marked sensitive (Android 13+) and cleared after [VAULT_CLIP_SECONDS] seconds, if it still holds what was copied. */
+internal object VaultClip {
+    private val handler = Handler(Looper.getMainLooper())
+    private var pending: Runnable? = null
+
+    fun copy(context: Context, label: String, text: String) {
+        val app = context.applicationContext
+        val cm = app.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+        val clip = ClipData.newPlainText(label, text)
+        clip.description.extras = PersistableBundle().apply { putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true) }
+        cm.setPrimaryClip(clip)
+        pending?.let(handler::removeCallbacks)
+        val wipe = Runnable {
+            // Only our own copy: something the person copied since is theirs.
+            if (cm.primaryClipDescription?.label == label) try { cm.clearPrimaryClip() } catch (_: Exception) {}
+            pending = null
+        }
+        pending = wipe
+        handler.postDelayed(wipe, VAULT_CLIP_SECONDS * 1000L)
+    }
 }
 
 /**
