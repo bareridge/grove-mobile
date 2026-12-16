@@ -1,6 +1,10 @@
 package com.jjrpf.grovemobile.app
 
 import android.net.Uri
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.graphics.asImageBitmap
+import kotlinx.coroutines.withContext
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -61,6 +65,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withLink
@@ -72,7 +77,7 @@ import androidx.compose.ui.unit.sp
 /** A pane's conversation, the way the web app's chat draws it: the transcript, tool calls you can open, a dialog to answer, and a box to write in. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ChatScreen(client: BridgeClient, pane: Pane, onTerminal: () -> Unit, onBack: () -> Unit) {
+fun ChatScreen(client: BridgeClient, pane: Pane, onTerminal: () -> Unit, draft: String = "", onDraftUsed: () -> Unit = {}, onMore: (() -> Unit)? = null, secrets: SecretsController? = null, worktree: String? = null, onBack: () -> Unit) {
     val chat = client.chat
     val st by chat.state.collectAsState()
     androidx.compose.runtime.DisposableEffect(pane.id) { chat.open(pane.id, pane); onDispose { chat.close() } }
@@ -81,14 +86,37 @@ fun ChatScreen(client: BridgeClient, pane: Pane, onTerminal: () -> Unit, onBack:
     val sendingKey by (client.outbox?.sending ?: kotlinx.coroutines.flow.MutableStateFlow<String?>(null)).collectAsState()
     val attachments by chat.attachments.collectAsState()
     val notice by chat.notice.collectAsState()
+    val commands by chat.commands.collectAsState()
+    val extensions by client.extensions.collectAsState()
+    val visuals = remember(client, pane.id, extensions) { VisualsEnv(client.visuals, pane.id, Visuals.servesFiles(extensions)) }
     val working = pane.status == "working"
     val blocked = pane.status == "blocked"
     var text by rememberSaveable { mutableStateOf("") }
+    // A prompt link's draft goes in the box for the person to read and send; whatever they had written stays above it.
+    LaunchedEffect(draft) {
+        if (draft.isNotEmpty()) {
+            text = if (text.isBlank()) draft else text.trimEnd() + "\n\n" + draft
+            onDraftUsed()
+        }
+    }
     val list = rememberLazyListState()
     val backdrop = rememberBackdrop()
     var dockHeight by remember { mutableStateOf(0.dp) }
     var sheet by remember { mutableStateOf("") }
     val density = androidx.compose.ui.platform.LocalDensity.current
+    // A secret request from this agent opens over the chat once; closing it keeps the request pending, behind a chip that reopens it.
+    val secretUi = secrets?.ui?.collectAsState()
+    val mySecrets = if (secrets == null) emptyList() else SecretSelect.forChat(secretUi?.value?.pending.orEmpty(), pane, worktree)
+    var secretsOpen by remember { mutableStateOf(false) }
+    var secretsSeen by rememberSaveable { mutableStateOf(listOf<String>()) }
+    val mySecretIds = mySecrets.map { it.id }
+    LaunchedEffect(mySecretIds) {
+        if (mySecretIds.isEmpty()) secretsOpen = false
+        else SecretSelect.nextToOpen(mySecrets, secretsSeen)?.let { secretsSeen = secretsSeen + it.id; secretsOpen = true }
+    }
+    if (secrets != null && secretsOpen && mySecrets.isNotEmpty()) {
+        GroveSheet(onClose = { secretsOpen = false }) { SecretCards(secrets, only = { r -> r.id in mySecretIds }) }
+    }
 
     // Follow the end of the conversation, unless you scrolled up to read: always on a new conversation.
     val total = st.items.size + st.queued.size + pending.size
@@ -100,15 +128,50 @@ fun ChatScreen(client: BridgeClient, pane: Pane, onTerminal: () -> Unit, onBack:
     }
 
     val context = LocalContext.current
+    fun nameOf(u: Uri): String? = try {
+        context.contentResolver.query(u, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+    } catch (_: Exception) { null }
+    fun stamp() = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US).format(java.util.Date())
+    fun attachUri(u: Uri, name: String) {
+        chat.attach(name, preview = if (AttachNames.isImage(name)) u.toString() else "") { context.contentResolver.openInputStream(u)?.use { it.readBytes() } }
+    }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris: List<Uri> ->
-        for (u in uris) {
-            val name = context.contentResolver.query(u, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null } ?: "file"
-            chat.attach(name) { context.contentResolver.openInputStream(u)?.use { it.readBytes() } }
+        for (u in uris) attachUri(u, nameOf(u) ?: "file")
+    }
+    // A camera shot is written to the app's cache for the camera app, uploaded, and the file deleted.
+    var shot by remember { mutableStateOf<java.io.File?>(null) }
+    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+        val f = shot; shot = null
+        if (f != null) {
+            if (ok) {
+                val u = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", f)
+                chat.attach(AttachNames.photo(stamp()), preview = u.toString()) { f.readBytes() }
+            } else f.delete()
         }
     }
+    fun launchCamera() {
+        val dir = java.io.File(context.cacheDir, "captures").apply { mkdirs() }
+        dir.listFiles()?.forEach { it.delete() } // earlier shots are uploaded by now
+        val f = java.io.File(dir, "shot-${System.nanoTime()}.jpg")
+        shot = f
+        try {
+            camera.launch(androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", f))
+        } catch (_: android.content.ActivityNotFoundException) {
+            shot = null
+            f.delete()
+            chat.say("No camera app is available on this device.")
+        }
+    }
+    val cameraPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted -> if (granted) launchCamera() else chat.say("Allow the camera in Settings to take a photo.") }
+    fun takePhoto() {
+        if (androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED) launchCamera()
+        else cameraPermission.launch(android.Manifest.permission.CAMERA)
+    }
+    var pasted by remember { mutableStateOf(0) }
+    val onPaste: (Uri, String) -> Unit = { u, mime -> attachUri(u, nameOf(u) ?: AttachNames.pasted(mime, stamp(), pasted++)) }
 
     Column(Modifier.fillMaxSize().background(Bg).statusBarsPadding()) {
-        PaneHeader((if (pane.agent.isEmpty()) pane.name else LocalAgents.current.book.label(client.bridge.id, pane)).ifEmpty { "Terminal" }, paneSub(pane), pane.status, onBack)
+        PaneHeader((if (pane.agent.isEmpty()) pane.name else LocalAgents.current.book.label(client.bridge.id, pane)).ifEmpty { "Terminal" }, paneSub(pane), pane.status, onBack, onMore)
         PaneModes(terminal = false, onChat = {}, onTerminal = onTerminal)
         Box(Modifier.weight(1f).fillMaxWidth()) {
         LazyColumn(Modifier.fillMaxSize().backdropSource(backdrop), state = list, contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = dockHeight + 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -116,7 +179,7 @@ fun ChatScreen(client: BridgeClient, pane: Pane, onTerminal: () -> Unit, onBack:
             if (st.note.isNotEmpty()) item(key = "note") { Text(st.note, color = Quiet, fontSize = 13.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) }
             // Each item is its own selection (long-press, drag the handles, the system's Copy); one
             // selection across a lazy list loses its ends when they scroll out of composition.
-            items(st.items, key = { it.id }) { SelectionContainer { ChatRow(it, running = working || blocked) } }
+            items(st.items, key = { it.id }) { ProvideVisuals(visuals) { Column { SelectionContainer { ChatRow(it, running = working || blocked) }; ItemVisuals(it) } } }
             if (st.queued.isNotEmpty()) {
                 item(key = "queued-label") { Text("Queued", color = Quiet, style = MaterialTheme.typography.labelMedium) }
                 items(st.queued, key = { "q" + it.id }) { SelectionContainer { UserBubble(it.text, queued = true) } }
@@ -141,23 +204,46 @@ fun ChatScreen(client: BridgeClient, pane: Pane, onTerminal: () -> Unit, onBack:
         Box(Modifier.matchParentSize().backdropBlur(backdrop, androidx.compose.ui.graphics.RectangleShape, Panel2.copy(alpha = Palette.PROMPT_BAR_TINT), opaque = true))
         Column(Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (notice.isNotEmpty()) Text(notice, color = Bad, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 4.dp))
+            // A request waiting behind the closed sheet: one tap brings it back.
+            if (mySecrets.isNotEmpty() && !secretsOpen) PillButton("Secret request", { secretsOpen = true }, Modifier.fillMaxWidth(), primary = true)
             if (attachments.isNotEmpty()) {
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     for (a in attachments) AttachmentChip(a) { chat.removeAttachment(a.id) }
                 }
             }
-            st.meta?.let { m -> if (m.model.isNotEmpty() || m.context > 0) ChatStrip(modelName(m.model), contextPercent(m), onModel = { sheet = "model" }, onUsage = { sheet = "usage" }) }
-            Composer(text, { text = it }, "Message", canSend = text.isNotBlank() || attachments.isNotEmpty(), onAttach = { pick.launch("*/*") }, onSend = { if (chat.submit(text, pane.agent)) text = "" }, working = working, onStop = { chat.keys(listOf("esc")) })
+            st.meta?.let { m -> if (m.model.isNotEmpty() || m.context > 0) ChatStrip(modelName(m.model), contextPercent(m), onModel = { sheet = "model" }, onUsage = { sheet = "usage" }, modelBusy = working) }
+            val suggestions = SlashMenu.suggest(commands, SlashMenu.query(text))
+            if (suggestions.isNotEmpty()) SlashMenuList(suggestions) { text = SlashMenu.insert(it) }
+            Composer(text, { text = it }, "Message", canSend = text.isNotBlank() || attachments.isNotEmpty(), onAttach = { sheet = "attach" }, onPaste = onPaste, onSend = { if (chat.submit(text, pane.agent)) text = "" }, working = working, onStop = { chat.keys(listOf("esc")) })
         }
         }
         }
     }
     when (sheet) {
+        "attach" -> AttachSheet(
+            onTakePhoto = { sheet = ""; takePhoto() },
+            onChooseFiles = {
+                sheet = ""
+                try { pick.launch("*/*") } catch (_: android.content.ActivityNotFoundException) { chat.say("No file picker is available on this device.") }
+            },
+            onClose = { sheet = "" },
+        )
         "model" -> ModelSheet(busy = working, current = st.meta?.model.orEmpty(), onPick = { alias -> sheet = ""; chat.submit("/model $alias", pane.agent) }, onClose = { sheet = "" })
         "usage" -> UsageSheet(st.meta, onCompact = { sheet = ""; chat.submit("/compact", pane.agent) }, onOpenUsage = { sheet = ""; chat.submit("/usage", pane.agent); onTerminal() }, onClose = { sheet = "" })
     }
 }
 
+
+/** The slash commands that fit what is typed, tappable, over the box. A tap puts the command in the box (with a space for arguments); sending stays the person's. */
+@Composable
+private fun SlashMenuList(items: List<SlashCommand>, onPick: (SlashCommand) -> Unit) {
+    Column(Modifier.fillMaxWidth().border(1.dp, OnBg.copy(alpha = 0.14f), RoundedCornerShape(16.dp)).clip(RoundedCornerShape(16.dp))) {
+        for (c in items) Column(Modifier.fillMaxWidth().clickable(role = Role.Button, onClickLabel = "Use /${c.name.removePrefix("/")}") { onPick(c) }.padding(horizontal = 14.dp, vertical = 8.dp)) {
+            Text("/" + c.name.removePrefix("/"), color = OnBg, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            if (c.description.isNotEmpty()) Text(c.description, color = Quiet, fontSize = 12.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+        }
+    }
+}
 
 /**
  * The line over a chat while its bridge is away: what you're reading is the phone's copy,
@@ -206,12 +292,28 @@ internal fun tokens(n: Long): String = if (n >= 1_000_000) String.format(java.ut
 
 @Composable
 private fun AttachmentChip(a: Attachment, onRemove: () -> Unit) {
-    Row(Modifier.height(36.dp).border(1.dp, OnBg.copy(alpha = 0.14f), RoundedCornerShape(18.dp)).padding(start = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+    val context = LocalContext.current
+    // A small decoded copy for the thumbnail, never the full picture.
+    val thumb by androidx.compose.runtime.produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, a.preview) {
+        value = if (a.preview.isEmpty()) null else withContext(kotlinx.coroutines.Dispatchers.IO) { thumbnail(context, Uri.parse(a.preview)) }
+    }
+    val failed = a.state == Attachment.State.Failed
+    Row(Modifier.height(if (thumb != null) 56.dp else 36.dp).border(1.dp, OnBg.copy(alpha = 0.14f), RoundedCornerShape(18.dp)).padding(start = if (thumb != null) 4.dp else 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        thumb?.let { Image(it, "Preview of ${a.name}", Modifier.size(48.dp).clip(RoundedCornerShape(14.dp)), contentScale = androidx.compose.ui.layout.ContentScale.Crop); Spacer(Modifier.width(8.dp)) }
         if (a.state == Attachment.State.Uploading) { CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 2.dp, color = Accent); Spacer(Modifier.width(6.dp)) }
-        Text(if (a.state == Attachment.State.Failed) "${a.name}: ${a.error}" else a.name, color = if (a.state == Attachment.State.Failed) Bad else MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.bodySmall, maxLines = 1)
+        Text(if (failed) "${a.name}: ${a.error}" else a.name, color = if (failed) Bad else MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.bodySmall, maxLines = 1, modifier = Modifier.widthIn(max = 180.dp))
         Box(Modifier.size(28.dp).clip(androidx.compose.foundation.shape.CircleShape).clickable(onClick = onRemove), contentAlignment = Alignment.Center) { Text("✕", color = Quiet) }
     }
 }
+
+/** A picture decoded at about thumbnail size (null when it can't be read). */
+private fun thumbnail(context: android.content.Context, uri: Uri): androidx.compose.ui.graphics.ImageBitmap? = try {
+    val opts = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    context.contentResolver.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it, null, opts) }
+    var sample = 1
+    while (opts.outWidth / (sample * 2) >= 192 && opts.outHeight / (sample * 2) >= 192) sample *= 2
+    context.contentResolver.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it, null, android.graphics.BitmapFactory.Options().apply { inSampleSize = sample }) }?.asImageBitmap()
+} catch (e: Exception) { null }
 
 @Composable
 private fun ChatRow(it: ChatItem, running: Boolean) {
@@ -299,8 +401,20 @@ private fun PromptCard(p: ScreenPrompt, onChoose: (PromptOption) -> Unit, onKeys
                     for ((label, key) in listOf("↑" to "up", "↓" to "down", "Enter" to "enter")) OutlinedButton(onClick = { onKeys(listOf(key)) }) { Text(label) }
                 }
             }
+            Text("To answer in your own words, write below. Photos and files go along.", color = Quiet, style = MaterialTheme.typography.bodySmall)
             TextButton(onClick = { onKeys(listOf("esc")) }) { Text("Esc", color = Quiet) }
         }
+    }
+}
+
+/** The attach menu: take a photo with the camera or pick photos and files from the phone. */
+@Composable
+internal fun AttachSheet(onTakePhoto: () -> Unit, onChooseFiles: () -> Unit, onClose: () -> Unit) {
+    GroveSheet(onClose) {
+        SheetTitle("Attach", "Photos and files go to the computer your agent runs on.")
+        PillButton("Take a photo", onTakePhoto, Modifier.fillMaxWidth(), primary = true)
+        Spacer(Modifier.height(8.dp))
+        PillButton("Choose photos or files", onChooseFiles, Modifier.fillMaxWidth())
     }
 }
 
@@ -348,9 +462,9 @@ internal fun UsageSheet(meta: ChatMeta?, onCompact: () -> Unit, onOpenUsage: () 
             }
         }
         Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            PillButton("Open /usage", onOpenUsage, Modifier.weight(1f), primary = true)
+            PillButton("Agent's /usage", onOpenUsage, Modifier.weight(1f), primary = true)
             PillButton("Compact", onCompact, Modifier.weight(1f))
         }
-        Text("“Open /usage” runs the command in the terminal view. Press Esc there to close it.", fontSize = 13.sp, color = Quiet, modifier = Modifier.padding(top = 10.dp))
+        Text("“Agent's /usage” runs the command in the terminal view. Press Esc there to close it.", fontSize = 13.sp, color = Quiet, modifier = Modifier.padding(top = 10.dp))
     }
 }

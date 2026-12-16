@@ -55,7 +55,12 @@ data class Row(
     val dirty: Int = 0,
     val base: String = "",
     val removing: Boolean = false,
+    /** grove's per-agent permission modes for this worktree (`modes`); empty when this grove doesn't send them. */
+    val modes: List<AgentMode> = emptyList(),
 )
+
+/** One entry of a row's `modes`: [agent] kind, its [mode] now, and what [native] setting it maps to and [from] where it was read. */
+data class AgentMode(val agent: String, val mode: String, val native: String = "", val from: String = "")
 
 /** My open PR waiting on reviewers (the row's `nudge`). */
 data class Nudge(val number: Int, val reviewers: List<String>, val review: String, val waitingDays: Int)
@@ -71,11 +76,21 @@ sealed class Msg {
     data class Grove(val state: GroveState) : Msg()
     data class Event(val event: AppEvent) : Msg()
     data class Error(val id: Int?, val message: String) : Msg()
-    data class Ok(val id: Int?, val push: Boolean, val notify: NotifyInfo? = null) : Msg()
+    data class Ok(val id: Int?, val push: Boolean, val notify: NotifyInfo? = null, val notices: List<Notice> = emptyList()) : Msg()
     data class Notices(val notices: List<Notice>) : Msg()
     data class Epic(val epic: String, val grove: String, val plan: EpicPlan?, val error: String) : Msg()
     data class Update(val result: UpdateResult) : Msg()
     data class Version(val version: String) : Msg()
+    data class SecretsPending(val requests: List<PendingSecret>) : Msg()
+    /** `vault.status`: whether the vault's binary is there and whether the vault was set up here. Answers a request, by `id`. */
+    /** [together]: the bridge takes a `store` that carries the waiting typed-input request, under one signature. */
+    data class VaultStatus(val id: Int?, val installed: Boolean, val setup: Boolean, val together: Boolean = false) : Msg()
+    /** `vault.requested`: the request a phone opened (null when the bridge's one didn't hold what is needed to answer it). */
+    data class VaultRequested(val id: Int?, val request: PendingSecret?) : Msg()
+    /** `vault.result`: how an unseal ended. A value never comes here; a `setup` brings the new key, sealed. */
+    data class VaultResult(val id: Int?, val request: String, val op: String, val ok: Boolean, val name: String, val names: List<String>, val key: String, val error: String, val provided: Boolean = false) : Msg()
+    /** `bridge`: which extensions it runs; null from a bridge that doesn't say. */
+    data class BridgeInfo(val extensions: List<String>?) : Msg()
 }
 
 private fun JSONObject.str(k: String): String = if (isNull(k)) "" else optString(k, "")
@@ -106,7 +121,10 @@ private fun row(o: JSONObject) = Row(
     epic = o.str("epic"), epicBranch = o.bool("epicBranch"),
     branch = o.str("branch"), path = o.str("path"), agentTop = o.str("agentTop"), agentText = o.str("agent"), ticketStatus = o.str("ticketStatus"),
     ticketUrl = o.str("ticketUrl"), ahead = o.int("ahead"), behind = o.int("behind"), dirty = o.int("dirty"), base = o.str("base"), removing = o.bool("removing"),
+    modes = o.optJSONArray("modes").mapObjects { AgentMode(it.str("agent"), it.str("mode"), it.str("native"), it.str("from")) }.filter { it.mode.isNotEmpty() },
 )
+
+private fun callId(m: JSONObject): Int? = if (m.isNull("id")) null else m.optInt("id")
 
 /** One text frame from the bridge, or null for anything this version doesn't use. */
 fun parseMessage(text: String): Msg? {
@@ -131,9 +149,15 @@ fun parseMessage(text: String): Msg? {
         "event" -> m.obj("event")?.let { Msg.Event(AppEvent(it.str("kind"), it.str("grove"), it.str("pane"), it.str("repo"), it.int("number"), it.str("title"))) }
         "error" -> Msg.Error(if (m.isNull("id")) null else m.optInt("id"), m.str("message"))
         "epic" -> Msg.Epic(m.str("epic"), m.str("grove"), m.obj("plan")?.let(::epicPlan), m.str("error"))
-        "ok" -> Msg.Ok(if (m.isNull("id")) null else m.optInt("id"), m.bool("push"), parseNotifyInfo(m))
+        "ok" -> Msg.Ok(if (m.isNull("id")) null else m.optInt("id"), m.bool("push"), parseNotifyInfo(m), m.optJSONArray("notices").mapObjects { it }.mapNotNull(::parseNotice))
         "notices" -> Msg.Notices(m.optJSONArray("notices").mapObjects { it }.mapNotNull(::parseNotice))
         "update" -> Msg.Update(describeUpdate(m.bool("updated"), m.str("reason"), m.str("version"), m.str("from"), m.str("to"), m.bool("restart"), m.str("channel")))
+        "secrets.pending" -> Msg.SecretsPending(parsePendingSecrets(m))
+        "vault.status" -> Msg.VaultStatus(callId(m), m.bool("installed"), m.bool("setup"), m.bool("together"))
+        "vault.requested" -> Msg.VaultRequested(callId(m), m.obj("request")?.let(::parsePendingSecret))
+        "vault.result" -> Msg.VaultResult(callId(m), m.str("request"), m.str("op"), m.bool("ok"), m.str("name"),
+            m.optJSONArray("names")?.let { a -> (0 until a.length()).map { a.optString(it) }.filter { it.isNotEmpty() } } ?: emptyList(), m.str("key"), m.str("error"), m.bool("provided"))
+        "bridge" -> Msg.BridgeInfo(m.obj("bridge")?.optJSONArray("extensions")?.let { a -> (0 until a.length()).map { a.optString(it) } })
         "version" -> m.str("version").takeIf { it.isNotEmpty() }?.let { Msg.Version(it) }
         else -> null
     }

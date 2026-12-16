@@ -90,6 +90,13 @@ object GroveDo {
     fun worktree(id: String, action: String, grove: String, repo: String, folder: String, vararg extra: Pair<String, Any?>) =
         msg(id, action, grove, "repo" to repo, "folder" to folder, *extra)
 
+    /** grove switch-agent: another kind of agent in the worktree's workspace, on [model] when one is given. Never forced. */
+    fun switchAgent(id: String, grove: String, repo: String, folder: String, agent: String, model: String = "") =
+        worktree(id, "switch-agent", grove, repo, folder, "agent" to agent, "model" to model.trim().ifEmpty { null })
+
+    /** grove mode: the permission mode (`ask`, `edits`, `auto` or `full`) of the worktree's agent. */
+    fun mode(id: String, grove: String, repo: String, folder: String, mode: String) = worktree(id, "mode", grove, repo, folder, "mode" to mode)
+
     fun nudge(id: String, grove: String, repo: String, number: Int, message: String) = msg(id, "nudge", grove, "repo" to repo, "number" to number.toString(), "message" to message)
 
     fun prune(id: String, grove: String) = msg(id, "prune", grove)
@@ -115,7 +122,7 @@ object GroveDo {
 
 // ---- Which actions a worktree's sheet offers ----
 
-enum class RowActionKind { Finish, Park, Open, Stop, Remove, Nudge }
+enum class RowActionKind { Finish, SwitchAgent, Mode, Park, Open, Stop, Remove, Nudge }
 
 data class RowAction(val kind: RowActionKind, val label: String, val danger: Boolean = false)
 
@@ -127,12 +134,23 @@ data class RowAction(val kind: RowActionKind, val label: String, val danger: Boo
 fun rowActions(r: Row, hasPane: Boolean): List<RowAction> = buildList {
     val working = hasPane && r.kind != "review" && r.kind != "main"
     if (working) add(RowAction(RowActionKind.Finish, "Finish: rebase, push and open the PR"))
+    // Only where this grove sends `modes`: an older grove has neither command, so its sheet stays as it was.
+    if (working && r.modes.isNotEmpty()) {
+        add(RowAction(RowActionKind.SwitchAgent, "Switch agent…"))
+        add(RowAction(RowActionKind.Mode, "Permission mode…"))
+    }
     val n = r.nudge
     if (n != null && n.reviewers.isNotEmpty() && !Regex("approved|changes", RegexOption.IGNORE_CASE).containsMatchIn(n.review)) add(RowAction(RowActionKind.Nudge, "Nudge the reviewers…"))
-    if (hasPane && r.state == "in review") add(RowAction(RowActionKind.Park, "Park: close its workspace"))
-    if (!hasPane && r.kind != "review") add(RowAction(RowActionKind.Open, "Open its workspace"))
-    if (r.running) add(RowAction(RowActionKind.Stop, "Stop what's running"))
+    if (hasPane && r.state == "in review") add(RowAction(RowActionKind.Park, "Park\nClose its workspace while its PR waits on review"))
+    if (!hasPane && r.kind != "review") add(RowAction(RowActionKind.Open, "Open"))
+    if (r.running) add(RowAction(RowActionKind.Stop, "Stop serving"))
     if (r.kind != "main") add(RowAction(RowActionKind.Remove, "Remove the worktree…", danger = true))
+}
+
+/** What the nudge dialog says grove will do, before anything is posted. */
+fun nudgeNotice(n: Nudge): String {
+    val who = n.reviewers.joinToString(", ") { "@$it" }
+    return "grove nudge posts this as a comment on PR #${n.number}, which notifies $who. Nothing else changes: no review is requested or dismissed."
 }
 
 /** The gentle default text of a nudge, for the person to edit before it is posted. */
@@ -192,8 +210,10 @@ fun actionLabel(action: String, subject: String): String {
         "close" -> "Parking"
         "stop" -> "Stopping"
         "nudge" -> "Nudging"
-        "prune" -> "Removing finished worktrees"
+        "prune" -> "Pruning finished worktrees"
         "model" -> "Switching model of"
+        "switch-agent" -> "Switching agent of"
+        "mode" -> "Changing mode of"
         "policy-set" -> "Updating policy of"
         "add-repo" -> "Adding"
         "issue-new" -> "Creating"

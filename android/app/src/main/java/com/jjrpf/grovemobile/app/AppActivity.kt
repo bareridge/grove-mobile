@@ -3,7 +3,6 @@ package com.jjrpf.grovemobile.app
 import android.graphics.Color
 import android.content.Intent
 import android.os.Bundle
-import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -12,9 +11,10 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.fragment.app.FragmentActivity
 
 /** The native app: a list of bridges, and each one's Grove page. */
-class AppActivity : ComponentActivity() {
+class AppActivity : FragmentActivity() {
     private val model: AppModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -31,12 +31,19 @@ class AppActivity : ComponentActivity() {
             GroveTheme(dark) { AppRoot(model) }
         }
         openFrom(intent)
+        // A prompt link opens once: not again when the screen turns and this is made anew.
+        if (savedInstanceState == null) openLink(intent)
     }
 
     // A tap on a notification opens that bridge's page, and the agent's pane when it names one.
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         openFrom(intent)
+        openLink(intent)
+    }
+
+    private fun openLink(intent: Intent?) {
+        intent?.takeIf { it.action == Intent.ACTION_VIEW }?.let { model.openPromptLink(it.dataString) }
     }
 
     private fun openFrom(intent: Intent?) {
@@ -47,11 +54,13 @@ class AppActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         AppVisible.now = true
+        PromptHost.activity = this
         model.start()
     }
 
     override fun onStop() {
         AppVisible.now = false
+        if (PromptHost.activity === this) PromptHost.activity = null
         model.stop()
         super.onStop()
     }

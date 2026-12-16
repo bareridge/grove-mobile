@@ -23,10 +23,10 @@ data class Settings(
     val hiddenGroves: Map<String, Set<String>> = emptyMap(),
     val notifyKinds: Map<String, Boolean> = NOTICE_KINDS.associateWith { true },
     val quiet: Boolean = false,
-    /** Which pages sit in the bottom bar: "one" (Grove), "two" (Grove, Tickets), "three" (and Repos). */
-    val layout: String = "two",
     /** How firm the buzz under taps and results is: one of [HAPTIC_LEVELS]. */
     val haptics: String = "medium",
+    /** An ongoing notification while agents work (#76). Off until asked for. */
+    val ongoing: Boolean = false,
 ) {
     fun hidden(bridgeId: String): Set<String> = hiddenGroves[bridgeId].orEmpty()
 
@@ -43,26 +43,30 @@ data class Settings(
     fun encode(): String = JSONObject()
         .put("theme", theme.key)
         .put("quiet", quiet)
-        .put("layout", layout)
         .put("haptics", haptics)
         .put("kinds", JSONObject(notifyKinds as Map<*, *>))
         .put("hidden", JSONObject().also { o -> hiddenGroves.forEach { (b, g) -> o.put(b, JSONArray(g.toList())) } })
+        .also { if (ongoing) it.put("ongoing", true) }
         .toString()
 
     companion object {
         /** The notice kinds the bridge knows (`Prefs.kinds`), with the words a person reads. */
-        val LAYOUTS = listOf("one", "two", "three")
         val HAPTIC_LEVELS = listOf("off", "light", "medium", "strong")
-        val NOTICE_KINDS = listOf("waiting", "finished", "pr", "review")
+        val NOTICE_KINDS = listOf("waiting", "finished", "pr", "review", "agent")
         fun kindLabel(kind: String) = when (kind) {
             "waiting" -> "An agent is waiting on me"
             "finished" -> "An agent finished"
             "pr" -> "My pull requests change"
             "review" -> "Someone asks me to review"
+            "agent" -> "Agent messages (grove notify)"
             else -> kind
         }
 
-        /** Reads what [encode] wrote; anything missing or odd falls back to the default. */
+        /**
+         * Reads what [encode] wrote; anything missing or odd falls back to the default. A `layout`
+         * saved by an older build (which pages sat in the bar) is read past and ignored: the bar is
+         * the same for everyone now.
+         */
         fun decode(json: String?): Settings {
             val o = try { JSONObject(json ?: return Settings()) } catch (e: Exception) { return Settings() }
             val kinds = o.optJSONObject("kinds")
@@ -70,7 +74,6 @@ data class Settings(
             return Settings(
                 theme = ThemeChoice.of(o.optString("theme")),
                 quiet = o.optBoolean("quiet", false),
-                layout = o.optString("layout").takeIf { it in LAYOUTS } ?: "two",
                 haptics = when (val h = o.opt("haptics")) {
                     is Boolean -> if (h) "medium" else "off" // the first build kept a plain switch
                     is String -> h.takeIf { it in HAPTIC_LEVELS } ?: "medium"
@@ -81,6 +84,7 @@ data class Settings(
                     val ids = hidden.optJSONArray(b)?.let { a -> (0 until a.length()).map { a.optString(it) }.filter { it.isNotEmpty() }.toSet() }
                     if (ids.isNullOrEmpty()) null else b to ids
                 }?.toMap().orEmpty(),
+                ongoing = o.opt("ongoing") == true,
             )
         }
     }

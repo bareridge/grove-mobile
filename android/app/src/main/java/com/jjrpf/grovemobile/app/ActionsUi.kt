@@ -76,18 +76,24 @@ fun ConfirmDialog(title: String, body: String, yes: String, danger: Boolean = fa
 /** The sheet for one worktree (web's groveSheet): its facts, links, and the menu [rowActions] says. */
 @Composable
 fun RowSheet(client: BridgeClient, r: Row, panes: List<Pane>, groveName: String?, epicsOn: Boolean, onOpenPane: (Pane) -> Unit, onEpic: () -> Unit, onClose: () -> Unit,
-    handoffOn: Boolean = false, onContinue: () -> Unit = {}) {
+    handoffOn: Boolean = false, onContinue: () -> Unit = {}, secrets: SecretsController? = null) {
     var confirm by remember { mutableStateOf<RowAction?>(null) }
+    var picking by remember { mutableStateOf<RowActionKind?>(null) }
+    var sharing by remember { mutableStateOf(false) }
+    val extensions by client.extensions.collectAsState()
     val uri = LocalUriHandler.current
     val mine = panesOf(r, panes)
     val urgent = urgentPane(mine)
     val naming = LocalAgents.current
     val actions = rowActions(r, urgent != null)
+    val openUsage = LocalOpenUsage.current
+    val openPreview = LocalOpenPreview.current
 
     fun run(a: RowAction, text: String? = null) {
         val id = client.newId()
         val ok = when (a.kind) {
             RowActionKind.Finish -> urgent != null && client.send(GroveDo.finish(id, urgent.id))
+            RowActionKind.SwitchAgent, RowActionKind.Mode -> false // sent by the dialogs below, which know what was picked
             RowActionKind.Park -> client.act(id, "close", subject(r), GroveDo.worktree(id, "close", r.grove, r.repo, r.folder))
             RowActionKind.Open -> client.act(id, "open", subject(r), GroveDo.worktree(id, "open", r.grove, r.repo, r.folder))
             RowActionKind.Stop -> client.act(id, "stop", subject(r), GroveDo.worktree(id, "stop", r.grove, r.repo, r.folder))
@@ -98,9 +104,22 @@ fun RowSheet(client: BridgeClient, r: Row, panes: List<Pane>, groveName: String?
         onClose()
     }
 
+    when (picking) {
+        RowActionKind.SwitchAgent -> SwitchAgentDialog(r.folder, modeOf(r, urgent?.agent.orEmpty())?.agent ?: urgent?.agent.orEmpty(), onNo = { picking = null }) { agent, model ->
+            val id = client.newId()
+            if (!client.act(id, "switch-agent", subject(r), GroveDo.switchAgent(id, r.grove, r.repo, r.folder, agent, model))) client.notOnline()
+            picking = null; onClose()
+        }
+        RowActionKind.Mode -> ModeDialog(r.folder, modeOf(r, urgent?.agent.orEmpty())?.mode.orEmpty(), onNo = { picking = null }) { mode ->
+            val id = client.newId()
+            if (!client.act(id, "mode", subject(r), GroveDo.mode(id, r.grove, r.repo, r.folder, mode))) client.notOnline()
+            picking = null; onClose()
+        }
+        else -> {}
+    }
     confirm?.let { a ->
         when (a.kind) {
-            RowActionKind.Nudge -> TextPrompt("Nudge on #${r.nudge?.number}", r.nudge?.let(::nudgeDraft).orEmpty(), "Post comment", "Posts this as a comment on the PR, which notifies the reviewers.", onDone = { run(a, it) }, onClose = { confirm = null })
+            RowActionKind.Nudge -> TextPrompt("Nudge on #${r.nudge?.number}", r.nudge?.let(::nudgeDraft).orEmpty(), "Post comment", r.nudge?.let(::nudgeNotice).orEmpty(), onDone = { run(a, it) }, onClose = { confirm = null })
             else -> ConfirmDialog(
                 if (a.kind == RowActionKind.Finish) "Finish ${r.folder}?" else "Remove ${r.folder}?",
                 if (a.kind == RowActionKind.Finish) "Types /finish-ticket into its agent: it rebases, pushes and opens the PR." else "grove refuses unless it is merged and clean, and never forces.",
@@ -108,10 +127,13 @@ fun RowSheet(client: BridgeClient, r: Row, panes: List<Pane>, groveName: String?
             )
         }
     }
+    if (sharing) { ShareSheet(client, r, onClose = { sharing = false }); return }
     GroveSheet(onClose) {
         SheetTitle(r.folder, listOfNotNull(groveName?.let { "In $it" }, r.repo, r.branch.takeIf { it.isNotEmpty() && it != r.folder }).joinToString(" · "))
         if (r.summary.isNotEmpty()) Text(r.summary, color = OnBg, modifier = Modifier.padding(bottom = 6.dp))
         sheetFacts(r, mine).forEach { (k, v) -> SheetKv(k, v) }
+        // A secret this worktree's agent is waiting on can be answered from here too.
+        secrets?.let { SecretCards(it, "${r.repo}/${r.folder}") }
         if (r.epic.isNotEmpty() && !epicsOn) Text("${r.epic}'s plan can't be shown in this grove.", color = Quiet, fontSize = 14.sp, modifier = Modifier.padding(top = 8.dp))
         val links = listOfNotNull(r.pr?.url?.takeIf { it.isNotEmpty() }?.let { "PR" to it }, r.ticketUrl.takeIf { it.isNotEmpty() }?.let { "Ticket" to it })
         if (urgent != null || links.isNotEmpty()) Row(Modifier.fillMaxWidth().padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -122,9 +144,16 @@ fun RowSheet(client: BridgeClient, r: Row, panes: List<Pane>, groveName: String?
             actions.forEach { a ->
                 // Finish, Remove and Nudge ask first (finish and remove change things, a nudge notifies people).
                 val asks = a.kind == RowActionKind.Finish || a.kind == RowActionKind.Remove || a.kind == RowActionKind.Nudge
-                add(Triple(a.label, a.danger) { if (asks) confirm = a else run(a) })
+                val picks = a.kind == RowActionKind.SwitchAgent || a.kind == RowActionKind.Mode
+                add(Triple(a.label, a.danger) { if (picks) picking = a.kind else if (asks) confirm = a else run(a) })
             }
             if (r.epic.isNotEmpty() && epicsOn) add(Triple("Epic ${r.epic}: its plan", false, onEpic))
+            // Only where the bridge runs the share extension; whether watch links are on, it says once asked.
+            if (Share.EXTENSION in extensions.orEmpty() && r.kind != "review") add(Triple("Share links…", false) { sharing = true })
+            // Its tokens, cache hits and estimated cost, on every machine that ran it.
+            openUsage?.let { open -> add(Triple("Usage: tokens and cost", false) { onClose(); open(UsageFocus(Usage.worktreeOf(r.repo, r.folder), r.folder)) }) }
+            // Its dev servers, and the page of one in the app: the bridge says which ports there are and whether it can show them.
+            if (r.kind != "review") openPreview?.let { open -> add(Triple("Serve\nPreview a dev server in the app", false) { onClose(); open(PreviewFocus(client.bridge.id, r.grove, r.repo, r.folder)) }) }
             // Only where the row's grove says it has handoff (#48); grove checks the rest after the tap.
             if (handoffOn) add(Triple("Continue on another machine…", false, onContinue))
             // Its agent pinned to the top of the Grove page, like any other agent.
@@ -136,6 +165,46 @@ fun RowSheet(client: BridgeClient, r: Row, panes: List<Pane>, groveName: String?
         SheetMenu(items)
         PillButton("Close", onClose, Modifier.fillMaxWidth().padding(top = 12.dp))
     }
+}
+
+/** Switch agent: pick the other agent, optionally its model, then confirm. Sent as grove switch-agent, never forced. */
+@Composable
+private fun SwitchAgentDialog(folder: String, current: String, onNo: () -> Unit, onYes: (agent: String, model: String) -> Unit) {
+    val targets = switchTargets(current)
+    var agent by remember { mutableStateOf(targets.firstOrNull()?.id.orEmpty()) }
+    var model by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onNo, containerColor = Panel, shape = RoundedCornerShape(22.dp),
+        title = { Text("Switch agent of $folder?", color = OnBg, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Choices(targets.map { it.id to it.label }, agent) { agent = it }
+                OutlinedTextField(model, { model = it }, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("Model (optional)") })
+                Text(switchAgentBody(folder, agent, model), color = Quiet, style = MaterialTheme.typography.bodySmall)
+            }
+        },
+        confirmButton = { TextButton(enabled = agent.isNotEmpty(), onClick = { onYes(agent, model.trim()) }) { Text("Switch", color = Accent, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold) } },
+        dismissButton = { TextButton(onClick = onNo) { Text("Cancel", color = Quiet) } },
+    )
+}
+
+/** Permission mode: the four modes, the current one marked; the safest-to-loosest order is grove's. */
+@Composable
+private fun ModeDialog(folder: String, current: String, onNo: () -> Unit, onYes: (mode: String) -> Unit) {
+    var mode by remember { mutableStateOf(current.takeIf { c -> PERMISSION_MODES.any { it.id == c } } ?: PERMISSION_MODES.first().id) }
+    val picked = PERMISSION_MODES.first { it.id == mode }
+    AlertDialog(
+        onDismissRequest = onNo, containerColor = Panel, shape = RoundedCornerShape(22.dp),
+        title = { Text("Permission mode of $folder", color = OnBg, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Choices(PERMISSION_MODES.map { it.id to (it.label + if (it.id == current) " (now)" else "") }, mode) { mode = it }
+                Text(modeBody(picked), color = if (picked.danger) Bad else Quiet, style = MaterialTheme.typography.bodySmall)
+            }
+        },
+        confirmButton = { TextButton(enabled = mode != current, onClick = { onYes(mode) }) { Text("Set ${picked.label.lowercase()}", color = if (picked.danger) Bad else Accent, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold) } },
+        dismissButton = { TextButton(onClick = onNo) { Text("Cancel", color = Quiet) } },
+    )
 }
 
 @Composable

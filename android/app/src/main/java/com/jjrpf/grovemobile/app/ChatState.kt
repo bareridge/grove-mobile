@@ -63,6 +63,7 @@ object ChatSend {
         org.json.JSONObject().put("t", "send").put("id", id).put("pane", pane).put("text", text).put("submit", true).put("clear", clears(text, agent)).toString()
 
     fun open(pane: String): String = org.json.JSONObject().put("t", "chat").put("pane", pane).toString()
+    fun commands(pane: String): String = org.json.JSONObject().put("t", "commands").put("pane", pane).toString()
     /** Ids of what the chat sends start with this, so its answers aren't mistaken for any other call's. */
     const val ID_PREFIX = "chat-"
     const val CLOSE = """{"t":"unchat"}"""

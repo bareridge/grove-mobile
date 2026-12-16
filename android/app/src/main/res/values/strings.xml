@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- app_name (the native app), app_name_web (the legacy web shell) and release_channel differ by channel: src/channel/<channel>/res. -->
+    <string name="widget_label">Agents</string>
 </resources>

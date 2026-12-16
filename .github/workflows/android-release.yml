@@ -78,10 +78,13 @@ jobs:
           GM_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           GM_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           GM_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-          # Monotonic per workflow for the stable app id (com.jjrpf.grovemobile).
-          GM_VERSION_CODE: ${{ github.run_number }}
+          # Monotonic per workflow for the stable app id (com.jjrpf.grovemobile): the run number
+          # plus 100, since this repository's runs restarted at 1 when it moved (the old one's
+          # stable builds went up to 9) and Android only installs a higher version code.
+          RUN_NUMBER: ${{ github.run_number }}
           GM_VERSION_NAME: ${{ github.ref_type == 'tag' && github.ref_name || (inputs.version != '' && inputs.version) || format('0.0.0-dev.{0}', github.run_number) }}
         run: |
+          export GM_VERSION_CODE=$(( RUN_NUMBER + 100 ))
           gradle -p android --no-daemon assembleRelease
           name="grove-mobile-${GM_VERSION_NAME#v}.apk"
           cp android/app/build/outputs/apk/release/app-release.apk "$name"

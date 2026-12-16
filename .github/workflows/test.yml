@@ -4,10 +4,13 @@ name: Tests
 # every push to main or edge, so a PR shows whether it breaks anything before it
 # merges, and main and edge show if something slipped through. Linux runs everything;
 # Windows runs `bun test` again, because the bridge and client tooling run on Windows too.
+# A change to only the review bot's config (greptile.json, .greptile/) runs nothing.
 on:
   pull_request:
+    paths-ignore: ["greptile.json", ".greptile/**"]
   push:
     branches: [main, edge]
+    paths-ignore: ["greptile.json", ".greptile/**"]
 
 permissions:
   contents: read

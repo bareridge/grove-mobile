@@ -2,6 +2,15 @@ package com.jjrpf.grovemobile.app
 
 import android.content.Context
 import android.content.pm.PackageManager
+import androidx.compose.foundation.clickable
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.foundation.layout.Box
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -44,79 +53,76 @@ internal fun appVersion(context: Context): String = try {
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(model: AppModel, onBack: () -> Unit) {
+fun SettingsScreen(
+    model: AppModel, embedded: Boolean = false, onRepos: (() -> Unit)? = null, backButton: Boolean = !embedded,
+    /** The bridge whose page this is in, for its own notification controls; null where Settings isn't inside one. */
+    notify: NotifyController? = null, online: Boolean = false, groves: List<GroveInfo> = emptyList(),
+    /** Which sub-page to open on: "" for the list, [NOTIFICATIONS] for Notifications. */
+    startOn: String = "", onBack: () -> Unit,
+) {
     val settings by model.settings.collectAsState()
     val bridges by model.bridges.collectAsState()
     val quiet = MaterialTheme.colorScheme.onSurfaceVariant
+    var sub by rememberSaveable(startOn) { mutableStateOf(startOn) }
+    BackHandler(enabled = sub.isNotEmpty()) { sub = "" }
+    // Only where a bridge serves two or more groves is there anything to hide.
+    val choiceBridges = bridges.filter { b -> hasGroveChoice(model.client(b).grove.collectAsState().value?.groves?.size) }
+    if (sub == NOTIFICATIONS) {
+        NotificationsSettings(model, notify, online, groves, embedded, back = { sub = "" })
+        return
+    }
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
-        LargeHeader("Settings") { ToolButton("Back", onBack) { Icon(IconKind.Back, OnBg) } }
+        // Settings opens from the cog in a page's header: Back (and the system Back) goes to Grove.
+        LargeHeader("Settings") { if (backButton) ToolButton("Back", onBack) { Icon(IconKind.Back, OnBg) } }
         val pad = PaddingValues(0.dp)
-        LazyColumn(Modifier.padding(pad), contentPadding = PaddingValues(start = 22.dp, end = 22.dp, bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            item { Heading("Look") }
-            ThemeChoice.entries.forEach { t ->
-                item(key = "theme-${t.key}") {
-                    Row(
-                        Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(settings.theme == t, role = Role.RadioButton) { model.updateSettings { it.copy(theme = t) } },
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        RadioButton(settings.theme == t, onClick = null)
-                        Spacer(Modifier.size(12.dp))
-                        Text(t.label)
+        LazyColumn(Modifier.padding(pad), contentPadding = PaddingValues(start = 22.dp, end = 22.dp, bottom = if (embedded) 110.dp else 32.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            // Repos sits here now that the bar is Grove, Tickets, Usage and Settings. Only where a bridge's page opened Settings.
+            onRepos?.let { open ->
+                item(key = "repos") {
+                    Column(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClickLabel = "Repos", onClick = open).padding(top = 12.dp)) {
+                        Text("Repos", style = MaterialTheme.typography.titleMedium)
+                        Text("Every repo grove knows, its rules, and adding one.", color = quiet, style = MaterialTheme.typography.bodySmall)
                     }
                 }
             }
-
-            item { Heading("Pages") }
-            item { Text("Which pages sit in the bar at the bottom. The others are one tap away in the header.", color = quiet, style = MaterialTheme.typography.bodySmall) }
-            listOf("one" to "Grove only", "two" to "Grove and Tickets", "three" to "Grove, Tickets and Repos").forEach { (key, label) ->
-                item(key = "layout-$key") {
-                    Row(
-                        Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(settings.layout == key, role = Role.RadioButton) { model.updateSettings { it.copy(layout = key) } },
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        RadioButton(settings.layout == key, onClick = null)
-                        Spacer(Modifier.size(12.dp))
-                        Text(label)
-                    }
+            // Notifications: one page, with this bridge's controls and the defaults a new device starts with.
+            item(key = "notifications") {
+                val ui = notify?.ui?.collectAsState()?.value
+                Column(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClickLabel = "Notifications") { sub = NOTIFICATIONS }.padding(top = 12.dp)) {
+                    Text("Notifications", style = MaterialTheme.typography.titleMedium)
+                    Text(notifyStatus(ui, notify != null), color = quiet, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+            item { Heading("Look and feel") }
+            item(key = "theme") { PickerRow("Look", ThemeChoice.entries.map { it.key to it.label }, settings.theme.key) { k -> model.updateSettings { it.copy(theme = ThemeChoice.of(k)) } } }
+            item(key = "haptics") {
+                val view = androidx.compose.ui.platform.LocalView.current
+                PickerRow("Feel: how firmly the phone buzzes", HAPTIC_CHOICES, settings.haptics) { k ->
+                    model.updateSettings { it.copy(haptics = k) }
+                    buzzPreview(view, k)
                 }
             }
 
-            item { Heading("Feel") }
-            item { Text("How firmly the phone buzzes under taps and results.", color = quiet, style = MaterialTheme.typography.bodySmall) }
-            listOf("off" to "Off", "light" to "Light", "medium" to "Medium", "strong" to "Strong").forEach { (key, label) ->
-                item(key = "haptics-$key") {
-                    val view = androidx.compose.ui.platform.LocalView.current
-                    Row(
-                        Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(settings.haptics == key, role = Role.RadioButton) {
-                            model.updateSettings { it.copy(haptics = key) }
-                            buzzPreview(view, key)
-                        },
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        RadioButton(settings.haptics == key, onClick = null)
-                        Spacer(Modifier.size(12.dp))
-                        Text(label)
-                    }
-                }
-            }
-
-            item { Heading("Notifications") }
-            item { Text("What a new device is told about to begin with. Each device can still change its own.", color = quiet, style = MaterialTheme.typography.bodySmall) }
-            Settings.NOTICE_KINDS.forEach { kind ->
-                item(key = "kind-$kind") { Switch(Settings.kindLabel(kind), settings.notifyKinds[kind] != false) { on -> model.updateSettings { it.withKind(kind, on) } } }
-            }
-            item(key = "quiet") { Switch("Quiet: nothing for now", settings.quiet) { on -> model.updateSettings { it.copy(quiet = on) } } }
-
-            item { Heading("Groves shown") }
+            item { Heading("Secrets") }
+            item { Text("Let an agent get a password or key from 1Password, only after you approve it here with your fingerprint. The app never sees the secret.", color = quiet, style = MaterialTheme.typography.bodySmall) }
             if (bridges.isEmpty()) item { Text("Add a bridge first.", color = quiet) }
-            bridges.forEach { b -> bridgeGroves(model, b, settings, quiet) }
+            bridges.forEach { b -> item(key = "secrets-${b.id}") { SecretsSettings(b.name, model.secrets(b)) } }
+
+            if (choiceBridges.isNotEmpty()) {
+                item { Heading("Groves shown") }
+                choiceBridges.forEach { b -> bridgeGroves(model, b, settings, quiet) }
+            }
 
             item { Heading("Updates") }
             item { AppUpdateSection(model) }
             if (bridges.isNotEmpty()) {
-                item { Text("Bridges update themselves; check one here.", color = quiet, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp)) }
+                item { Text("Bridges update themselves.", color = quiet, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp)) }
+                item(key = "check-bridges") {
+                    TextButton(onClick = { bridges.forEach { b -> model.client(b).let { c -> if (c.conn.value == Conn.Online) c.checkForUpdate() } } }) { Text("Check bridges for updates") }
+                }
+                // A bridge's own line appears once it has an answer to show.
+                bridges.forEach { b -> item(key = "update-${b.id}") { BridgeUpdate(model.client(b)) } }
             }
-            bridges.forEach { b -> item(key = "update-${b.id}") { BridgeUpdate(model.client(b)) } }
         }
     }
 }
@@ -131,11 +137,7 @@ private fun GroveToggles(model: AppModel, b: Bridge, settings: Settings, quiet: 
     val groves = grove?.groves.orEmpty()
     Column(Modifier.fillMaxWidth()) {
         Text(b.name, style = MaterialTheme.typography.titleSmall)
-        when {
-            grove == null -> Text("Not read yet. Open the bridge once.", color = quiet, style = MaterialTheme.typography.bodySmall)
-            groves.size < 2 -> Text("One grove: nothing to hide.", color = quiet, style = MaterialTheme.typography.bodySmall)
-            else -> groves.forEach { g -> Switch(g.name, g.id !in settings.hidden(b.id)) { shown -> model.updateSettings { it.withGroveShown(b.id, g.id, shown) } } }
-        }
+        groves.forEach { g -> Switch(g.name, g.id !in settings.hidden(b.id)) { shown -> model.updateSettings { it.withGroveShown(b.id, g.id, shown) } } }
     }
 }
 
@@ -143,15 +145,10 @@ private fun GroveToggles(model: AppModel, b: Bridge, settings: Settings, quiet: 
 private fun BridgeUpdate(client: BridgeClient) {
     val version by client.version.collectAsState()
     val update by client.update.collectAsState()
-    val conn by client.conn.collectAsState()
+    if (!updateRowShown(update)) return
     Column(Modifier.fillMaxWidth()) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(client.bridge.name, style = MaterialTheme.typography.titleSmall)
-                Text(if (version.isEmpty()) "Build not known yet" else "Build $version", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-            }
-            TextButton(onClick = { client.checkForUpdate() }, enabled = conn == Conn.Online) { Text("Check for updates") }
-        }
+        Text(client.bridge.name, style = MaterialTheme.typography.titleSmall)
+        Text(if (version.isEmpty()) "Build not known yet" else "Build $version", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
         update?.let { Text(it.text, style = MaterialTheme.typography.bodySmall) }
     }
 }
@@ -167,4 +164,66 @@ private fun Switch(label: String, checked: Boolean, onChange: (Boolean) -> Unit)
         Text(label, Modifier.weight(1f))
         androidx.compose.material3.Switch(checked, onCheckedChange = null)
     }
+}
+
+/** The Notifications sub-page's name: what [SettingsScreen] is told to start on, and its state key. */
+internal const val NOTIFICATIONS = "notifications"
+
+private val HAPTIC_CHOICES = listOf("off" to "Off", "light" to "Light", "medium" to "Medium", "strong" to "Strong")
+
+/** A label with the current choice on one row; a tap lists the others. */
+@Composable
+private fun PickerRow(label: String, options: List<Pair<String, String>>, selected: String, onPick: (String) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box(Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button, onClickLabel = "Change: $label") { open = true }, verticalAlignment = Alignment.CenterVertically) {
+            Text(label, Modifier.weight(1f))
+            Text(options.firstOrNull { it.first == selected }?.second ?: selected, color = MaterialTheme.colorScheme.primary)
+        }
+        DropdownMenu(open, { open = false }) {
+            options.forEach { (key, text) -> DropdownMenuItem({ Text(text) }, { open = false; onPick(key) }) }
+        }
+    }
+}
+
+/**
+ * Notifications, in one place: this bridge's own controls (when Settings is opened from a bridge's
+ * page) and the defaults a new device starts with, with the ongoing notification.
+ */
+@Composable
+private fun NotificationsSettings(model: AppModel, notify: NotifyController?, online: Boolean, groves: List<GroveInfo>, embedded: Boolean, back: () -> Unit) {
+    val settings by model.settings.collectAsState()
+    val quiet = MaterialTheme.colorScheme.onSurfaceVariant
+    Column(Modifier.fillMaxSize().statusBarsPadding()) {
+        LargeHeader("Notifications") { ToolButton("Back", back) { Icon(IconKind.Back, OnBg) } }
+        LazyColumn(contentPadding = PaddingValues(start = 22.dp, end = 22.dp, bottom = if (embedded) 110.dp else 32.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (notify != null) item(key = "bridge") { NotifyCard(notify, online, groves) }
+            else item(key = "no-bridge") { Text("Open a bridge to set what it sends this phone.", color = quiet, style = MaterialTheme.typography.bodySmall) }
+            item { Heading("New devices") }
+            item { Text("What a new device is told about to begin with. Each device can still change its own.", color = quiet, style = MaterialTheme.typography.bodySmall) }
+            Settings.NOTICE_KINDS.forEach { kind ->
+                item(key = "kind-$kind") { Switch(Settings.kindLabel(kind), settings.notifyKinds[kind] != false) { on -> model.updateSettings { it.withKind(kind, on) } } }
+            }
+            item(key = "quiet") { Switch("Quiet: nothing for now", settings.quiet) { on -> model.updateSettings { it.copy(quiet = on) } } }
+            item { Heading("On this phone") }
+            item(key = "ongoing") { Switch("Ongoing notification while agents work", settings.ongoing) { on -> model.updateSettings { it.copy(ongoing = on) } } }
+            item(key = "ongoing-note") { Text("Counts and the agent that changed last, quietly in the shade, from when this phone last heard from your machines. The Agents widget (add it from the home screen) shows the same, per machine. Needs the phone's notification permission.", color = quiet, style = MaterialTheme.typography.bodySmall) }
+        }
+    }
+}
+
+/** Only where a bridge serves two or more groves is there anything to hide. */
+fun hasGroveChoice(groveCount: Int?): Boolean = (groveCount ?: 0) > 1
+
+/** A bridge's update line shows once it has an answer from a check, not before. */
+fun updateRowShown(result: UpdateResult?): Boolean = result != null
+
+/** One line for the Settings entry and the Grove page's row: what notifications are doing for this phone. */
+fun notifyStatus(ui: NotifyUi?, haveBridge: Boolean): String = when {
+    ui == null && !haveBridge -> "Defaults for new devices, and the ongoing notification"
+    ui == null || ui.loading -> "Checking…"
+    !ui.supported -> "Not available in this build"
+    ui.subscription != null -> "On with the app closed"
+    !ui.bridgeCanPush -> "This bridge can't push to the app yet"
+    else -> "Off with the app closed"
 }

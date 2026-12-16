@@ -1,6 +1,6 @@
 // Checks grove-mobile's web client and live compatibility against the pinned
 // grove-bridge package's Bridge Protocol v1 schema and fixtures.
-// Protocol changes are made in JJRPF/grove-bridge; this repo bumps the pin.
+// Protocol changes are made in bareridge/grove (its bridge); this repo bumps the pin.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";

@@ -9,6 +9,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.content.contentReceiver
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
@@ -63,6 +64,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.shadow
@@ -212,7 +214,7 @@ fun FilterRow(chips: List<Pair<String, String>>, current: String, start: Dp = 22
 
 // ---- Groups, cards and rows ----
 
-/** A group's title above its card (web's .group): small, bold, muted; [action] sits on the right (Clean up). */
+/** A group's title above its card (web's .group): small, bold, muted; [action] sits on the right (Prune). */
 @Composable
 fun GroupHeader(text: String, grove: String? = null, groveColor: Color? = null, action: (@Composable () -> Unit)? = null) {
     Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 4.dp, top = 18.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -355,6 +357,8 @@ data class TabSpec(val key: String, val label: String, val icon: IconKind, val b
 fun FloatingTabBar(tabs: List<TabSpec>, current: String, onPick: (String) -> Unit, modifier: Modifier = Modifier, backdrop: Backdrop? = null) {
     if (tabs.size < 2) return
     val buzz = rememberBuzz()
+    // Four tabs must fit a 360 dp phone: 4 x 80 plus gaps and padding is 342.
+    val tabWidth = if (tabs.size > 3) 80.dp else 96.dp
     Row(
         modifier.navigationBarsPadding().padding(bottom = 14.dp)
             .shadow(14.dp, RoundedCornerShape(34.dp)).clip(RoundedCornerShape(34.dp)).let { if (backdrop != null) it.backdropBlur(backdrop, RoundedCornerShape(34.dp), Panel2.copy(alpha = Palette.TAB_BAR_TINT)) else it.background(Panel2) }
@@ -364,7 +368,7 @@ fun FloatingTabBar(tabs: List<TabSpec>, current: String, onPick: (String) -> Uni
         tabs.forEach { t ->
             val on = t.key == current
             Box(
-                Modifier.width(96.dp).clip(RoundedCornerShape(28.dp)).background(if (on) OnBg.copy(alpha = 0.09f) else Color.Transparent)
+                Modifier.width(tabWidth).clip(RoundedCornerShape(28.dp)).background(if (on) OnBg.copy(alpha = 0.09f) else Color.Transparent)
                     .clickable { buzz(); onPick(t.key) }.semantics { role = Role.Tab; selected = on; contentDescription = t.label + if (t.badge > 0) ", ${t.badge} need you" else "" },
                 contentAlignment = Alignment.TopCenter,
             ) {
@@ -374,7 +378,7 @@ fun FloatingTabBar(tabs: List<TabSpec>, current: String, onPick: (String) -> Uni
                 }
                 if (t.badge > 0) Text(
                     if (t.badge > 99) "99+" else t.badge.toString(), color = Pal.onBadge.color(), fontSize = 12.sp, lineHeight = 20.sp, textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(start = 40.dp, top = 3.dp).defaultMinSize(minWidth = 20.dp, minHeight = 20.dp).background(Pal.badge.color(), RoundedCornerShape(10.dp)).padding(horizontal = 6.dp),
+                    modifier = Modifier.padding(start = tabWidth / 2 - 8.dp, top = 3.dp).defaultMinSize(minWidth = 20.dp, minHeight = 20.dp).background(Pal.badge.color(), RoundedCornerShape(10.dp)).padding(horizontal = 6.dp),
                 )
             }
         }
@@ -432,7 +436,13 @@ fun SheetMenu(items: List<Triple<String, Boolean, () -> Unit>>) {
     Column(Modifier.fillMaxWidth().padding(top = 14.dp).clip(RoundedCornerShape(16.dp)).background(Panel2).padding(horizontal = 14.dp)) {
         items.forEachIndexed { i, (label, danger, go) ->
             if (i > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(Line))
-            Text(label, fontSize = 17.sp, color = if (danger) Bad else OnBg, modifier = Modifier.fillMaxWidth().clickable { buzz(); go() }.padding(horizontal = 8.dp, vertical = 15.dp))
+            // A label may carry a second line, a hint, after a newline.
+            val head = label.substringBefore('\n')
+            val hint = label.substringAfter('\n', "")
+            Column(Modifier.fillMaxWidth().clickable { buzz(); go() }.padding(horizontal = 8.dp, vertical = 15.dp)) {
+                Text(head, fontSize = 17.sp, color = if (danger) Bad else OnBg)
+                if (hint.isNotEmpty()) Text(hint, fontSize = 13.sp, color = Quiet)
+            }
         }
     }
 }
@@ -449,7 +459,7 @@ fun SheetField(label: String, value: String, onChange: (String) -> Unit, placeho
 
 // ---- Icons (drawn, so the app needs no icon library) ----
 
-enum class IconKind { Plus, Gear, Search, Leaf, Ticket, Repos, Back, Inbox, Clip, Copy, Check }
+enum class IconKind { Plus, Gear, Search, Leaf, Ticket, Repos, Back, Inbox, Clip, Copy, Check, Usage, More }
 
 @Composable
 fun Icon(kind: IconKind, tint: Color, size: Dp = 26.dp) {
@@ -461,6 +471,7 @@ private fun DrawScope.drawIcon(kind: IconKind, tint: Color) {
     val stroke = Stroke(1.7f * s, cap = StrokeCap.Round, join = StrokeJoin.Round)
     fun p(x: Float, y: Float) = Offset(x * s, y * s)
     when (kind) {
+        IconKind.More -> { drawCircle(tint, 1.6f * s, p(5f, 12f)); drawCircle(tint, 1.6f * s, p(12f, 12f)); drawCircle(tint, 1.6f * s, p(19f, 12f)) }
         IconKind.Plus -> { drawLine(tint, p(12f, 5f), p(12f, 19f), 1.7f * s, StrokeCap.Round); drawLine(tint, p(5f, 12f), p(19f, 12f), 1.7f * s, StrokeCap.Round) }
         IconKind.Back -> drawPath(Path().apply { moveTo(14.5f * s, 5.5f * s); lineTo(8f * s, 12f * s); lineTo(14.5f * s, 18.5f * s) }, tint, style = stroke)
         IconKind.Search -> { drawCircle(tint, 6.5f * s, p(11f, 11f), style = stroke); drawLine(tint, p(16f, 16f), p(20.5f, 20.5f), 1.7f * s, StrokeCap.Round) }
@@ -500,6 +511,11 @@ private fun DrawScope.drawIcon(kind: IconKind, tint: Color) {
             drawPath(Path().apply { moveTo(5f * s, 15f * s); quadraticTo(4f * s, 15f * s, 4f * s, 14f * s); lineTo(4f * s, 6f * s); quadraticTo(4f * s, 4f * s, 6f * s, 4f * s); lineTo(14f * s, 4f * s); quadraticTo(15f * s, 4f * s, 15f * s, 5f * s) }, tint, style = stroke)
         }
         IconKind.Check -> drawPath(Path().apply { moveTo(5f * s, 12.5f * s); lineTo(10f * s, 17.5f * s); lineTo(19.5f * s, 7f * s) }, tint, style = stroke)
+        IconKind.Usage -> {
+            drawLine(tint, p(6f, 19f), p(6f, 13f), 2.6f * s, StrokeCap.Round)
+            drawLine(tint, p(12f, 19f), p(12f, 5f), 2.6f * s, StrokeCap.Round)
+            drawLine(tint, p(18f, 19f), p(18f, 10f), 2.6f * s, StrokeCap.Round)
+        }
         IconKind.Repos -> {
             drawRoundRect(tint, p(4f, 4f), androidx.compose.ui.geometry.Size(16f * s, 16f * s), androidx.compose.ui.geometry.CornerRadius(3f * s), style = stroke)
             drawLine(tint, p(4f, 9.5f), p(20f, 9.5f), 1.7f * s, StrokeCap.Round)
@@ -516,7 +532,7 @@ fun WithHaptics(level: String, content: @Composable () -> Unit) = CompositionLoc
 
 /** A pane's header (web's .bar): the inbox button back to the list, its name and place, and its state as a pill. */
 @Composable
-fun PaneHeader(title: String, sub: String, status: String, onBack: () -> Unit) {
+fun PaneHeader(title: String, sub: String, status: String, onBack: () -> Unit, onMore: (() -> Unit)? = null) {
     val buzz = rememberBuzz()
     Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Box(Modifier.size(42.dp).clip(CircleShape).clickable(role = Role.Button, onClickLabel = "Back to the list") { buzz(); onBack() }, contentAlignment = Alignment.Center) { Icon(IconKind.Inbox, Accent, 26.dp) }
@@ -530,6 +546,8 @@ fun PaneHeader(title: String, sub: String, status: String, onBack: () -> Unit) {
             else -> Panel2 to Quiet
         }
         Text(status.replaceFirstChar { it.uppercase() }.ifEmpty { "Idle" }, Modifier.defaultMinSize(minWidth = 42.dp).background(bg, RoundedCornerShape(12.dp)).padding(horizontal = 10.dp, vertical = 5.dp), color = fg, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+        // The worktree's sheet (finish, mode, usage, remove...), the same one a row's long-press opens.
+        if (onMore != null) Box(Modifier.size(42.dp).clip(CircleShape).clickable(role = Role.Button, onClickLabel = "Worktree actions") { buzz(); onMore() }, contentAlignment = Alignment.Center) { Icon(IconKind.More, OnBg, 24.dp) }
     }
 }
 
@@ -550,10 +568,11 @@ fun PaneModes(terminal: Boolean, onChat: () -> Unit, onTerminal: () -> Unit) {
 
 /** The model chip and the context ring (web's .strip). */
 @Composable
-fun ChatStrip(model: String, pct: Int, onModel: () -> Unit = {}, onUsage: () -> Unit = {}) {
+fun ChatStrip(model: String, pct: Int, onModel: () -> Unit = {}, onUsage: () -> Unit = {}, modelBusy: Boolean = false) {
     val buzz = rememberBuzz()
     Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-        Text(model, Modifier.height(34.dp).clip(RoundedCornerShape(17.dp)).clickable(role = Role.Button, onClickLabel = "Choose the model") { buzz(); onModel() }.border(1.dp, OnBg.copy(alpha = 0.14f), RoundedCornerShape(17.dp)).padding(horizontal = 14.dp).wrapContentHeight(Alignment.CenterVertically), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        // While the agent works the model can't be switched: the chip is dimmed, and its tap says why (the Model sheet's title).
+        Text(model, Modifier.height(34.dp).alpha(if (modelBusy) 0.45f else 1f).clip(RoundedCornerShape(17.dp)).clickable(role = Role.Button, onClickLabel = if (modelBusy) "The model can't be switched while the agent works" else "Choose the model") { buzz(); onModel() }.border(1.dp, OnBg.copy(alpha = 0.14f), RoundedCornerShape(17.dp)).padding(horizontal = 14.dp).wrapContentHeight(Alignment.CenterVertically), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
         val color = if (pct >= 90) Bad else if (pct >= 70) Warn else Accent
         val track = Panel2
         Row(Modifier.height(34.dp).clip(RoundedCornerShape(17.dp)).clickable(role = Role.Button, onClickLabel = "Show usage") { buzz(); onUsage() }.padding(start = 8.dp, end = 12.dp).semantics { contentDescription = "$pct percent of the context used" }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -569,16 +588,33 @@ fun ChatStrip(model: String, pct: Int, onModel: () -> Unit = {}, onUsage: () -> 
     }
 }
 
+/**
+ * Lets a picture or file pasted (or sent by the keyboard, like a GIF or sticker) into the box become an attachment:
+ * each item with a Uri goes to [onPaste] with its type. Text is left to the box. Without [onPaste] this changes nothing.
+ */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+internal fun Modifier.pasteReceiver(onPaste: ((android.net.Uri, String) -> Unit)?): Modifier =
+    if (onPaste == null) this else this.contentReceiver { content ->
+        val data = content.clipEntry.clipData
+        var took = false
+        for (i in 0 until data.itemCount) {
+            val uri = data.getItemAt(i).uri ?: continue
+            val mime = data.description.getMimeType(0)
+            onPaste(uri, mime); took = true
+        }
+        if (took) null else content
+    }
+
 /** The message box: a round attach button, a pill to write in, a round send button (web's .compose). */
 @Composable
-fun Composer(text: String, onText: (String) -> Unit, placeholder: String, canSend: Boolean, onAttach: (() -> Unit)?, onSend: () -> Unit, working: Boolean = false, onStop: () -> Unit = {}, imeAction: ImeAction = ImeAction.Default, onImeAction: (() -> Unit)? = null) {
+fun Composer(text: String, onText: (String) -> Unit, placeholder: String, canSend: Boolean, onAttach: (() -> Unit)?, onSend: () -> Unit, working: Boolean = false, onStop: () -> Unit = {}, imeAction: ImeAction = ImeAction.Default, onImeAction: (() -> Unit)? = null, onPaste: ((android.net.Uri, String) -> Unit)? = null) {
     val buzz = rememberBuzz()
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         if (onAttach != null) Box(Modifier.size(44.dp).clip(CircleShape).border(1.dp, OnBg.copy(alpha = 0.14f), CircleShape).clickable(role = Role.Button, onClickLabel = "Attach a photo or file") { buzz(); onAttach() }, contentAlignment = Alignment.Center) { Icon(IconKind.Clip, Quiet, 22.dp) }
         Box(Modifier.weight(1f).heightIn(min = 44.dp, max = 140.dp).border(1.dp, OnBg.copy(alpha = 0.14f), RoundedCornerShape(22.dp)).padding(horizontal = 16.dp, vertical = 11.dp), contentAlignment = Alignment.CenterStart) {
             if (text.isEmpty()) Text(placeholder, color = Quiet, fontSize = 16.sp)
             androidx.compose.foundation.text.BasicTextField(
-                text, onText, Modifier.fillMaxWidth(), textStyle = androidx.compose.ui.text.TextStyle(color = OnBg, fontSize = 16.sp),
+                text, onText, Modifier.fillMaxWidth().pasteReceiver(onPaste), textStyle = androidx.compose.ui.text.TextStyle(color = OnBg, fontSize = 16.sp),
                 cursorBrush = androidx.compose.ui.graphics.SolidColor(Accent), maxLines = 6,
                 keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.Sentences, imeAction = imeAction),
                 keyboardActions = androidx.compose.foundation.text.KeyboardActions(onAny = { onImeAction?.invoke() ?: defaultKeyboardAction(imeAction) }),

@@ -103,6 +103,15 @@ class ChatTest {
         assertEquals(null to "Upload failed (403)", readUploadAnswer(403, "Bad origin"))
     }
 
+    @Test fun `the phone names its own attachments and knows which are pictures`() {
+        assertEquals("photo-20260102-030405.jpg", AttachNames.photo("20260102-030405"))
+        assertEquals("pasted-20260102-030405.png", AttachNames.pasted("image/png", "20260102-030405"))
+        assertEquals("pasted-20260102-030405-2.jpg", AttachNames.pasted("IMAGE/JPEG; charset=x", "20260102-030405", 2))
+        assertEquals("pasted-s.bin", AttachNames.pasted("application/x-unknown", "s"))
+        assertTrue(AttachNames.isImage("Screenshot.PNG")); assertTrue(AttachNames.isImage("image/webp"))
+        assertFalse(AttachNames.isImage("notes.txt")); assertFalse(AttachNames.isImage("noext"))
+    }
+
     @Test fun `markdown reads code, bold, italics, links, lists, headings and quotes`() {
         val b = ChatMarkdown.blocks("# Title\n\nSome `code`, **bold**, *it* and [a link](https://example.test/x).\n\n- one\n- two\n\n1. first\n\n> quoted\n\n```kt\nval x = 1\n```")
         assertEquals(Block.Heading(1, listOf(Span("Title"))), b[0])
@@ -116,5 +125,41 @@ class ChatTest {
         assertTrue(b[4] is Block.Quote)
         assertEquals(Block.Code("val x = 1", "kt"), b[5])
         assertEquals(listOf(Span("2 * 3 * 4")), ChatMarkdown.spans("2 * 3 * 4"))
+    }
+
+    private val cmds = listOf(
+        SlashCommand("compact", "Free up context", "builtin"), SlashCommand("cost", "Show cost", "builtin"),
+        SlashCommand("finish-ticket", "Open the PR for this ticket", "skill"), SlashCommand("review-pr", "Review the compact diff", "skill"),
+        SlashCommand("finish-ticket", "duplicate", "command"),
+    )
+
+    @Test fun `the bridge's commands answer is read, and a pane's other answers are told apart`() {
+        val m = parseChatMessage("""{"t":"commands","pane":"w1:p1","commands":[{"name":"cost","description":"Show cost","kind":"builtin","x":1},{"name":"","description":"","kind":"skill"}]}""") as ChatMsg.Commands
+        assertEquals("w1:p1", m.pane)
+        assertEquals(listOf(SlashCommand("cost", "Show cost", "builtin")), m.commands)
+        assertEquals("""{"t":"commands","pane":"w1:p1"}""", ChatSend.commands("w1:p1"))
+    }
+
+    @Test fun `the menu opens on a lone slash word and closes once there is a space or no slash`() {
+        assertEquals("", SlashMenu.query("/"))
+        assertEquals("fin", SlashMenu.query("/fin"))
+        assertNull(SlashMenu.query("/finish-ticket GH-1"))
+        assertNull(SlashMenu.query("hello /fin"))
+        assertNull(SlashMenu.query(""))
+        assertTrue(SlashMenu.suggest(cmds, null).isEmpty())
+    }
+
+    @Test fun `suggestions put prefix matches first, then name, then description matches, without repeats`() {
+        assertEquals(listOf("compact", "cost", "finish-ticket", "review-pr"), SlashMenu.suggest(cmds, "").map { it.name })
+        assertEquals(listOf("compact", "review-pr"), SlashMenu.suggest(cmds, "COMP").map { it.name })
+        assertEquals(listOf("finish-ticket", "review-pr"), SlashMenu.suggest(cmds, "i").map { it.name })
+        assertEquals(listOf("compact", "review-pr"), SlashMenu.suggest(cmds, "compact").map { it.name })
+        assertTrue(SlashMenu.suggest(cmds, "zzz").isEmpty())
+        assertEquals(SlashMenu.MAX, SlashMenu.suggest((1..20).map { SlashCommand("c$it", "", "command") }, "").size)
+    }
+
+    @Test fun `picking a command puts it in the box with a space, once`() {
+        assertEquals("/review-pr ", SlashMenu.insert(SlashCommand("review-pr", "", "skill")))
+        assertEquals("/model ", SlashMenu.insert(SlashCommand("/model", "", "builtin")))
     }
 }

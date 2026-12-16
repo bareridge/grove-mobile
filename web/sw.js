@@ -1,7 +1,7 @@
 // Minimal service worker so the app installs to the home screen.
 // Network first; the shell falls back to cache when the bridge is unreachable.
-const CACHE = "grove-mobile-v4";
-const SHELL = ["/", "/index.html", "/chat.js", "/epic.js", "/notify.js", "/bridges.js", "/app.js", "/style.css", "/icon.svg", "/manifest.webmanifest"];
+const CACHE = "grove-mobile-v5";
+const SHELL = ["/", "/index.html", "/chat.js", "/diff.js", "/epic.js", "/notify.js", "/bridges.js", "/app.js", "/style.css", "/icon.svg", "/manifest.webmanifest"];
 
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));

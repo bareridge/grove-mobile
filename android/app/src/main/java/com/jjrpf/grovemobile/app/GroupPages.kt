@@ -16,6 +16,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.dp
@@ -31,7 +32,7 @@ import androidx.lifecycle.viewModelScope
 private data class OpenPane(val bridge: String, val pane: String)
 
 @Composable
-fun GroupRoot(model: AppModel, group: LinkedGroup, bridges: List<Bridge>, settings: Settings, onSettings: () -> Unit, onBack: () -> Unit) {
+fun GroupRoot(model: AppModel, group: LinkedGroup, bridges: List<Bridge>, settings: Settings, onBack: () -> Unit) {
     val memberBridges = group.members.mapNotNull { id -> bridges.firstOrNull { it.id == id } }
     val clients = memberBridges.map { model.client(it) }
     // The bridge as saved now (a client keeps the one it was made with, before a rename or a new square).
@@ -48,6 +49,8 @@ fun GroupRoot(model: AppModel, group: LinkedGroup, bridges: List<Bridge>, settin
     var openPane by rememberSaveable { mutableStateOf<String?>(null) }
     var terminal by rememberSaveable { mutableStateOf(false) }
     var last by remember { mutableStateOf<Pair<String, Pane>?>(null) }
+    var more by remember { mutableStateOf<Row?>(null) }
+    var moreContinuing by remember { mutableStateOf<Row?>(null) }
     val o = openBridge?.let { b -> openPane?.let { OpenPane(b, it) } }
     val close = { openBridge = null; openPane = null; terminal = false }
     val client = o?.let { p -> clients.firstOrNull { it.bridge.id == p.bridge } }
@@ -56,7 +59,11 @@ fun GroupRoot(model: AppModel, group: LinkedGroup, bridges: List<Bridge>, settin
     if (pane != null && client != null) {
         last = client.bridge.id to pane
         BackHandler { close() }
-        if (pane.chat && !terminal) ChatScreen(client, pane, onTerminal = { terminal = true }) { close() }
+        // The worktree's sheet from the pane's header; an agent outside any worktree has none.
+        val member = members.firstOrNull { it.bridge.id == client.bridge.id }
+        val row = member?.grove?.rows?.firstOrNull { r -> panesOf(r, member.panes).any { it.id == pane.id } }
+        val onMore: (() -> Unit)? = row?.let { r -> { more = r } }
+        if (pane.chat && !terminal) ChatScreen(client, pane, onTerminal = { terminal = true }, onMore = onMore, secrets = model.secrets(client.bridge), worktree = member?.let { SecretSelect.worktreeOf(pane, it.grove?.rows.orEmpty(), it.panes) }) { close() }
         else {
             val input by model.input.collectAsState()
             val k = InputPrefs.paneKey(client.bridge.id, pane.id)
@@ -64,17 +71,26 @@ fun GroupRoot(model: AppModel, group: LinkedGroup, bridges: List<Bridge>, settin
                 client, pane, model.viewModelScope,
                 mode = input.mode(k, agent = pane.agent.isNotEmpty()), onMode = { m -> model.updateInput { it.withMode(k, m) } },
                 enterAfter = input.enterAfter(k), onEnterAfter = { on -> model.updateInput { it.withEnterAfter(k, on) } },
-                onChat = if (pane.chat) ({ terminal = false }) else null,
+                onChat = if (pane.chat) ({ terminal = false }) else null, onMore = onMore,
             ) { close() }
         }
+        more?.let { r ->
+            val info = member?.grove?.groves?.firstOrNull { it.id == r.grove }
+            RowSheet(client, r, member?.panes.orEmpty(), groveName = GroupBoard.badge(r.grove, member?.grove?.groves.orEmpty(), client.bridge), epicsOn = false,
+                onOpenPane = { more = null; openPane = it.id; terminal = false }, onEpic = {}, onClose = { more = null },
+                handoffOn = Handoffs.offered(r, info), onContinue = { more = null; moreContinuing = r })
+        }
+        moreContinuing?.let { r -> ContinueSheet(client, r, StartWhere(bridges.map { model.client(it) }, { settings.hidden(it) }) { id -> if (id !in group.members) model.open(id) }, onClose = { moreContinuing = null }) }
         return
     }
     val start = StartWhere(bridges.map { model.client(it) }, { settings.hidden(it) }) { id -> if (id !in group.members) model.open(id) }
-    GroupHome(group, clients, members, bridges, start, onOpenPane = { b, p -> openBridge = b.id; openPane = p.id; terminal = false }, onSettings = onSettings, onBack = onBack)
+    GroupHome(group, clients, members, bridges, start, onOpenPane = { b, p -> openBridge = b.id; openPane = p.id; terminal = false }, model = model, onBack = onBack)
 }
 
 @Composable
-private fun GroupHome(group: LinkedGroup, clients: List<BridgeClient>, members: List<Member>, bridges: List<Bridge>, start: StartWhere, onOpenPane: (Bridge, Pane) -> Unit, onSettings: () -> Unit, onBack: () -> Unit) {
+private fun GroupHome(group: LinkedGroup, clients: List<BridgeClient>, members: List<Member>, bridges: List<Bridge>, start: StartWhere, onOpenPane: (Bridge, Pane) -> Unit, model: AppModel, onBack: () -> Unit) {
+    var page by rememberSaveable { mutableStateOf(Nav.GROVE) }
+    BackHandler(enabled = page != Nav.GROVE) { page = Nav.GROVE }
     var machine by rememberSaveable { mutableStateOf("") }
     var query by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableStateOf("all") }
@@ -107,20 +123,33 @@ private fun GroupHome(group: LinkedGroup, clients: List<BridgeClient>, members: 
     val looseAgents = if (all) loose.filter { it.item.agent.isNotEmpty() } else emptyList()
     val looseTerms = if (all && query.isNotBlank()) loose.filter { it.item.agent.isEmpty() } else emptyList()
     val recent = GroupBoard.notices(shown)
+    // Each machine's waiting secret requests, collected so the page follows them.
+    val pendingSecrets = members.associate { m -> m.bridge.id to key(m.bridge.id) { model.secrets(m.bridge).ui.collectAsState().value.pending } }
     val health = GroupBoard.health(members)
+    // The bar has the pages and New; the header keeps only the cog for Settings.
     val tools: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {
-        ToolButton("Start work", { starting = true }) { Icon(IconKind.Plus, OnBg) }
-        ToolButton("Settings", onSettings) { Icon(IconKind.Gear, OnBg) }
+        ToolButton("Settings", { page = Nav.SETTINGS }) { Icon(IconKind.Gear, OnBg) }
     }
+    val needs = members.sumOf { m -> m.grove?.let { needsYouCount(it.rows, m.panes) } ?: 0 }
+    val tabs = Nav.groupBar.mapNotNull { PAGE_TABS[it] }.map { if (it.key == Nav.GROVE) it.copy(badge = needs) else it }
+    val backdrop = rememberBackdrop()
     Box(Modifier.fillMaxSize().statusBarsPadding()) {
-        Column(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().backdropSource(backdrop)) {
+          when (page) {
+            Nav.USAGE -> UsageScreen(model, UsageFocus(), onBack = { page = Nav.GROVE }, embedded = true)
+            Nav.SETTINGS -> SettingsScreen(model, onBack = { page = Nav.GROVE }, embedded = true, backButton = true)
+            else -> {
             LargeHeader(group.name, health.ifEmpty { "${members.size} machines" }, noteBad = health.isNotEmpty(), onNote = onBack, tools = tools)
             FilterRow(listOf("" to "All machines") + members.map { it.bridge.id to GroupBoard.machineLabel(it) }, machine, marks = machineMarks) { machine = it }
             SearchBox(query, { query = it }, "Search worktrees…")
             FilterRow(BOARD_FILTERS, filter) { filter = it }
-            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 40.dp)) {
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 110.dp)) {
                 // What each machine's last action is doing, from this phone.
                 shown.forEach { m -> item(key = "run-${m.bridge.id}") { RunBanner(clientOf(m.bridge)) } }
+                // An agent asking for a secret waits on a fingerprint: first on the page, as on a bridge's own page.
+                SecretSelect.forGroup(members, shown) { b -> pendingSecrets[b.id].orEmpty() }.forEach { (b, _) ->
+                    item(key = "secrets-${b.id}") { SecretCards(model.secrets(b), mark = if (members.size > 1) machineMarks[b.id] else null) }
+                }
                 GroupBoard.downNotes(shown).forEach { n -> item { Note(n, bad = true) } }
                 shown.forEach { m ->
                     val g = m.grove
@@ -134,7 +163,7 @@ private fun GroupHome(group: LinkedGroup, clients: List<BridgeClient>, members: 
                 }
                 groups.forEach { (k, list) ->
                     item(key = "head-$k") {
-                        GroupHeader(groupLabel(k), action = if (k == "done" || (k == "reviewed" && groups.none { it.first == "done" })) ({ LinkButton("Clean up") { pruning = true } }) else null)
+                        GroupHeader(groupLabel(k), action = if (k == "done" || (k == "reviewed" && groups.none { it.first == "done" })) ({ LinkButton("Prune") { pruning = true } }) else null)
                     }
                     item(key = "card-$k") {
                         GroupCard {
@@ -167,7 +196,10 @@ private fun GroupHome(group: LinkedGroup, clients: List<BridgeClient>, members: 
                 }
                 if (recent.isNotEmpty()) { item { GroupHeader("Just now") }; item { RecentNotices(recent.map { it.item }) } }
             }
+            }
+          }
         }
+        FloatingTabBar(tabs, page, { if (it == Nav.NEW) starting = true else page = it }, Modifier.align(Alignment.BottomCenter), backdrop)
     }
     sheet?.let { s ->
         val info = groveOf(s.bridge, s.item.grove)
@@ -185,7 +217,7 @@ private fun GroupHome(group: LinkedGroup, clients: List<BridgeClient>, members: 
     }
     if (pruning) {
         ConfirmDialog(
-            "Remove every finished worktree on ${shown.joinToString(" and ") { it.bridge.name }}?", "Removes each done and reviewed worktree, one at a time, as grove remove does. grove refuses any that aren't merged and clean.", "Remove them", danger = true,
+            "Prune finished worktrees on ${shown.joinToString(" and ") { it.bridge.name }}?", "Removes each done and reviewed worktree, one at a time, as grove remove does. grove refuses any that aren't merged and clean.", "Remove them", danger = true,
             onYes = {
                 pruning = false
                 shown.forEach { m ->

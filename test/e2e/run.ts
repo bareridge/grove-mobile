@@ -9,10 +9,12 @@ import { DEMO_DOC_B, DEMO_PANES, DEMO_PANES_B, DEMO_ROWS, DEMO_WORKSPACES, DEMO_
 import { parseGroves } from "grove-bridge/bridge/groves";
 import { launch } from "./cdp";
 import type { Delivery, Payload } from "grove-bridge/bridge/mobile/notify";
+import { fakeDiffExtension } from "../diff-fixture";
 
 const shots = process.argv[2] ?? join(import.meta.dir, "shots");
 mkdirSync(shots, { recursive: true });
 const calls: { args: string[]; env?: Record<string, string> }[] = [];
+const diffAsked: any[] = [];
 const fake = await startFakeHerdr({ panes: DEMO_PANES, workspaces: DEMO_WORKSPACES });
 // A fake push sender: it takes any https subscription and records what it would have sent.
 const pushed: { endpoint: string; payload: Payload }[] = [];
@@ -34,7 +36,7 @@ const bridge = startBridge({
   runGh: demoGh,
   jira: demoJira,
   http: demoHttp,
-  extensions: [mobile({ deliveries: { webpush: fakePush }, notifyBatchMs: 100 })],
+  extensions: [mobile({ deliveries: { webpush: fakePush }, notifyBatchMs: 100 }), fakeDiffExtension(diffAsked)],
 });
 await bridge.ready;
 const url = (layout?: string) => `http://127.0.0.1:${bridge.server.port}/${layout ? `?layout=${layout}` : ""}`;
@@ -214,6 +216,20 @@ await check("the filter chips narrow the Grove page", async () => {
   const t = await p.text("#list");
   expect(t.includes("GH-139-RetryJobs") && !t.includes("quick-TypoFix") && !t.includes("Other terminals"), "Needs you should show only what needs you");
   await p.clickText("All", "#filters", "button");
+});
+
+await check("a PR's chip opens it on GitHub, and the sheet spells out its checks and review", async () => {
+  await p.eval("window.__opened = []; window.open = (u) => (window.__opened.push(u), null)");
+  await p.clickText("#88", "#list", ".chip.link");
+  const opened = await p.eval<string[]>("window.__opened");
+  expect(JSON.stringify(opened) === '["https://github.com/demo/pr/88"]', `the chip opened ${JSON.stringify(opened)}`);
+  expect(await p.eval<boolean>("document.getElementById('sheet').hidden"), "tapping the chip should not also open the row's sheet");
+  await p.clickText("quick-DarkFooter", "#list", ".row-name");
+  await p.waitFor("!document.getElementById('sheet').hidden && document.querySelector('#sheet-card h2').innerText === 'quick-DarkFooter'");
+  const t = await p.text("#sheet-card");
+  expect(t.includes("Checks") && t.includes("1 passed") && t.includes("Review") && t.includes("Approved"), `the sheet says ${t}`);
+  await p.eval("document.getElementById('sheet-back').click()");
+  await sheetClosed();
 });
 
 const epicCall = (flag: string, key: string) => ["epic", "LED-40", "--repo", "ledger", flag, key];
@@ -421,6 +437,33 @@ await check("an agent going blocked in herdr reaches the device once, and opens 
   expect(!(await p.eval<string>("location.search")).includes("pane="), "the pane= stays in the address");
   await p.eval("history.back()");
   await p.waitFor("document.getElementById('pane').hidden");
+});
+await check("a prompt written while the agent works is queued, then sent once it settles", async () => {
+  fake.setStatus("w1:p1", "working");
+  fake.push({ event: "pane.agent_status_changed", data: { pane_id: "w1:p1", agent_status: "working" } });
+  await p.goto(`http://127.0.0.1:${bridge.server.port}/?pane=w1%3Ap1&layout=two`);
+  await p.waitFor("!document.getElementById('pane').hidden");
+  await p.waitFor("document.getElementById('pane-status').textContent === 'working'");
+  const typed = () => fake.calls.filter((c) => c.method === "pane.send_text" && JSON.stringify(c.params).includes("then run the tests")).length;
+  await p.eval("(() => { const t = document.getElementById('text'); t.value = 'then run the tests'; document.getElementById('compose').requestSubmit(); })()");
+  await p.waitFor("!document.getElementById('queue').hidden && document.getElementById('queue').innerText.includes('then run the tests')");
+  await Bun.sleep(300);
+  expect(typed() === 0, "typed into the agent mid-turn");
+  expect((await p.eval<string>("document.getElementById('text').value")) === "", "the box keeps the text");
+  fake.setStatus("w1:p1", "idle");
+  fake.push({ event: "pane.agent_status_changed", data: { pane_id: "w1:p1", agent_status: "idle" } });
+  for (let i = 0; i < 60 && typed() === 0; i++) await Bun.sleep(50);
+  expect(typed() === 1, "the queued prompt wasn't sent when the agent went idle");
+  await p.waitFor("document.getElementById('queue').hidden");
+  // Cancel and Edit take a prompt back out.
+  fake.setStatus("w1:p1", "working");
+  fake.push({ event: "pane.agent_status_changed", data: { pane_id: "w1:p1", agent_status: "working" } });
+  await p.waitFor("document.getElementById('pane-status').textContent === 'working'");
+  await p.eval("(() => { const t = document.getElementById('text'); t.value = 'draft two'; document.getElementById('compose').requestSubmit(); })()");
+  await p.waitFor("!document.getElementById('queue').hidden");
+  await p.clickText("Edit", "#queue", "button");
+  await p.waitFor("document.getElementById('queue').hidden");
+  expect((await p.eval<string>("document.getElementById('text').value")) === "draft two", "Edit didn't bring the text back");
 });
 await check("Notifications off unsubscribes this device", async () => {
   await p.click("#gear");
@@ -784,6 +827,39 @@ await check("chat: code blocks, outputs and messages copy exactly their text", a
   expect((await copy("[data-id=u1] > .copy")) === "make it **so**", "the user message as written");
   expect((await copy("[data-id=t1] .tool-out .copy", 1)) === "a.txt\n<b>.txt", "the tool's output");
   await p.eval("GMChat.reset()");
+});
+
+await check("Changes: a turn's diff, a comment on a line, and the comments go to the agent as one message", async () => {
+  await home("two");
+  await p.clickText("GH-142-RateLimiter", "#list", ".row");
+  await p.waitFor("!document.getElementById('pane').hidden && !document.getElementById('diff-btn').hidden");
+  await p.eval("document.getElementById('diff-btn').click()");
+  await sheetOpen();
+  await p.waitFor("document.querySelectorAll('#sheet-card .diff-file').length === 4");
+  expect(diffAsked.at(-1)?.base === "turn" && typeof diffAsked.at(-1)?.id === "number" && String(diffAsked.at(-1)?.pane).includes("w1:p1"), `asked ${JSON.stringify(diffAsked.at(-1))}`);
+  const t = await p.eval<string>("document.getElementById('sheet-card').innerText");
+  for (const s of ["src/a.ts", "logo.png", "binary", "src/old.ts → src/new.ts", "4 files, +123 −81", "turn start"]) expect(t.includes(s), `missing "${s}"`);
+  await p.eval("document.querySelector('#sheet-card .diff-file-head').click()");
+  await p.waitFor("document.querySelectorAll('#sheet-card .diff-row.add').length === 2");
+  expect((await p.eval<number>("document.querySelectorAll('#sheet-card .diff-row.del').length")) === 1, "one removed line");
+  await p.eval("document.querySelector('#sheet-card .diff-row.add .diff-line').click()");
+  await p.waitFor("!!document.querySelector('#sheet-card .diff-input')");
+  await p.eval("(() => { const f = document.querySelector('#sheet-card .diff-form'); f.querySelector('textarea').value = 'Why 2?'; f.requestSubmit(); })()");
+  await p.waitFor("!!document.querySelector('#sheet-card .diff-comment') && !document.querySelector('#sheet-card .diff-send').hidden");
+  const before = fake.calls.length;
+  await p.eval("document.querySelector('#sheet-card .diff-send').click()");
+  await p.waitFor("document.querySelector('#sheet-card .diff-send').hidden");
+  const typed = () => fake.calls.slice(before).filter((c) => c.method === "pane.send_text").map((c) => c.params.text ?? "").join("");
+  for (let i = 0; i < 40 && !typed().includes("Why 2?"); i++) await new Promise((r) => setTimeout(r, 50));
+  const sent = typed();
+  expect(sent.includes("Review comments on your changes (turn start):") && sent.includes("src/a.ts:2") && sent.includes("Why 2?"), `sent ${JSON.stringify(sent)}`);
+  await p.eval("document.querySelectorAll('#sheet-card .diff-seg')[1].click()");
+  await p.waitFor("document.querySelectorAll('#sheet-card .diff-file').length === 1");
+  expect(diffAsked.at(-1).base === "branch" && (await p.eval<string>("document.getElementById('sheet-card').innerText")).includes("origin/main"), "the branch diff, against origin/main");
+  await p.eval("document.getElementById('sheet-back').click()");
+  await sheetClosed();
+  await p.eval("history.back()");
+  await p.waitFor("document.getElementById('pane').hidden");
 });
 
 console.log(failed ? `\n${failed} check(s) failed` : "\nall checks passed");

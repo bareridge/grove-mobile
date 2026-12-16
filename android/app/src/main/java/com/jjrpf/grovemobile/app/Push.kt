@@ -3,6 +3,7 @@ package com.jjrpf.grovemobile.app
 import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
+import android.app.NotificationChannelGroup
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
@@ -83,6 +84,8 @@ class BridgeLink(private val bridge: Bridge, private val http: OkHttpClient) : L
     private var socket: WebSocket? = null
     private val opened = CompletableDeferred<Unit>()
     val notices = ArrayList<Notice>()
+    /** The panes the bridge reported on connecting, for the ongoing notification and the widget (#76). */
+    @Volatile var session: SessionView? = null
 
     suspend fun open(timeoutMs: Long = 8_000): Boolean {
         socket = http.newWebSocket(Request.Builder().url(BridgeAddress.wsUrl(bridge.url)).build(), object : WebSocketListener() {
@@ -91,6 +94,7 @@ class BridgeLink(private val bridge: Bridge, private val http: OkHttpClient) : L
                 val m = parseMessage(text) ?: return
                 if (calls.offer(m)) return
                 if (m is Msg.Notices) synchronized(notices) { notices += m.notices }
+                if (m is Msg.Session) session = m.view
             }
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) { calls.failAll("The connection to the bridge closed.") }
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
@@ -102,6 +106,7 @@ class BridgeLink(private val bridge: Bridge, private val http: OkHttpClient) : L
     }
 
     override suspend fun call(type: String, fields: JSONObject): Msg.Ok = callOver(calls, { socket }, type, fields)
+    override suspend fun ask(type: String, fields: JSONObject, timeoutMs: Long): Msg = askOver(calls, { socket }, type, fields, timeoutMs)
 
     /**
      * Asks for what the bridge sent after [since] and waits up to [waitMs] for the answer, which comes as soon as the
@@ -115,6 +120,13 @@ class BridgeLink(private val bridge: Bridge, private val http: OkHttpClient) : L
             kotlinx.coroutines.delay(100)
         }
         return synchronized(notices) { notices.toList() }
+    }
+
+    /** Waits up to [waitMs] for the bridge's panes; null if they didn't come (or herdr isn't reachable). */
+    suspend fun panes(waitMs: Long = 400): List<Pane>? {
+        val end = System.currentTimeMillis() + waitMs
+        while (session == null && System.currentTimeMillis() < end) kotlinx.coroutines.delay(100)
+        return session?.takeIf { it.connected }?.panes
     }
 
     fun close() { socket?.close(1000, null); socket?.cancel() }
@@ -137,6 +149,21 @@ object NoticeShower {
         val nm = context.getSystemService(NotificationManager::class.java)
         if (nm.getNotificationChannel(Channels.NEEDS_YOU) == null) nm.createNotificationChannel(NotificationChannel(Channels.NEEDS_YOU, "Waiting on you", NotificationManager.IMPORTANCE_HIGH).apply { description = "An agent is blocked until you answer it" })
         if (nm.getNotificationChannel(Channels.UPDATES) == null) nm.createNotificationChannel(NotificationChannel(Channels.UPDATES, "Grove updates", NotificationManager.IMPORTANCE_DEFAULT).apply { description = "An agent finished, your PRs changing, review requests" })
+        // Agent messages: one channel per priority, so the phone's own settings can quiet low ones and keep urgent ones loud.
+        val groupId = "agent-messages"
+        if (nm.getNotificationChannelGroup(groupId) == null) nm.createNotificationChannelGroup(NotificationChannelGroup(groupId, "Agent messages"))
+        fun agent(id: String, name: String, importance: Int, what: String) {
+            if (nm.getNotificationChannel(id) != null) return
+            nm.createNotificationChannel(NotificationChannel(id, name, importance).apply {
+                description = what
+                group = groupId
+                if (id == Channels.AGENT_URGENT) enableVibration(true)
+            })
+        }
+        agent(Channels.AGENT_LOW, "Agent messages: low", NotificationManager.IMPORTANCE_LOW, "What an agent or script sends with grove notify --priority low: silent, in the shade")
+        agent(Channels.AGENT_DEFAULT, "Agent messages", NotificationManager.IMPORTANCE_DEFAULT, "What an agent or script sends with grove notify")
+        agent(Channels.AGENT_HIGH, "Agent messages: high", NotificationManager.IMPORTANCE_HIGH, "grove notify --priority high: pops up")
+        agent(Channels.AGENT_URGENT, "Agent messages: urgent", NotificationManager.IMPORTANCE_HIGH, "grove notify --priority urgent: pops up and vibrates")
         if (nm.getNotificationChannel(Channels.OLD) != null) nm.deleteNotificationChannel(Channels.OLD)
     }
 
@@ -158,7 +185,7 @@ object NoticeShower {
         ensureChannels(context)
         val pi = PendingIntent.getActivity(context, 0, Intent(context, AppActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val text = if (push.count == 1) "Something needs a look" else "${push.count} updates"
-        NotificationManagerCompat.from(context).notify("bare".hashCode(), NotificationCompat.Builder(context, Channels.of(push.tag)).setSmallIcon(android.R.drawable.stat_notify_chat).setContentTitle("Grove").setContentText("$text. The bridge couldn't be reached to say what; open the app.").setAutoCancel(true).setContentIntent(pi).setGroup(GROUP).build())
+        NotificationManagerCompat.from(context).notify("bare".hashCode(), NotificationCompat.Builder(context, push.channel).setSmallIcon(android.R.drawable.stat_notify_chat).setContentTitle("Grove").setContentText("$text. The bridge couldn't be reached to say what; open the app.").setAutoCancel(true).setContentIntent(pi).setGroup(GROUP).build())
     }
 
     /** A tap opens the PR's page in the browser, or the app on that bridge (and the pane, when there is one). */
@@ -170,11 +197,11 @@ object NoticeShower {
         }
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         val pi = PendingIntent.getActivity(context, id, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        val urgent = p.channel == Channels.NEEDS_YOU
+        val urgent = Channels.loud(p.channel)
         return NotificationCompat.Builder(context, p.channel).setSmallIcon(android.R.drawable.stat_notify_chat).setContentTitle(p.shown.title).setContentText(p.shown.body).setStyle(NotificationCompat.BigTextStyle().bigText(p.shown.body))
             .setAutoCancel(true).setContentIntent(pi)
             .setCategory(if (urgent) Notification.CATEGORY_REMINDER else Notification.CATEGORY_STATUS)
-            .setPriority(if (urgent) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT) // Android 7, before channels
+            .setPriority(when { urgent -> NotificationCompat.PRIORITY_HIGH; p.channel == Channels.AGENT_LOW -> NotificationCompat.PRIORITY_LOW; else -> NotificationCompat.PRIORITY_DEFAULT }) // Android 7, before channels
     }
 }
 
@@ -192,8 +219,15 @@ class GroveMessagingService : FirebaseMessagingService() {
         // Firebase allows a data message about 10 seconds of work, and a high-priority one lifts Doze only that
         // long. So every bridge is asked at once (the push doesn't say which one sent it), each within 6 s to
         // connect and 2.5 s to answer, and whatever hasn't answered by then counts as not reached.
+        val read = java.util.concurrent.ConcurrentHashMap<String, List<Pane>>()
         val fetches = runBlocking(Dispatchers.IO) {
-            bridges.map { b -> async { withTimeoutOrNull(9_000) { fetch(b, store) } ?: WakeFetch(b.id, false, emptyList()) } }.awaitAll()
+            bridges.map { b -> async { withTimeoutOrNull(9_000) { fetch(b, store, read) } ?: WakeFetch(b.id, false, emptyList()) } }.awaitAll()
+        }
+        // The ongoing notification and the widget move with each push too, from the panes the same connection saw.
+        val settings = Settings.decode(getSharedPreferences("grove-native", 0).getString("settings", null))
+        val all = BridgeList.decode(getSharedPreferences("grove-native", 0).getString("bridges", null))
+        if (settings.ongoing || OngoingUi.hasWidgets(this)) {
+            OngoingUi.refresh(this, all.mapNotNull { b -> read[b.id]?.let { BridgePanes(b, it) } }, { settings.hidden(it) }, all, settings.ongoing)
         }
         val outcome = wakeOutcome(fetches, AppVisible.now)
         for ((id, got) in outcome.show) {
@@ -205,11 +239,13 @@ class GroveMessagingService : FirebaseMessagingService() {
         store.lastWake = wakeReport(received, fetches, outcome, System.currentTimeMillis())
     }
 
-    private suspend fun fetch(b: Bridge, store: PrefsPushStore): WakeFetch {
+    private suspend fun fetch(b: Bridge, store: PrefsPushStore, read: MutableMap<String, List<Pane>>): WakeFetch {
         val link = BridgeLink(b, Net.client)
         return try {
             if (!link.open(6_000)) WakeFetch(b.id, false, emptyList())
-            else WakeFetch(b.id, true, link.missed(watchSince(store.lastSeen(b.id), System.currentTimeMillis()), store.subId(b.id)))
+            else WakeFetch(b.id, true, link.missed(watchSince(store.lastSeen(b.id), System.currentTimeMillis()), store.subId(b.id))).also {
+                link.panes()?.let { panes -> read[b.id] = panes }
+            }
         } finally {
             link.close()
         }
