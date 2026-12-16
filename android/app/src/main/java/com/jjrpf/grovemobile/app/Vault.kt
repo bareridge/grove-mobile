@@ -18,8 +18,8 @@ import java.util.Base64
 // Everything here is additive: a bridge without the vault answers `vault.status` with "unknown message",
 // and then nothing of this is drawn.
 
-/** Letters, digits and `_`, at most 64: what the bridge takes as a secret's name (an environment variable's name). */
-private val VAULT_NAME = Regex("^[A-Za-z0-9_]{1,64}$")
+/** An environment variable's name, at most 64: what the bridge takes as a secret's name (letters, digits and `_`, not starting with a digit). */
+private val VAULT_NAME = Regex("^[A-Za-z_][A-Za-z0-9_]{0,63}$")
 
 fun validVaultName(name: String) = VAULT_NAME.matches(name)
 
@@ -57,6 +57,8 @@ data class VaultUi(
     val installed: Boolean = false,
     /** The bridge takes a remembered, typed secret under one signature (`vault.status` said `together`); without it the app asks twice, as before. */
     val together: Boolean = false,
+    /** The bridge can show a stored value to this phone (`vault.status` said `reveal`); an older one lists, stores and forgets only. */
+    val reveal: Boolean = false,
     /** The vault was set up on the bridge's machine. */
     val setup: Boolean = false,
     /** This phone holds the vault key. */
@@ -99,7 +101,7 @@ class VaultController(
     /** Asks the bridge whether it has the vault, and whether it is set up. A bridge without it (or out of reach) leaves it undrawn. */
     suspend fun refresh() {
         val s = try { link.ask("vault.status") as? Msg.VaultStatus } catch (e: BridgeError) { null }
-        update { copy(available = s != null, installed = s?.installed ?: false, setup = s?.setup ?: false, together = s?.together ?: false, hasKey = keys.has()) }
+        update { copy(available = s != null, installed = s?.installed ?: false, setup = s?.setup ?: false, together = s?.together ?: false, reveal = s?.reveal ?: false, hasKey = keys.has()) }
     }
 
     /** Sets the vault up: the bridge makes the key and hands it back sealed to a one-time key of this phone, which keeps it and shows it once for the backup. */
@@ -124,7 +126,7 @@ class VaultController(
                 keys.save(key)
                 update { copy(hasKey = true) }
             } catch (e: SignerError) {
-                update { copy(message = "The vault is set up, but this phone couldn't keep its key (${e.message}). Save the key shown here, then restore it in Settings → Secrets.", ok = false) }
+                update { copy(message = "The vault is set up, but this phone couldn't keep its key (${e.message}). Save the key shown here, then restore it in Settings → Vault.", ok = false) }
                 return@guarded false
             }
         } finally {
@@ -172,7 +174,7 @@ class VaultController(
     }
 
     private fun storable(name: String, value: String): ByteArray {
-        if (!validVaultName(name)) throw BridgeError("A secret's name is letters, digits and _ only (at most 64), so it can't be remembered under \"$name\".")
+        if (!validVaultName(name)) throw BridgeError("A secret's name is an environment variable's: letters, digits and _, not starting with a digit (at most 64), so it can't be remembered under \"$name\".")
         val bytes = value.toByteArray(Charsets.UTF_8)
         if (bytes.isEmpty()) throw BridgeError("Type or paste the value first.")
         if (bytes.size > MAX_INPUT_BYTES) { bytes.fill(0); throw BridgeError("That value is too long to remember (at most $MAX_INPUT_BYTES bytes).") }
@@ -195,6 +197,43 @@ class VaultController(
         val res = withKey { key, ok -> unseal(r, key, null, null, ok) }
         update { copy(names = res.names.sorted()) }
         true
+    }
+
+    /**
+     * Remembers [value] as [name] from the Vault page (add or edit: a `store` of the same name replaces it), one approval.
+     * Returns whether it was saved; if not, [VaultUi.message] says why.
+     */
+    suspend fun save(name: String, value: String) = guarded {
+        store(name, value)
+        update { copy(message = "Saved $name.", ok = true) }
+        true
+    }
+
+    /**
+     * Shows [name]'s value to this phone: a `reveal` (one approval) whose answer comes back sealed to a one-time key made here,
+     * so the bridge never sends it in the clear. The value is returned, never kept in [ui]; the caller forgets it when done.
+     * Null when it couldn't be read ([VaultUi.message] says why).
+     */
+    suspend fun reveal(name: String): String? {
+        var value: String? = null
+        guarded {
+            if (!state.value.reveal) throw BridgeError("Viewing a value needs a newer bridge.")
+            if (!validVaultName(name)) throw BridgeError("That isn't a name the vault can hold.")
+            requireKey()
+            val r = open("reveal", name)
+            val (sk, pk) = newRecipient()
+            try {
+                val res = withKey { key, ok -> unseal(r, key, null, pk, ok) }
+                val sealed = try { Base64.getDecoder().decode(res.value) } catch (e: IllegalArgumentException) { ByteArray(0) }
+                val plain = openVault(sealed, sk, pk, r.id, r.nonce) ?: throw BridgeError("The value couldn't be opened on this phone.")
+                value = String(plain, Charsets.UTF_8)
+                plain.fill(0)
+            } finally {
+                sk.fill(0)
+            }
+            true
+        }
+        return value
     }
 
     /** Forgets [name] in the vault (one approval). */
@@ -226,6 +265,9 @@ class VaultController(
         true
     }
 
+    /** The Vault page was left: the names (and any message) are forgotten, so the next visit asks for the list again and never shows an old one. */
+    fun leave() = update { copy(names = null, message = null, ok = false) }
+
     /** Removes the vault key from this phone (the backup is untouched): it can't unseal anything until restored. */
     fun forgetKey() {
         keys.forget()
@@ -243,8 +285,8 @@ class VaultController(
     private fun requireKey(fromStatus: Boolean = true) {
         requirePaired()
         if (fromStatus && !state.value.available) throw BridgeError("This bridge has no vault turned on.")
-        if (fromStatus && !state.value.setup) throw BridgeError("The vault isn't set up yet: Settings → Secrets.")
-        if (!keys.has()) throw BridgeError("This phone doesn't hold the vault key: restore it from your backup in Settings → Secrets.")
+        if (fromStatus && !state.value.setup) throw BridgeError("The vault isn't set up yet: Settings → Vault.")
+        if (!keys.has()) throw BridgeError("This phone doesn't hold the vault key: restore it from your backup in Settings → Vault.")
     }
 
     /** Opens a request of [op] (a phone's own: `setup`, `store`, `list`, `forget`) and checks what came back is what was asked. */

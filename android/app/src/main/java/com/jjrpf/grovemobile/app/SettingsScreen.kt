@@ -67,6 +67,10 @@ fun SettingsScreen(
     BackHandler(enabled = sub.isNotEmpty()) { sub = "" }
     // Only where a bridge serves two or more groves is there anything to hide.
     val choiceBridges = bridges.filter { b -> hasGroveChoice(model.client(b).grove.collectAsState().value?.groves?.size) }
+    if (sub == VAULT) {
+        VaultPage(model, embedded, back = { sub = "" })
+        return
+    }
     if (sub == NOTIFICATIONS) {
         NotificationsSettings(model, notify, online, groves, embedded, back = { sub = "" })
         return
@@ -91,6 +95,13 @@ fun SettingsScreen(
                 Column(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClickLabel = "Notifications") { sub = NOTIFICATIONS }.padding(top = 12.dp)) {
                     Text("Notifications", style = MaterialTheme.typography.titleMedium)
                     Text(notifyStatus(ui, notify != null), color = quiet, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+            // The Grove vault: one page per bridge to see, change, add and forget what it remembers.
+            if (bridges.isNotEmpty()) item(key = "vault") {
+                Column(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClickLabel = "Vault") { sub = VAULT }.padding(top = 12.dp)) {
+                    Text("Vault", style = MaterialTheme.typography.titleMedium)
+                    Text("See, change, add and forget the secrets a bridge remembers.", color = quiet, style = MaterialTheme.typography.bodySmall)
                 }
             }
             item { Heading("Look and feel") }
@@ -168,6 +179,9 @@ private fun Switch(label: String, checked: Boolean, onChange: (Boolean) -> Unit)
 
 /** The Notifications sub-page's name: what [SettingsScreen] is told to start on, and its state key. */
 internal const val NOTIFICATIONS = "notifications"
+
+/** The Vault sub-page's state key. */
+internal const val VAULT = "vault"
 
 private val HAPTIC_CHOICES = listOf("off" to "Off", "light" to "Light", "medium" to "Medium", "strong" to "Strong")
 

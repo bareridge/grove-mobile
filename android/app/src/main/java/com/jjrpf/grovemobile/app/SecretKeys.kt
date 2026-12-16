@@ -163,7 +163,7 @@ class PrefsSecretStore(context: Context) : SecretStore {
  * request's own prompt (SecretSigner.approveVault), so one fingerprint both opens it and signs the request. It is
  * locked for good when the enrolled biometrics change. Only the wrapped bytes
  * are kept (in private preferences); the key itself exists in memory only while an approved operation uses it.
- * If it is lost, it is restored from the person's backup (Settings → Secrets).
+ * If it is lost, it is restored from the person's backup (Settings → Vault).
  */
 class KeystoreVaultKey(private val context: Context, bridgeId: String) : VaultKeyHolder {
     private companion object { const val UNLOCKED_SECONDS = 10 }
@@ -232,11 +232,11 @@ class KeystoreVaultKey(private val context: Context, bridgeId: String) : VaultKe
         if (!supported) throw SignerError(why)
         val activity = PromptHost.activity ?: throw SignerError("Open the app to approve.")
         val wrapped = try { java.util.Base64.getDecoder().decode(prefs.getString(slot, null) ?: "") } catch (e: IllegalArgumentException) { ByteArray(0) }
-        if (wrapped.size <= 12 + 16) throw SignerError("This phone doesn't hold the vault key: restore it from your backup in Settings → Secrets.")
+        if (wrapped.size <= 12 + 16) throw SignerError("This phone doesn't hold the vault key: restore it from your backup in Settings → Vault.")
         needBiometrics()
         var old = false
         val cipher = try {
-            val secret = keyStore().getKey(alias, null) as? SecretKey ?: throw SignerError("This phone's vault key is gone: restore it from your backup in Settings → Secrets.")
+            val secret = keyStore().getKey(alias, null) as? SecretKey ?: throw SignerError("This phone's vault key is gone: restore it from your backup in Settings → Vault.")
             old = perUse(secret)
             val c = Cipher.getInstance("AES/GCM/NoPadding")
             try {
@@ -248,15 +248,15 @@ class KeystoreVaultKey(private val context: Context, bridgeId: String) : VaultKe
             }
             c
         } catch (e: KeyPermanentlyInvalidatedException) {
-            throw SignerError("Your biometrics changed, so this phone's vault key was locked for good: restore it from your backup in Settings → Secrets.")
+            throw SignerError("Your biometrics changed, so this phone's vault key was locked for good: restore it from your backup in Settings → Vault.")
         } catch (e: SignerError) {
             throw e
         } catch (e: Exception) {
-            throw SignerError("This phone's vault key can't be used: ${e.message ?: "unknown error"}. Restore it from your backup in Settings → Secrets.")
+            throw SignerError("This phone's vault key can't be used: ${e.message ?: "unknown error"}. Restore it from your backup in Settings → Vault.")
         }
         // A key kept by an older build needs its own fingerprint, every time: once more, then it moves to the new kind.
         val authed = if (old) prompt(activity, cipher, "Unseal the vault", "The vault opens only for this one request")!! else cipher
-        val key = try { authed.doFinal(wrapped, 12, wrapped.size - 12) } catch (e: Exception) { throw SignerError("The vault key couldn't be opened: restore it from your backup in Settings → Secrets.") }
+        val key = try { authed.doFinal(wrapped, 12, wrapped.size - 12) } catch (e: Exception) { throw SignerError("The vault key couldn't be opened: restore it from your backup in Settings → Vault.") }
         if (old) try { rewrap(key) } catch (_: Exception) { /* kept as it was: it still works, with two fingerprints */ }
         return key
     }
