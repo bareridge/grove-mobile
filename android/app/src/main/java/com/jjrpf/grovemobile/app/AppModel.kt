@@ -81,7 +81,14 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     fun client(b: Bridge): BridgeClient = clients.getOrPut(b.id) {
         BridgeClient(b, http, viewModelScope, chatCache).also {
             // What was shown while the app is open is not shown again when a push wakes it later.
-            it.onNotices = { got -> pushStore.setLastSeen(b.id, newestAt(got, pushStore.lastSeen(b.id))) }
+            it.subscription = { pushStore.subId(b.id) }
+            it.onNotices = { got ->
+                // An agent message shown only on a page the person may not be on would be lost: the push that follows finds it seen.
+                // So it is posted like the push would have, on its priority's channel.
+                val posted = postedWhileOpen(got, it.filtered)
+                if (posted.isNotEmpty()) NoticeShower.show(getApplication(), b, posted)
+                pushStore.setLastSeen(b.id, newestAt(got, pushStore.lastSeen(b.id)))
+            }
             if (started) it.start()
         }
     }

@@ -388,6 +388,8 @@ What an agent or script sends with `grove notify` arrives as its own kind of not
 - **An Agent messages list** on the bridge's Grove page: the last 50 of what the bridge keeps (7 days, up to 200), newest first, with the worktree, agent and how long ago (the machine too, with more than one). Tap one to open its chat or link. It appears only once the bridge has some; a bridge from before agent messages shows nothing and nothing else changes.
 - **Mute per worktree.** **Mute** on a message, or the worktree's switch under Notifications ("Agent messages from"), silences that worktree's messages on this device; the bridge applies it (`prefs.worktrees`), so nothing is sent to the phone. Only a worktree that has sent a message, or one already muted, is offered. "Agent messages" is also a switch of its own among the kinds, and quiet hours, Quiet and the grove switches apply to these like to every notice.
 
+With the app open, a message is posted as a notification too (once notifications are on for that bridge, so your switches apply), not only shown on the Grove page.
+
 The web app's service worker already shows the bridge's push for them; the list, channels and mute are native-only so far.
 
 **What's in flight (native app).** Two optional views of how many agents need you, are working or are done, per machine:

@@ -78,6 +78,11 @@ class BridgeClient(val bridge: Bridge, private val http: OkHttpClient, private v
     val notices: StateFlow<List<Notice>> = noticesFlow
     /** Called with each batch as it comes, so the app can remember what it has shown. */
     var onNotices: ((List<Notice>) -> Unit)? = null
+    /** This device's subscription on the bridge, when it has one: the open app's `notices.watch` then carries it, and the bridge applies the device's switches to what it sends. */
+    var subscription: () -> String? = { null }
+    /** True when the current connection's watch carries a subscription, so what came over it already passed this device's switches. */
+    @Volatile var filtered = false
+        private set
 
     override suspend fun call(type: String, fields: JSONObject): Msg.Ok = callOver(calls, { socket }, type, fields)
     override suspend fun ask(type: String, fields: JSONObject, timeoutMs: Long): Msg = askOver(calls, { socket }, type, fields, timeoutMs)
@@ -128,7 +133,10 @@ class BridgeClient(val bridge: Bridge, private val http: OkHttpClient, private v
                         wait = 1_000L
                         connFlow.value = Conn.Online
                         webSocket.send("""{"t":"grove.watch"}""")
-                        webSocket.send("""{"t":"notices.watch"}""") // notices while the app is open need no Firebase
+                        // Notices while the app is open need no Firebase. With a subscription the bridge applies this device's switches (muted worktrees, quiet hours) as it does to the push.
+                        val sub = subscription()
+                        filtered = sub != null
+                        webSocket.send(noticesWatch(sub))
                         webSocket.send("""{"t":"secrets.watch"}""") // a bridge without the secrets extension answers "unknown message", which is ignored
                         chat.connected()
                     }

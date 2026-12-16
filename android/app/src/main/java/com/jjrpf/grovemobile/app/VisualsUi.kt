@@ -16,12 +16,13 @@ import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -91,7 +92,13 @@ private fun VisualCard(env: VisualsEnv, ref: VisualRef) {
             }
             is Visual.Image -> {
                 val bmp by produceState<ImageBitmap?>(null, v) { value = withContext(Dispatchers.Default) { decodeBounded(v.bytes, 1600) } }
-                bmp?.let { Image(it, ref.label, Modifier.fillMaxWidth().heightIn(max = 320.dp).clickable { full = true }, contentScale = ContentScale.Fit) }
+                bmp?.let { b ->
+                    // Drawn at the card's width (a small picture scales up), never taller than 320dp: see Visuals.pictureSize.
+                    BoxWithConstraints(Modifier.fillMaxWidth().clickable { full = true }, contentAlignment = Alignment.Center) {
+                        val (w, h) = Visuals.pictureSize(b.width, b.height, maxWidth.value, 320f)
+                        Image(b, ref.label, Modifier.size(w.dp, h.dp), contentScale = ContentScale.Fit)
+                    }
+                }
                     ?: Text("That picture can't be shown.", color = Quiet, fontSize = 13.sp, modifier = Modifier.padding(10.dp))
             }
             is Visual.Html -> Box(Modifier.fillMaxWidth().height(260.dp)) {

@@ -175,4 +175,54 @@ class AgentMessagesTest {
         val m = parseMessage("""{"t":"ok","id":3,"notices":[${wire("a")},${wire("b", at = 2)},{"kind":"agent"}]}""")
         assertEquals(listOf("a", "b"), (m as Msg.Ok).notices.map { it.id })
     }
+    // ---- a message must show as a notification whether the app is open or closed ----
+
+    private fun other(id: String, kind: String, at: Long) = Notice(id, kind, "x", "", "", "$kind $id", "", "$kind:$id", "w1:p2", null, at)
+
+    @Test fun `an open app posts agent messages as notifications, and only once the bridge applied this device's switches`() {
+        val got = listOf(n("m1", "high", at = 2000), other("f1", "finished", 2100))
+        assertEquals(listOf("m1"), postedWhileOpen(got, filtered = true).map { it.id })
+        // Not subscribed: the watch carries no switches, so a muted worktree can't be told from the rest. Nothing is posted.
+        assertTrue(postedWhileOpen(got, filtered = false).isEmpty())
+        val p = planNotifications("b", postedWhileOpen(got, filtered = true)).single()
+        assertEquals(Channels.AGENT_HIGH, p.channel)
+        assertEquals(Tap.PaneOf("b", "w1:p1"), p.tap)
+    }
+
+    @Test fun `an app that was open when the message came has it posted, so the push that follows has nothing left to add`() {
+        val m = n("m1", "default", at = 5000)
+        // The open app posts it and marks it seen; the push's wake then asks from there and the bridge has nothing newer.
+        val seen = newestAt(listOf(m), 1000)
+        assertEquals(5000L, seen)
+        assertEquals(1, planNotifications("b", postedWhileOpen(listOf(m), true)).size)
+        val wake = wakeOutcome(listOf(WakeFetch("b", true, emptyList())), appVisible = true)
+        assertTrue(wake.show.isEmpty())
+        assertFalse(wake.bare)
+    }
+
+    @Test fun `a push that finds the message while the app is closed shows it on its priority's channel`() {
+        val wake = wakeOutcome(listOf(WakeFetch("b", true, listOf(n("m1", "high", at = 5000)))), appVisible = false)
+        val shown = planNotifications("b", wake.show.getValue("b")).single()
+        assertEquals(Channels.AGENT_HIGH, shown.channel)
+        assertTrue(wakeReport(6000, listOf(WakeFetch("b", true, wake.show.getValue("b"))), wake, 6500).contains("1 shown"))
+        // And what it was asked from: the first time, a minute back, so a message sent just before the wake isn't missed.
+        assertEquals(940_000L, watchSince(0, 1_000_000))
+    }
+
+    @Test fun `switches saved by an older build, with no agent key, still let agent messages through`() {
+        val old = JSONObject("""{"kinds":{"waiting":true,"finished":true,"pr":true,"review":true},"quiet":false,"groves":{}}""")
+        val prefs = NoticePrefs.from(old)
+        assertEquals(true, prefs.kinds["agent"])
+        assertTrue(Settings.decode("""{"kinds":{"waiting":true,"finished":false}}""").notifyKinds.getValue("agent"))
+        // What is sent back to the bridge says agent is on, rather than leaving it to a default.
+        assertEquals(true, prefs.toJson().getJSONObject("kinds").getBoolean("agent"))
+        assertEquals(true, Settings.decode(null).notifyPrefs().getJSONObject("kinds").getBoolean("agent"))
+    }
+
+    @Test fun `the open app's watch carries the subscription, and without one is the plain watch`() {
+        assertEquals("""{"t":"notices.watch"}""", noticesWatch(null))
+        val m = JSONObject(noticesWatch("sub-1"))
+        assertEquals("notices.watch", m.getString("t"))
+        assertEquals("sub-1", m.getString("sub"))
+    }
 }
