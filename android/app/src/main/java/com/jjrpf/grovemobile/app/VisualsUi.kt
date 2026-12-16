@@ -94,9 +94,9 @@ private fun VisualCard(env: VisualsEnv, ref: VisualRef) {
                 val bmp by produceState<ImageBitmap?>(null, v) { value = withContext(Dispatchers.Default) { decodeBounded(v.bytes, 1600) } }
                 bmp?.let { b ->
                     // Drawn at the card's width (a small picture scales up), never taller than 320dp: see Visuals.pictureSize.
-                    BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    BoxWithConstraints(Modifier.fillMaxWidth().clickable { full = true }, contentAlignment = Alignment.Center) {
                         val (w, h) = Visuals.pictureSize(b.width, b.height, maxWidth.value, 320f)
-                        Image(b, ref.label, Modifier.size(w.dp, h.dp).clickable { full = true }, contentScale = ContentScale.Fit)
+                        Image(b, ref.label, Modifier.size(w.dp, h.dp), contentScale = ContentScale.Fit)
                     }
                 }
                     ?: Text("That picture can't be shown.", color = Quiet, fontSize = 13.sp, modifier = Modifier.padding(10.dp))
