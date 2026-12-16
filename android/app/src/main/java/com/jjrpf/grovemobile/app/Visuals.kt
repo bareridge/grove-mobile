@@ -144,6 +144,17 @@ object Visuals {
             "</head><body>" + html + "</body></html>"
     }
 
+    /**
+     * The size a picture card draws a picture at, in the same unit as [availWidth] and [maxHeight]: the card's full
+     * width, scaled up or down with the aspect ratio kept, and shrunk to fit when that would pass [maxHeight].
+     * A picture with no size gives the card's width and 0 height (nothing to draw).
+     */
+    fun pictureSize(width: Int, height: Int, availWidth: Float, maxHeight: Float): Pair<Float, Float> {
+        if (width <= 0 || height <= 0 || availWidth <= 0f || maxHeight <= 0f) return availWidth.coerceAtLeast(0f) to 0f
+        val scale = minOf(availWidth / width, maxHeight / height)
+        return width * scale to height * scale
+    }
+
     /** The name a visual is shared under: its own file name, else one from its kind. */
     fun shareName(ref: VisualRef, mime: String): String {
         val base = ref.label.replace(Regex("[^A-Za-z0-9._-]"), "_").ifEmpty { "visual" }

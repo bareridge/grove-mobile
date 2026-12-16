@@ -190,4 +190,21 @@ class VisualsTest {
         assertEquals(listOf("mobile", "files"), (parseMessage("""{"t":"bridge","bridge":{"protocol":1,"extensions":["mobile","files"]}}""") as Msg.BridgeInfo).extensions)
         assertNull((parseMessage("""{"t":"bridge","bridge":{"protocol":1}}""") as Msg.BridgeInfo).extensions)
     }
+
+    @Test fun `a small picture is scaled up to the card's width, keeping its shape`() {
+        assertEquals(360f to 180f, Visuals.pictureSize(96, 48, 360f, 320f))
+    }
+
+    @Test fun `a tall picture is capped at the maximum height, narrower than the card`() {
+        assertEquals(150f to 300f, Visuals.pictureSize(100, 200, 360f, 300f))
+    }
+
+    @Test fun `a large picture is scaled down to the card`() {
+        assertEquals(400f to 300f, Visuals.pictureSize(1600, 1200, 400f, 320f))
+    }
+
+    @Test fun `a picture with no size or a card with no room draws nothing`() {
+        assertEquals(360f to 0f, Visuals.pictureSize(0, 0, 360f, 320f))
+        assertEquals(0f to 0f, Visuals.pictureSize(10, 10, 0f, 320f))
+    }
 }
