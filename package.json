@@ -15,7 +15,7 @@
     "e2e": "bun test/e2e/run.ts"
   },
   "dependencies": {
-    "grove-bridge": "git+https://github.com/bareridge/grove.git#v1.2.0-edge.13"
+    "grove-bridge": "git+https://github.com/bareridge/grove.git#v1.2.0"
   },
   "devDependencies": {
     "@types/bun": "1.2.17",
