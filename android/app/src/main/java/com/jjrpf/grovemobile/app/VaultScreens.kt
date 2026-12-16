@@ -86,6 +86,8 @@ private fun VaultBody(bridgeName: String, vault: VaultController, secrets: Secre
     val state = vaultPageState(ui)
     val offers = vaultOffers(ui)
     BackHandler(enabled = open != null || adding) { open = null; adding = false }
+    // Leaving the page forgets the names: the next visit asks for the list again.
+    DisposableEffect(Unit) { onDispose { vault.leave() } }
     // Opening the page asks for one fingerprint, to list the names: nothing is unsealed but names.
     LaunchedEffect(sui.registered) {
         vault.refresh()
@@ -145,37 +147,36 @@ private fun VaultDetail(name: String, vault: VaultController, ui: VaultUi, offer
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     // Not rememberSaveable: a value never goes into saved state.
-    var value by remember(name) { mutableStateOf<String?>(null) }
+    var ed by remember(name) { mutableStateOf(VaultEdit()) }
     var shown by remember(name) { mutableStateOf(false) }
-    var edit by remember(name) { mutableStateOf("") }
     var copied by remember(name) { mutableStateOf(false) }
     var confirmDelete by remember(name) { mutableStateOf(false) }
     // One fingerprint to read it, only on a bridge that can.
     LaunchedEffect(name) {
-        if (offers.view) vault.reveal(name)?.let { value = it; edit = it }
+        if (offers.view) vault.reveal(name)?.let { ed = ed.revealed(it) }
     }
-    DisposableEffect(name) { onDispose { value = null; edit = "" } }
+    DisposableEffect(name) { onDispose { ed = VaultEdit() } }
     Text(name, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleMedium)
     if (offers.view) {
-        val v = value
+        val v = ed.value
         if (v != null) {
             Text(if (shown) v else VAULT_MASK, fontFamily = FontFamily.Monospace, softWrap = true)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                 PillButton(if (shown) "Hide" else "Show", { shown = !shown }, Modifier.weight(1f))
                 PillButton(if (copied) "Copied" else "Copy", { VaultClip.copy(context, "Grove vault value", v); copied = true }, Modifier.weight(1f))
             }
-            Text("Copy marks the clipboard sensitive and clears it after $VAULT_CLIP_SECONDS seconds.", color = Quiet, style = MaterialTheme.typography.bodySmall)
+            Text("Copy marks the clipboard sensitive and clears it after $VAULT_CLIP_SECONDS seconds, once this app can see the clipboard again if you switch away.", color = Quiet, style = MaterialTheme.typography.bodySmall)
         } else if (ui.busy) {
             Text("Waiting for your fingerprint…", color = Quiet)
         } else {
-            PillButton("Show the value", { scope.launch { vault.reveal(name)?.let { value = it; edit = it } } }, Modifier.fillMaxWidth())
+            PillButton("Show the value", { scope.launch { vault.reveal(name)?.let { ed = ed.revealed(it) } } }, Modifier.fillMaxWidth())
         }
     } else {
         offers.note?.let { Text(it, color = Quiet, style = MaterialTheme.typography.bodySmall) }
     }
     Text(if (offers.view) "Change the value" else "Replace the value", color = Quiet, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 8.dp))
-    SecureField(edit, { edit = it }, shown && offers.view, "New value")
-    PillButton("Save", { scope.launch { if (vault.save(name, edit)) { value = edit.takeIf { offers.view } } } }, Modifier.fillMaxWidth(), primary = true, enabled = !ui.busy && edit.isNotEmpty() && edit != value)
+    SecureField(ed.draft, { ed = ed.typed(it) }, shown && offers.view, "New value")
+    PillButton("Save", { val sent = ed.draft; scope.launch { if (vault.save(name, sent)) ed = ed.saved(sent, offers.view) } }, Modifier.fillMaxWidth(), primary = true, enabled = !ui.busy && ed.canSave)
     PillButton("Delete", { confirmDelete = true }, Modifier.fillMaxWidth(), danger = true, enabled = !ui.busy)
     LinkButton("Back to the list") { onGone() }
     if (confirmDelete) ConfirmDialog(
@@ -204,7 +205,11 @@ private fun VaultAdd(vault: VaultController, ui: VaultUi, names: List<String>?, 
     }
 }
 
-/** The clipboard, for a value: marked sensitive (Android 13+) and cleared after [VAULT_CLIP_SECONDS] seconds, if it still holds what was copied. */
+/**
+ * The clipboard, for a value: marked sensitive (Android 13+) and cleared after [VAULT_CLIP_SECONDS] seconds if it still holds
+ * what was copied. An app that isn't in front can't read the clipboard, so then it tries again every few seconds (for up to
+ * [VAULT_CLIP_GIVE_UP_SECONDS]) and clears as soon as it can see that the clip is still its own.
+ */
 internal object VaultClip {
     private val handler = Handler(Looper.getMainLooper())
     private var pending: Runnable? = null
@@ -216,10 +221,16 @@ internal object VaultClip {
         clip.description.extras = PersistableBundle().apply { putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true) }
         cm.setPrimaryClip(clip)
         pending?.let(handler::removeCallbacks)
-        val wipe = Runnable {
-            // Only our own copy: something the person copied since is theirs.
-            if (cm.primaryClipDescription?.label == label) try { cm.clearPrimaryClip() } catch (_: Exception) {}
-            pending = null
+        var waited = VAULT_CLIP_SECONDS
+        val wipe = object : Runnable {
+            override fun run() {
+                val label2 = try { cm.primaryClipDescription?.label?.toString() } catch (_: Exception) { null }
+                when (clipWipe(label2, label)) {
+                    ClipWipe.Clear -> { try { cm.clearPrimaryClip() } catch (_: Exception) {}; pending = null }
+                    ClipWipe.Retry -> if (waited < VAULT_CLIP_GIVE_UP_SECONDS) { waited += VAULT_CLIP_RETRY_SECONDS; handler.postDelayed(this, VAULT_CLIP_RETRY_SECONDS * 1000L) } else pending = null
+                    ClipWipe.Drop -> pending = null
+                }
+            }
         }
         pending = wipe
         handler.postDelayed(wipe, VAULT_CLIP_SECONDS * 1000L)

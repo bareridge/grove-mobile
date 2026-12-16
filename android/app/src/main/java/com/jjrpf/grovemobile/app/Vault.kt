@@ -265,6 +265,9 @@ class VaultController(
         true
     }
 
+    /** The Vault page was left: the names (and any message) are forgotten, so the next visit asks for the list again and never shows an old one. */
+    fun leave() = update { copy(names = null, message = null, ok = false) }
+
     /** Removes the vault key from this phone (the backup is untouched): it can't unseal anything until restored. */
     fun forgetKey() {
         keys.forget()

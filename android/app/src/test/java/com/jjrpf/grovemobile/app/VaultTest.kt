@@ -791,4 +791,47 @@ class VaultTest {
         // list, store, reveal, forget: one approval each.
         assertEquals(4, signer.approvals)
     }
+
+    // ---- review fixes ----
+
+    @Test fun `leaving the page forgets the names, so the next visit asks for the list again`() = runBlocking {
+        withKey()
+        val v = ready()
+        v.loadNames()
+        assertEquals(listOf("API_TOKEN"), v.ui.value.names)
+        v.leave()
+        assertNull(v.ui.value.names)
+        assertNull(v.ui.value.message)
+        // Another phone changed the vault meanwhile: the new visit lists what is really there, with its own approval.
+        bridge.names = mutableListOf("OTHER_NAME")
+        v.loadNames()
+        assertEquals(listOf("OTHER_NAME"), v.ui.value.names)
+        assertEquals(2, signer.approvals)
+    }
+
+    @Test fun `a reply never overwrites what was typed meanwhile, and what was saved is what was sent`() {
+        // A value arrives while the field is empty or untouched: it fills it.
+        assertEquals(VaultEdit("v1", "v1"), VaultEdit().revealed("v1"))
+        assertEquals(VaultEdit("v2", "v2"), VaultEdit("v1", "v1").revealed("v2"))
+        // Typed before it arrived: the draft stays, the value is still known.
+        assertEquals(VaultEdit("v1", "typed"), VaultEdit().typed("typed").revealed("v1"))
+        // Saved A, then typed B before the answer: the value is A, the draft stays B and can still be saved.
+        val after = VaultEdit("v1", "A").typed("B").saved("A", view = true)
+        assertEquals(VaultEdit("A", "B"), after)
+        assertTrue(after.canSave)
+        // Saved and not edited since: nothing left to save.
+        assertFalse(VaultEdit("v1", "A").saved("A", view = true).canSave)
+        // A bridge that can't reveal never learns a value; the field is cleared only if it still holds what was sent.
+        assertEquals(VaultEdit(null, ""), VaultEdit(null, "A").saved("A", view = false))
+        assertEquals(VaultEdit(null, "B"), VaultEdit(null, "B").saved("A", view = false))
+        assertFalse(VaultEdit().canSave)
+        assertFalse(VaultEdit("v1", "v1").canSave)
+    }
+
+    @Test fun `a copied value is wiped when it is still ours, retried when the clipboard can't be read, and left when it is someone else's`() {
+        assertEquals(ClipWipe.Clear, clipWipe("Grove vault value", "Grove vault value"))
+        assertEquals(ClipWipe.Retry, clipWipe(null, "Grove vault value"))
+        assertEquals(ClipWipe.Drop, clipWipe("Something else", "Grove vault value"))
+        assertTrue(VAULT_CLIP_RETRY_SECONDS < VAULT_CLIP_GIVE_UP_SECONDS)
+    }
 }
