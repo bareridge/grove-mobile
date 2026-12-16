@@ -218,4 +218,11 @@ class AgentMessagesTest {
         assertEquals(true, prefs.toJson().getJSONObject("kinds").getBoolean("agent"))
         assertEquals(true, Settings.decode(null).notifyPrefs().getJSONObject("kinds").getBoolean("agent"))
     }
+
+    @Test fun `the open app's watch carries the subscription, and without one is the plain watch`() {
+        assertEquals("""{"t":"notices.watch"}""", noticesWatch(null))
+        val m = JSONObject(noticesWatch("sub-1"))
+        assertEquals("notices.watch", m.getString("t"))
+        assertEquals("sub-1", m.getString("sub"))
+    }
 }

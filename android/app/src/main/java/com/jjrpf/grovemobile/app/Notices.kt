@@ -290,6 +290,9 @@ fun wakeReport(received: Long, fetches: List<WakeFetch>, outcome: WakeOutcome, d
  */
 fun postedWhileOpen(got: List<Notice>, filtered: Boolean): List<Notice> = if (filtered) got.filter { it.kind == "agent" } else emptyList()
 
+/** The open app's `notices.watch`: with this device's subscription when it has one, so the bridge applies its switches to what it sends live. */
+fun noticesWatch(sub: String?): String = JSONObject().put("t", "notices.watch").also { if (sub != null) it.put("sub", sub) }.toString()
+
 /** Where `notices.watch` should start from: the last time this bridge's notices were seen, or a minute back the first time. */
 fun watchSince(lastSeen: Long, now: Long): Long = if (lastSeen > 0) lastSeen else now - 60_000
 

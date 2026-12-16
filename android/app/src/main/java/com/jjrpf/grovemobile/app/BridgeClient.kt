@@ -136,7 +136,7 @@ class BridgeClient(val bridge: Bridge, private val http: OkHttpClient, private v
                         // Notices while the app is open need no Firebase. With a subscription the bridge applies this device's switches (muted worktrees, quiet hours) as it does to the push.
                         val sub = subscription()
                         filtered = sub != null
-                        webSocket.send(JSONObject().put("t", "notices.watch").also { if (sub != null) it.put("sub", sub) }.toString())
+                        webSocket.send(noticesWatch(sub))
                         webSocket.send("""{"t":"secrets.watch"}""") // a bridge without the secrets extension answers "unknown message", which is ignored
                         chat.connected()
                     }
