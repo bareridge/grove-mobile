@@ -282,6 +282,17 @@ fun wakeReport(received: Long, fetches: List<WakeFetch>, outcome: WakeOutcome, d
     return "Last push $at: $what$unreached. Took %.1f s.".format(java.util.Locale.ROOT, (done - received) / 1000.0)
 }
 
+/**
+ * What an open app posts as phone notifications, beyond showing it on the Grove page: agent messages, and only
+ * when the bridge applied this device's switches ([filtered]), so a muted worktree or quiet hours stay silent.
+ * The open app marks what it got as seen, so a push arriving then finds nothing: without this a message that came
+ * while the app was open, on any page but the Grove one, was never shown as a notification.
+ */
+fun postedWhileOpen(got: List<Notice>, filtered: Boolean): List<Notice> = if (filtered) got.filter { it.kind == "agent" } else emptyList()
+
+/** The open app's `notices.watch`: with this device's subscription when it has one, so the bridge applies its switches to what it sends live. */
+fun noticesWatch(sub: String?): String = JSONObject().put("t", "notices.watch").also { if (sub != null) it.put("sub", sub) }.toString()
+
 /** Where `notices.watch` should start from: the last time this bridge's notices were seen, or a minute back the first time. */
 fun watchSince(lastSeen: Long, now: Long): Long = if (lastSeen > 0) lastSeen else now - 60_000
 
