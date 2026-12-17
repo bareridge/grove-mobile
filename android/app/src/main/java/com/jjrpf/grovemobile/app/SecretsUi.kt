@@ -234,14 +234,14 @@ private fun PasskeysSection(controller: PasskeysController) {
                 Text(p.title, style = MaterialTheme.typography.bodyMedium)
                 if (p.created > 0) Text("Registered " + secretWhen(p.created), color = Quiet, style = MaterialTheme.typography.bodySmall)
             }
-            LinkButton("Remove") { asked = p }
+            LinkButton("Remove") { if (!ui.busy) asked = p }
         }
     }
     ui.message?.let { Text(it, color = if (ui.ok) Quiet else Bad, style = MaterialTheme.typography.bodySmall) }
     asked?.let { p ->
         ConfirmDialog(
             "Remove ${p.title}?", "That desktop browser can no longer approve typed secrets until a passkey is registered there again. Your fingerprint (or screen lock) confirms it.", "Remove", danger = true,
-            onYes = { asked = null; scope.launch { controller.remove(p) } }, onNo = { asked = null },
+            onYes = { asked = null; if (!ui.busy) scope.launch { controller.remove(p) } }, onNo = { asked = null },
         )
     }
 }

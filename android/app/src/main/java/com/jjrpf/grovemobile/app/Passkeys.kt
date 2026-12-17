@@ -57,6 +57,8 @@ class PasskeysController(
 
     /** Removes [p] after a fingerprint, then reads the list again so it shows what the bridge holds. */
     suspend fun remove(p: Passkey) {
+        // One removal at a time: a second tap while one waits for the fingerprint or the bridge does nothing.
+        if (state.value.busy) return
         update { copy(busy = true, message = null) }
         try {
             if (!registered()) throw BridgeError("Pair this phone first: Settings → Secrets.")
@@ -65,10 +67,9 @@ class PasskeysController(
             update { copy(message = "Removed ${p.title}.", ok = true) }
         } catch (e: BridgeError) {
             update { copy(message = e.message, ok = false) }
-        } finally {
-            update { copy(busy = false) }
         }
-        refresh()
+        // Busy until the list shows what the bridge holds now, so no tap acts on a passkey already gone.
+        try { refresh() } finally { update { copy(busy = false) } }
     }
 
     private fun update(f: PasskeysUi.() -> PasskeysUi) {
