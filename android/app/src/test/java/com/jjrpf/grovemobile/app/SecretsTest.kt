@@ -261,7 +261,7 @@ class SecretsTest {
         assertEquals("approve", f.getString("decision"))
     }
 
-    @Test fun `a tampered what or detail is refused: nothing is signed or sent`() = runBlocking {
+    @Test fun `a tampered what or detail is refused, and nothing is signed or sent`() = runBlocking {
         for (json in listOf(
             approveJson.replace("HASH", approveHash).replace("boot a test kernel", "flash the firmware"),
             approveJson.replace("HASH", approveHash).replace("on the bench board", "on every board"),
