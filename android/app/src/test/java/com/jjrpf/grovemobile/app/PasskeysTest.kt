@@ -159,10 +159,13 @@ class PasskeysTest {
         val p = Passkey("passkey-aaaa1111", "Desk browser", 1)
         val first = launch { c.remove(p) }
         while (key.signed.isEmpty()) yield()
-        c.remove(p)
-        assertEquals(1, key.signed.size)
+        // A second tap while the first waits for the bridge; without the guard it would sign and send again.
+        val second = launch { c.remove(p) }
+        repeat(5) { yield() }
         gate.complete(Unit)
         first.join()
+        second.join()
+        assertEquals(1, key.signed.size)
         assertEquals(listOf("passkey-aaaa1111"), slow.removes)
         assertFalse(c.ui.value.busy)
     }
