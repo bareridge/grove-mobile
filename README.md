@@ -11,7 +11,7 @@ The bridge's WebSocket and HTTP protocol, the contract any app is built against:
 
 It is three small pieces:
 
-- **grove-bridge** (the Grove Bridge, in [`bareridge/grove`'s bridge](https://github.com/bareridge/grove/tree/v1.3.0-edge.40/bridge), pinned at `v1.3.0-edge.40` in `package.json`): a Bun server on your machine. It talks to herdr's socket API and streams panes with `herdr terminal session observe`.
+- **grove-bridge** (the Grove Bridge, in [`bareridge/grove`'s bridge](https://github.com/bareridge/grove/tree/v1.2.1/bridge), pinned at `v1.2.1` in `package.json`): a Bun server on your machine. It talks to herdr's socket API and streams panes with `herdr terminal session observe`.
 - **android/**: the app, a native Android app (Kotlin, Jetpack Compose). Its download is `grove-mobile-<version>.apk` on Releases.
 - **web/**: the legacy web app (PWA). It is off unless a bridge is told to serve it (`bun run start:web`, or `GM_WEB_ROOT`), and is kept only as a fallback: the Android app's **Add a bridge** dialog can open a bridge as the web app (**Open as web app (legacy)**). It will be removed.
 
@@ -440,7 +440,7 @@ The messages a client uses for all this (subscribing, switches, the test, and th
 
 ### Approving a secret (native app, Android 13+)
 
-An agent that needs an API key or password asks the bridge's `secrets` extension ([the bridge's README](https://github.com/bareridge/grove/blob/v1.3.0-edge.40/bridge/README.md#secrets) has its setup), and the secret is released only when you approve on the phone, with your fingerprint (or screen lock). The app never sees the secret: it signs "approve this request" with a key that needs you every time it signs. **Desktop passkeys:** Settings → Secrets also lists the passkeys registered on a bridge from a desktop browser (to type a secret there instead of on the phone; `grove secret pair-browser` registers one), and removes one after you confirm with your fingerprint (or screen lock). A bridge too old to list them shows nothing new.
+An agent that needs an API key or password asks the bridge's `secrets` extension ([the bridge's README](https://github.com/bareridge/grove/blob/v1.2.1/bridge/README.md#secrets) has its setup), and the secret is released only when you approve on the phone, with your fingerprint (or screen lock). The app never sees the secret: it signs "approve this request" with a key that needs you every time it signs. **Desktop passkeys:** Settings → Secrets also lists the passkeys registered on a bridge from a desktop browser (to type a secret there instead of on the phone; `grove secret pair-browser` registers one), and removes one after you confirm with your fingerprint (or screen lock). A bridge too old to list them shows nothing new.
 
 1. **Pair once per bridge.** On the bridge's machine run `bun run secrets:pair` (in grove-bridge; the pinned release in `package.json` includes the secrets extension), then in the app open Settings → Secrets, enter the code and tap **Pair this phone**. The phone makes an Ed25519 key in the Android Keystore (it can't leave the phone, and needs strong biometrics or the screen lock for every signature) and registers its public half with the bridge. The Keystore holds Ed25519 keys from Android 13; an older phone says so. A phone that was never paired can't approve, and a new fingerprint added to the phone locks the key for good (pair again).
 2. **A request arrives** as a "Waiting on you" notification and as a card at the top of that bridge's Grove page, and on the sheet of its worktree: machine, worktree, agent, the command that asked, the 1Password reference and the agent's reason, with the time left. Pick the scope, **This request** or **This reference for 30 min in this worktree**, then **Approve** (BiometricPrompt) or **Deny** (no fingerprint). An expired request says so and can't be answered.
@@ -475,7 +475,7 @@ The messages are in [the bridge protocol](docs/bridge-protocol.md) (`secrets.*`,
 
 The **Usage** tab in the bottom bar shows what the agents on every bridge in the list used: the estimated cost, tokens, cache hit rate and responses, today and over **Today**, **7 days** or **30 days**, then **By machine**, **By day**, one card per provider (**Claude**, **OpenCode**, …: its total, its models, and for Claude the plan limits, the 5-hour, weekly and spend windows as bars with when each resets), **By repo** and **By worktree**. Tap a worktree there, or **Usage: tokens and cost** on a worktree's sheet, for that worktree alone, on each machine that ran it.
 
-Each bridge answers for its own machine (`usage.summary`, in grove-bridge's [bridge protocol](https://github.com/bareridge/grove/blob/v1.3.0-edge.40/docs/bridge-protocol.md#usage)) and the app adds the answers up: counts and costs are summed, rows with the same name (a day, agent, model, repo or `<repo>/<folder>`) are one row, and the cache hit rate is worked out from the sums. Plan limits belong to an account, so two machines signed in to the same one (the same windows) show one set of bars naming both. A machine that is offline, too old to report usage (it needs a grove-bridge with `usage.summary`, from the Canopy branch on) or whose read failed is listed under By machine with why, and isn't counted. Costs are estimates at the API's list prices, never a bill: a subscription isn't billed per token. Only agents that record token counts are counted (Claude Code, OpenCode; not agy), each machine lists its 50 busiest worktrees, and plan limits appear once Claude Code's status line has run on that machine (`bun scripts/install-statusline.ts` there, once).
+Each bridge answers for its own machine (`usage.summary`, in grove-bridge's [bridge protocol](https://github.com/bareridge/grove/blob/v1.2.1/docs/bridge-protocol.md#usage)) and the app adds the answers up: counts and costs are summed, rows with the same name (a day, agent, model, repo or `<repo>/<folder>`) are one row, and the cache hit rate is worked out from the sums. Plan limits belong to an account, so two machines signed in to the same one (the same windows) show one set of bars naming both. A machine that is offline, too old to report usage (it needs a grove-bridge with `usage.summary`, from the Canopy branch on) or whose read failed is listed under By machine with why, and isn't counted. Costs are estimates at the API's list prices, never a bill: a subscription isn't billed per token. Only agents that record token counts are counted (Claude Code, OpenCode; not agy), each machine lists its 50 busiest worktrees, and plan limits appear once Claude Code's status line has run on that machine (`bun scripts/install-statusline.ts` there, once).
 
 ### Switch agent and permission mode (native app)
 
@@ -495,7 +495,7 @@ The bridge works out the diff (`diff.get` and `diff`, from its `diff` extension:
 
 **Serve** on a worktree's sheet (its **Preview** page) lists the ports that worktree's processes listen on (`preview.list`: the process's name and script, like `node vite`, never its arguments). Tap one, then **Open here** to see the page in the app's own browser (hot reload works) or **In browser** for the system's. With exactly one server listening, the page opens it straight away. The page is the dev server's own, shown through the bridge's preview listener behind your Tailscale login; one preview at a time per browser, opening another replaces it.
 
-Nothing changes for a machine that hasn't turned it on: the bridge needs `GM_PREVIEW=1` and `tailscale serve --bg --https=8443 http://127.0.0.1:7342` (grove-bridge's [Previews](https://github.com/bareridge/grove/blob/v1.3.0-edge.40/docs/bridge-protocol.md#previews)); otherwise the page says previews aren't on for that machine. The bridge sends the address when it knows it; if not, the app uses the bridge's host on the preview's https port.
+Nothing changes for a machine that hasn't turned it on: the bridge needs `GM_PREVIEW=1` and `tailscale serve --bg --https=8443 http://127.0.0.1:7342` (grove-bridge's [Previews](https://github.com/bareridge/grove/blob/v1.2.1/docs/bridge-protocol.md#previews)); otherwise the page says previews aren't on for that machine. The bridge sends the address when it knows it; if not, the app uses the bridge's host on the preview's https port.
 
 ### Pairing a phone
 
@@ -692,7 +692,7 @@ bun test              # web client, protocol contract and tooling tests
 bun run dev           # local mode with reload
 ```
 
-The bridge daemon lives in [`bareridge/grove`'s bridge](https://github.com/bareridge/grove/tree/v1.3.0-edge.40/bridge) (pinned at `v1.3.0-edge.40` in `package.json`), and the web app loads xterm.js 5.5.0 from jsDelivr.
+The bridge daemon lives in [`bareridge/grove`'s bridge](https://github.com/bareridge/grove/tree/v1.2.1/bridge) (pinned at `v1.2.1` in `package.json`), and the web app loads xterm.js 5.5.0 from jsDelivr.
 
 ```
 web/
