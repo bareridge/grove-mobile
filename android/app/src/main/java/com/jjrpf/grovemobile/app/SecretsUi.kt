@@ -138,9 +138,9 @@ private fun SecretCard(controller: SecretsController, r: PendingSecret, ui: Secr
                         }
                     }
                 } else if (vaultUi.available && vaultUi.installed && !vaultUi.setup) {
-                    Text("The Grove vault can remember secrets: set it up in Settings → Secrets.", color = Quiet, style = MaterialTheme.typography.bodySmall)
+                    Text("The Grove vault can remember secrets: set it up in Settings → Vault.", color = Quiet, style = MaterialTheme.typography.bodySmall)
                 } else if (vaultUi.available && vaultUi.setup && !vaultUi.hasKey) {
-                    Text("This phone doesn't hold the vault key, so it can't remember this: Settings → Secrets.", color = Quiet, style = MaterialTheme.typography.bodySmall)
+                    Text("This phone doesn't hold the vault key, so it can't remember this: Settings → Vault.", color = Quiet, style = MaterialTheme.typography.bodySmall)
                 }
                 if (!ui.registered) Text("Pair this phone first: Settings → Secrets.", color = Bad, style = MaterialTheme.typography.bodySmall)
                 Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -151,7 +151,7 @@ private fun SecretCard(controller: SecretsController, r: PendingSecret, ui: Secr
                 // An agent wants a secret the vault holds: approving unseals it for this one read, then it seals again.
                 Text("Approving unseals the Grove vault on ${r.machine.ifEmpty { "the bridge's machine" }} for this one read, then seals it again. The vault's key opens only with your fingerprint.", color = Quiet, style = MaterialTheme.typography.bodySmall)
                 if (!ui.registered) Text("Pair this phone first: Settings → Secrets.", color = Bad, style = MaterialTheme.typography.bodySmall)
-                else if (!vaultUi.hasKey) Text("This phone doesn't hold the vault key: restore it from your backup in Settings → Secrets.", color = Bad, style = MaterialTheme.typography.bodySmall)
+                else if (!vaultUi.hasKey) Text("This phone doesn't hold the vault key: restore it from your backup in Settings → Vault.", color = Bad, style = MaterialTheme.typography.bodySmall)
                 Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     PillButton("Deny", { scope.launch { controller.deny(r) } }, Modifier.weight(1f), danger = true, enabled = !ui.busy && ui.registered)
                     PillButton("Approve", { scope.launch { controller.approve(r, SecretScope.Once) } }, Modifier.weight(1f), primary = true, enabled = !ui.busy && ui.registered && vaultUi.hasKey)
@@ -198,7 +198,6 @@ fun SecretsSettings(bridgeName: String, controller: SecretsController) {
                     PillButton("Pair this phone", { scope.launch { controller.register(code); if (controller.ui.value.registered) code = "" } }, Modifier.fillMaxWidth(), primary = true, enabled = !ui.busy && code.isNotEmpty())
                 }
             }
-            controller.vault?.let { VaultSection(it, ui.registered) }
             ui.message?.let { Text(it, color = if (it.startsWith("Paired") || it.startsWith("This phone's key was deleted")) Quiet else Bad, style = MaterialTheme.typography.bodySmall) }
             if (ui.history.isNotEmpty()) {
                 Text("Recent", color = Quiet, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 6.dp))

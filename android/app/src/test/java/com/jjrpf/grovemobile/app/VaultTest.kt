@@ -27,6 +27,9 @@ private class FakeVaultBridge : Link {
     var setup = true
     var noVault = false
     var together = false
+    var reveal = false
+    /** What each stored name holds, for a reveal (made-up values). */
+    val values = mutableMapOf("API_TOKEN" to "made-up-value-1")
     var noProvided = false
     /** What the bridge handed its asker in the last together-unseal. */
     var provided: JSONObject? = null
@@ -60,7 +63,7 @@ private class FakeVaultBridge : Link {
         sent += type to fields
         if (noVault) throw BridgeError("unknown message vault.status")
         return when (type) {
-            "vault.status" -> Msg.VaultStatus(1, installed, setup, together)
+            "vault.status" -> Msg.VaultStatus(1, installed, setup, together, reveal)
             "vault.request" -> Msg.VaultRequested(2, newRequest(fields.getString("op"), fields.optString("name", "")))
             "vault.unseal" -> unseal(fields)
             else -> throw BridgeError("unknown message $type")
@@ -80,6 +83,7 @@ private class FakeVaultBridge : Link {
         openedKey = key?.let { openVault(it, sk, pk, r.id, r.nonce)?.toString(Charsets.UTF_8) }
         openedValue = value?.let { openVault(it, sk, pk, r.id, r.nonce)?.toString(Charsets.UTF_8) }
         if (key != null && openedKey == null) throw BridgeError("The key couldn't be opened.")
+        if (r.op == "reveal" && (key == null || recipient.isEmpty())) throw BridgeError("A reveal takes key, recipient.")
         val input = f.optJSONObject("input")
         if (input != null && !together) throw BridgeError("unknown field input")
         if (input != null) provided = input
@@ -87,7 +91,11 @@ private class FakeVaultBridge : Link {
         return when (r.op) {
             "setup" -> Msg.VaultResult(3, r.id, r.op, true, "", emptyList(), b64e.encodeToString(sealVault(FAKE_UNSEAL_KEY.toByteArray(), b64d.decode(recipient), r.id, r.nonce)), "")
             "list" -> Msg.VaultResult(3, r.id, r.op, true, "", names.toList(), "", "")
-            "store" -> { names.add(r.name); Msg.VaultResult(3, r.id, r.op, true, r.name, emptyList(), "", "", provided = input != null && !noProvided) }
+            "reveal" -> {
+                val v = values[r.name] ?: return Msg.VaultResult(3, r.id, r.op, false, "", emptyList(), "", "The vault has no secret called ${r.name}.")
+                Msg.VaultResult(3, r.id, r.op, true, r.name, emptyList(), "", "", value = b64e.encodeToString(sealVault(v.toByteArray(), b64d.decode(recipient), r.id, r.nonce)))
+            }
+            "store" -> { names.add(r.name); values[r.name] = value?.let { openVault(it, sk, pk, r.id, r.nonce)?.toString(Charsets.UTF_8) }.orEmpty(); Msg.VaultResult(3, r.id, r.op, true, r.name, emptyList(), "", "", provided = input != null && !noProvided) }
             "forget" -> { names.remove(r.name); Msg.VaultResult(3, r.id, r.op, true, r.name, emptyList(), "", "") }
             else -> Msg.VaultResult(3, r.id, r.op, true, r.name, emptyList(), "", "")
         }
@@ -629,5 +637,201 @@ class VaultTest {
         assertEquals(1, seen.size)
         assertArrayEquals(ByteArray(FAKE_UNSEAL_KEY.length), seen[0])
         assertNotNull(v)
+    }
+
+    // ---- the Vault page ----
+
+    @Test fun `reveal and the sealed value are read from the bridge, and absent means off`() {
+        assertEquals(Msg.VaultStatus(20, true, true, true, true), parseMessage("""{"t":"vault.status","id":20,"installed":true,"setup":true,"together":true,"reveal":true}"""))
+        assertFalse((parseMessage("""{"t":"vault.status","id":20,"installed":true,"setup":true}""") as Msg.VaultStatus).reveal)
+        val res = parseMessage("""{"t":"vault.result","id":22,"request":"r1","op":"reveal","ok":true,"name":"API_TOKEN","value":"c2VhbGVk"}""") as Msg.VaultResult
+        assertEquals("c2VhbGVk", res.value)
+        assertEquals("", (parseMessage("""{"t":"vault.result","id":22,"request":"r1","op":"list","ok":true,"names":[]}""") as Msg.VaultResult).value)
+    }
+
+    @Test fun `a name is an environment variable's, not starting with a digit`() {
+        assertTrue(validVaultName("API_TOKEN"))
+        assertTrue(validVaultName("_x1"))
+        assertFalse(validVaultName("1ABC"))
+        assertFalse(validVaultName("has space"))
+        assertFalse(validVaultName(""))
+        assertFalse(validVaultName("A".repeat(65)))
+        assertTrue(validVaultName("A".repeat(64)))
+        assertEquals("Type a name.", vaultNameProblem(""))
+        assertTrue(vaultNameProblem("1ABC")!!.contains("not starting with a digit"))
+        assertNull(vaultNameProblem("API_TOKEN"))
+        assertTrue(vaultReplaces("A", listOf("A", "B")))
+        assertFalse(vaultReplaces("C", listOf("A", "B")))
+        assertFalse(vaultReplaces("C", null))
+    }
+
+    @Test fun `the page's state and offers follow the bridge and this phone`() = runBlocking {
+        bridge.noVault = true
+        val v = vault()
+        v.refresh()
+        assertEquals(VaultPageState.NoVault, vaultPageState(v.ui.value))
+        assertFalse(vaultOffers(v.ui.value).list)
+        bridge.noVault = false
+        bridge.installed = false
+        v.refresh()
+        assertEquals(VaultPageState.NotInstalled, vaultPageState(v.ui.value))
+        bridge.installed = true
+        bridge.setup = false
+        v.refresh()
+        assertEquals(VaultPageState.NotSetUp, vaultPageState(v.ui.value))
+        bridge.setup = true
+        v.refresh()
+        assertEquals(VaultPageState.NoKey, vaultPageState(v.ui.value))
+        assertFalse(vaultOffers(v.ui.value).add)
+        withKey()
+        v.refresh()
+        assertEquals(VaultPageState.Ready, vaultPageState(v.ui.value))
+        // An older bridge: list, add, replace and delete, with a note that viewing needs a newer one.
+        val old = vaultOffers(v.ui.value)
+        assertTrue(old.list && old.add && old.edit && old.delete)
+        assertFalse(old.view)
+        assertEquals(VAULT_VIEW_NEEDS_NEWER, old.note)
+        bridge.reveal = true
+        v.refresh()
+        val new = vaultOffers(v.ui.value)
+        assertTrue(new.view)
+        assertNull(new.note)
+        assertEquals(VaultPageState.Unsupported, vaultPageState(VaultUi(available = true, supported = false)))
+    }
+
+    @Test fun `reveal asks once, seals the answer to a one-time key and returns the value without keeping it`() = runBlocking {
+        withKey()
+        bridge.reveal = true
+        val v = ready()
+        val value = v.reveal("API_TOKEN")
+        assertEquals("made-up-value-1", value)
+        assertEquals(1, signer.approvals)
+        assertEquals(1, holder.opens)
+        val unseal = bridge.sent.last { it.first == "vault.unseal" }.second
+        assertTrue(unseal.has("recipient"))
+        assertTrue(unseal.has("key"))
+        assertFalse(unseal.has("value"))
+        // The signed text carries the key and the recipient, as the bridge rebuilds it.
+        assertEquals(bridge.lastSigned, signer.signed.last())
+        assertNull(v.ui.value.message)
+        assertFalse(v.ui.value.toString().contains("made-up-value-1"))
+        assertFalse(v.ui.value.names.orEmpty().contains("made-up-value-1"))
+    }
+
+    @Test fun `reveal is refused before anything is asked without reveal on the bridge, a key, or a good name`() = runBlocking {
+        withKey()
+        val v = ready()
+        assertNull(v.reveal("API_TOKEN"))
+        assertTrue(v.ui.value.message!!.contains("newer bridge"))
+        bridge.reveal = true
+        v.refresh()
+        assertNull(v.reveal("bad name"))
+        holder.kept = null
+        assertNull(v.reveal("API_TOKEN"))
+        assertTrue(v.ui.value.message!!.contains("restore it"))
+        assertEquals(0, bridge.sent.count { it.first == "vault.request" })
+    }
+
+    @Test fun `a cancelled fingerprint or an unknown name reveals nothing and says so`() = runBlocking {
+        withKey()
+        bridge.reveal = true
+        val v = ready()
+        signer.cancel = true
+        assertNull(v.reveal("API_TOKEN"))
+        assertTrue(v.ui.value.message!!.contains("Cancelled"))
+        signer.cancel = false
+        assertNull(v.reveal("NOT_THERE"))
+        assertTrue(v.ui.value.message!!.contains("no secret called"))
+        assertFalse(v.ui.value.ok)
+    }
+
+    @Test fun `a value sealed to another request's key is not shown`() = runBlocking {
+        withKey()
+        bridge.reveal = true
+        val v = VaultController("b1", object : Link {
+            override suspend fun call(type: String, fields: JSONObject) = bridge.call(type, fields)
+            override suspend fun ask(type: String, fields: JSONObject, timeoutMs: Long): Msg {
+                val m = bridge.ask(type, fields, timeoutMs)
+                // Altered in transit: the value no longer opens under this phone's one-time key.
+                return if (m is Msg.VaultResult && m.op == "reveal") m.copy(value = b64e.encodeToString(ByteArray(80) { 7 })) else m
+            }
+        }, signer, holder, mem, now = { bridge.clock })
+        v.refresh()
+        assertNull(v.reveal("API_TOKEN"))
+        assertTrue(v.ui.value.message!!.contains("couldn't be opened"))
+    }
+
+    @Test fun `saving adds or replaces a name with one approval and says so`() = runBlocking {
+        withKey()
+        val v = ready()
+        v.loadNames()
+        assertTrue(v.save("NEW_NAME", "made-up-value-2"))
+        assertEquals("made-up-value-2", bridge.openedValue)
+        assertTrue(v.ui.value.names!!.contains("NEW_NAME"))
+        assertEquals("Saved NEW_NAME.", v.ui.value.message)
+        assertTrue(v.ui.value.ok)
+        // The same name again is a store of that name, not a second entry.
+        assertTrue(v.save("NEW_NAME", "made-up-value-3"))
+        assertEquals(1, v.ui.value.names!!.count { it == "NEW_NAME" })
+        assertFalse(v.save("1bad", "x"))
+        assertTrue(v.ui.value.message!!.contains("not starting with a digit"))
+        assertFalse(v.ui.value.busy)
+    }
+
+    @Test fun `the page lists, adds, shows, edits and forgets in one run`() = runBlocking {
+        withKey()
+        bridge.reveal = true
+        val v = ready()
+        v.loadNames()
+        assertEquals(listOf("API_TOKEN"), v.ui.value.names)
+        assertTrue(v.save("API_TOKEN", "made-up-value-4"))
+        assertEquals("made-up-value-4", v.reveal("API_TOKEN"))
+        assertTrue(v.forget("API_TOKEN"))
+        assertEquals(emptyList<String>(), v.ui.value.names)
+        // list, store, reveal, forget: one approval each.
+        assertEquals(4, signer.approvals)
+    }
+
+    // ---- review fixes ----
+
+    @Test fun `leaving the page forgets the names, so the next visit asks for the list again`() = runBlocking {
+        withKey()
+        val v = ready()
+        v.loadNames()
+        assertEquals(listOf("API_TOKEN"), v.ui.value.names)
+        v.leave()
+        assertNull(v.ui.value.names)
+        assertNull(v.ui.value.message)
+        // Another phone changed the vault meanwhile: the new visit lists what is really there, with its own approval.
+        bridge.names = mutableListOf("OTHER_NAME")
+        v.loadNames()
+        assertEquals(listOf("OTHER_NAME"), v.ui.value.names)
+        assertEquals(2, signer.approvals)
+    }
+
+    @Test fun `a reply never overwrites what was typed meanwhile, and what was saved is what was sent`() {
+        // A value arrives while the field is empty or untouched: it fills it.
+        assertEquals(VaultEdit("v1", "v1"), VaultEdit().revealed("v1"))
+        assertEquals(VaultEdit("v2", "v2"), VaultEdit("v1", "v1").revealed("v2"))
+        // Typed before it arrived: the draft stays, the value is still known.
+        assertEquals(VaultEdit("v1", "typed"), VaultEdit().typed("typed").revealed("v1"))
+        // Saved A, then typed B before the answer: the value is A, the draft stays B and can still be saved.
+        val after = VaultEdit("v1", "A").typed("B").saved("A", view = true)
+        assertEquals(VaultEdit("A", "B"), after)
+        assertTrue(after.canSave)
+        // Saved and not edited since: nothing left to save.
+        assertFalse(VaultEdit("v1", "A").saved("A", view = true).canSave)
+        // A bridge that can't reveal never learns a value; the field is cleared only if it still holds what was sent.
+        assertEquals(VaultEdit(null, ""), VaultEdit(null, "A").saved("A", view = false))
+        assertEquals(VaultEdit(null, "B"), VaultEdit(null, "B").saved("A", view = false))
+        assertFalse(VaultEdit().canSave)
+        assertFalse(VaultEdit("v1", "v1").canSave)
+    }
+
+    @Test fun `a copied value is wiped when it is still ours, retried when the clipboard can't be read, and left when it is someone else's`() {
+        assertEquals(ClipWipe.Clear, clipWipe("Grove vault value", "Grove vault value"))
+        assertEquals(ClipWipe.Retry, clipWipe(null, "Grove vault value"))
+        assertEquals(ClipWipe.Drop, clipWipe("Something else", "Grove vault value"))
+        assertTrue(VAULT_CLIP_RETRY_SECONDS < VAULT_CLIP_GIVE_UP_SECONDS)
     }
 }
