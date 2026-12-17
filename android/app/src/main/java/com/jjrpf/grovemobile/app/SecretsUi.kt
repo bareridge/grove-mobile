@@ -111,7 +111,7 @@ private fun SecretCard(controller: SecretsController, r: PendingSecret, ui: Secr
     Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Panel)) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(if (r.isInput) "Secret needed" else if (r.isVault) "Stored secret requested" else "Secret requested", Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+                Text(if (r.isApprove) "Approval requested" else if (r.isInput) "Secret needed" else if (r.isVault) "Stored secret requested" else "Secret requested", Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
                 Text(secretTimeLeft(r.expires, now), color = if (lapsed) Bad else Quiet, style = MaterialTheme.typography.bodySmall)
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -119,7 +119,8 @@ private fun SecretCard(controller: SecretsController, r: PendingSecret, ui: Secr
                 mark?.let { MachineSquare(it, null, 18.dp) }
                 Text(listOf(r.machine, r.worktree, r.agent).filter { it.isNotEmpty() }.joinToString(" · "), color = Quiet, style = MaterialTheme.typography.bodySmall)
             }
-            Text(if (r.isInput) r.label.ifEmpty { r.name } else if (r.isVault) r.name else r.ref, fontWeight = FontWeight.SemiBold)
+            Text(if (r.isApprove) r.what else if (r.isInput) r.label.ifEmpty { r.name } else if (r.isVault) r.name else r.ref, fontWeight = FontWeight.SemiBold)
+            if (r.isApprove && r.detail.isNotEmpty()) Text(r.detail)
             if (r.isInput && r.label.isNotEmpty() && r.label != r.name) Text("for ${r.name}", color = Quiet, style = MaterialTheme.typography.bodySmall)
             if (r.reason.isNotEmpty()) Text(r.reason)
             if (r.command.isNotEmpty()) Text("Asked by: ${r.command}", color = Quiet, style = MaterialTheme.typography.bodySmall)
@@ -155,6 +156,15 @@ private fun SecretCard(controller: SecretsController, r: PendingSecret, ui: Secr
                 Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     PillButton("Deny", { scope.launch { controller.deny(r) } }, Modifier.weight(1f), danger = true, enabled = !ui.busy && ui.registered)
                     PillButton("Approve", { scope.launch { controller.approve(r, SecretScope.Once) } }, Modifier.weight(1f), primary = true, enabled = !ui.busy && ui.registered && vaultUi.hasKey)
+                }
+            } else if (r.isApprove && !lapsed) {
+                // A yes for this one step: it releases nothing and is remembered nowhere. The card shows exactly what is signed.
+                val intact = approveRefMatches(r)
+                if (!intact) Text("This request's text doesn't match what it asks to sign, so it can't be approved.", color = Bad, style = MaterialTheme.typography.bodySmall)
+                if (!ui.registered) Text("Pair this phone first: Settings → Secrets.", color = Bad, style = MaterialTheme.typography.bodySmall)
+                Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    PillButton("Deny", { scope.launch { controller.deny(r) } }, Modifier.weight(1f), danger = true, enabled = !ui.busy && ui.registered)
+                    PillButton("Approve", { scope.launch { controller.approve(r, SecretScope.Once) } }, Modifier.weight(1f), primary = true, enabled = !ui.busy && ui.registered && intact)
                 }
             } else if (!lapsed) {
                 // The picker: this request, or this reference in this worktree for a while (needs a worktree to be about).

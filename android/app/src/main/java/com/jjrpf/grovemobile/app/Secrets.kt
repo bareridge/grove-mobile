@@ -32,12 +32,16 @@ data class PendingSecret(
     /** `vault` only: what is asked (`setup`, `store`, `read`, `list` or `forget`) and the bridge's one-time X25519 key (base64) to seal to. */
     val op: String = "",
     val vaultKey: String = "",
+    /** `approve` only: the one line the agent asks to do, and more for the card. They are what [ref] is a hash of. */
+    val what: String = "",
+    val detail: String = "",
 ) {
     val isInput get() = kind == "input"
     val isVault get() = kind == "vault"
+    val isApprove get() = kind == "approve"
 
-    /** What to call the request in a list: the reference, or for an input or the vault the secret's name. */
-    val title get() = if (isInput || isVault) name else ref
+    /** What to call the request in a list: the reference, or for an input or the vault the secret's name, for an approval what it asks. */
+    val title get() = if (isInput || isVault) name else if (isApprove) what else ref
 
     fun lapsed(now: Long) = expires <= now
 }
@@ -62,8 +66,15 @@ fun parsePendingSecret(o: JSONObject): PendingSecret? {
     // A request with no expiry can't be answered (it is part of what is signed): leave it out.
     if (o.isNull("expires")) return null
     return PendingSecret(id, o.s("ref"), o.s("reason"), o.s("nonce"), o.optLong("expires", 0L), o.s("machine"), o.s("worktree"), o.s("agent"), o.s("command"),
-        o.s("kind").ifEmpty { "read" }, o.s("name"), o.s("label"), o.s("pubkey"), o.s("fingerprint"), o.s("op"), o.s("vaultKey"))
+        o.s("kind").ifEmpty { "read" }, o.s("name"), o.s("label"), o.s("pubkey"), o.s("fingerprint"), o.s("op"), o.s("vaultKey"), o.s("what"), o.s("detail"))
 }
+
+/** The `ref` an approval request must carry: `approve:` and the lowercase hex SHA-256 of `what`, a newline, `detail`. */
+fun approveRef(what: String, detail: String): String =
+    "approve:" + java.security.MessageDigest.getInstance("SHA-256").digest((what + "\n" + detail).toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+
+/** Whether an approval's `ref` is the hash of the text its card shows. A card that shows one thing must not sign another. */
+fun approveRefMatches(r: PendingSecret): Boolean = r.isApprove && r.ref == approveRef(r.what, r.detail)
 
 /** What a phone signs, byte for byte what the bridge checks: every field that makes an answer this request's. */
 fun approvalText(r: PendingSecret, decision: String, scope: SecretScope): String =
@@ -202,7 +213,9 @@ class SecretsController(
             return@guarded
         }
         val device = store.deviceId(bridgeId) ?: throw BridgeError("Pair this phone first: Settings → Secrets.")
-        val sc = if (r.worktree.isEmpty()) SecretScope.Once else scope
+        // An approval is for this one request: nothing about it is remembered per worktree. And what is signed must be what is shown.
+        if (r.isApprove && !approveRefMatches(r)) throw BridgeError("This request's text doesn't match what it asks to sign, so it was not approved. Deny it.")
+        val sc = if (r.worktree.isEmpty() || r.isApprove) SecretScope.Once else scope
         val signature = try { signer.sign(approvalText(r, "approve", sc)) } catch (e: SignerError) { throw BridgeError(e.message ?: "Not approved.") }
         sendDecision(r, device, "approve", sc, Base64.getEncoder().encodeToString(signature))
         finish(r, "approved", sc.wire)

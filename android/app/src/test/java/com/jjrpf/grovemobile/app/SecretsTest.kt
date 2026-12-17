@@ -234,4 +234,60 @@ class SecretsTest {
         val m = parseMessage("""{"t":"secrets.pending","requests":[{"id":"a","ref":"op://Grove/x/y","nonce":"n","expires":5}]}""")
         assertEquals(listOf("a"), (m as Msg.SecretsPending).requests.map { it.id })
     }
+
+    // Approvals (`grove approve`): kind "approve", with what and detail, and a ref that is a hash of both.
+    private val approveJson = """{"id":"p1","kind":"approve","what":"boot a test kernel","detail":"on the bench board","ref":"approve:HASH","reason":"stage 1 bring-up","nonce":"n1","expires":2000000,"machine":"m","worktree":"r/f","agent":"claude","command":"grove approve"}"""
+    private val approveHash = java.security.MessageDigest.getInstance("SHA-256").digest("boot a test kernel\non the bench board".toByteArray()).joinToString("") { "%02x".format(it) }
+    private fun approval(json: String = approveJson.replace("HASH", approveHash)) = parsePendingSecret(JSONObject(json))!!
+
+    @Test fun `an approval request is read with what and detail, and its ref is the hash of both`() {
+        val r = approval()
+        assertTrue(r.isApprove)
+        assertEquals("boot a test kernel", r.what)
+        assertEquals("on the bench board", r.detail)
+        assertEquals("boot a test kernel", r.title)
+        assertEquals("approve:$approveHash", approveRef(r.what, r.detail))
+        assertTrue(approveRefMatches(r))
+    }
+
+    @Test fun `an approval is signed once, over the ref the card's text hashes to`() = runBlocking {
+        val c = controller().also { store.device = "phone-test" }
+        val r = approval()
+        c.approve(r, SecretScope.Worktree)
+        assertEquals("grove-secret-v1\np1\napprove:$approveHash\nn1\n2000000\napprove\nonce", signer.signed.single())
+        val (type, f) = bridge.sent.single()
+        assertEquals("secrets.decide", type)
+        assertEquals("once", f.getString("scope"))
+        assertEquals("approve", f.getString("decision"))
+    }
+
+    @Test fun `a tampered what or detail is refused: nothing is signed or sent`() = runBlocking {
+        for (json in listOf(
+            approveJson.replace("HASH", approveHash).replace("boot a test kernel", "flash the firmware"),
+            approveJson.replace("HASH", approveHash).replace("on the bench board", "on every board"),
+            approveJson.replace("HASH", approveHash.uppercase()),
+            approveJson.replace("approve:HASH", ""),
+        )) {
+            val c = controller().also { store.device = "phone-test" }
+            val r = approval(json)
+            assertFalse(approveRefMatches(r))
+            c.approve(r, SecretScope.Once)
+            assertTrue(signer.signed.isEmpty())
+            assertTrue(bridge.sent.isEmpty())
+            assertTrue(c.ui.value.message!!.contains("doesn't match"))
+        }
+    }
+
+    @Test fun `an approval can still be denied when its text doesn't match`() = runBlocking {
+        val c = controller().also { store.device = "phone-test" }
+        c.deny(approval(approveJson.replace("HASH", "0")))
+        assertEquals("deny", bridge.sent.single().second.getString("decision"))
+    }
+
+    @Test fun `an approval's history line says what was approved`() = runBlocking {
+        val c = controller().also { store.device = "phone-test" }
+        c.approve(approval(), SecretScope.Once)
+        assertEquals("boot a test kernel", c.ui.value.history.single().ref)
+        assertEquals("approved", c.ui.value.history.single().outcome)
+    }
 }
