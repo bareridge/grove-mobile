@@ -1,6 +1,9 @@
 package com.jjrpf.grovemobile.app
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -131,5 +134,36 @@ class PasskeysTest {
         assertEquals("No passkey has that id.", c.ui.value.message)
         assertFalse(c.ui.value.ok)
         assertTrue(c.ui.value.passkeys.isEmpty())
+    }
+
+    @Test fun `a passkeys reply completes the request waiting for it`() {
+        val calls = Calls()
+        val (id, waiting) = calls.begin()
+        val m = parseMessage("""{"t":"secrets.passkeys","id":$id,"passkeys":[{"id":"passkey-a","name":"Desk","created":5}]}""")!!
+        assertTrue(calls.offer(m))
+        assertEquals("passkey-a", ((waiting.getCompleted()) as Msg.SecretsPasskeys).passkeys.single().id)
+    }
+
+    @Test fun `a second removal while one is running does nothing`() = runBlocking {
+        val gate = CompletableDeferred<Unit>()
+        val slow = object : Link {
+            val removes = ArrayList<String>()
+            override suspend fun call(type: String, fields: JSONObject): Msg.Ok {
+                removes += fields.optString("device")
+                gate.await()
+                return Msg.Ok(1, false)
+            }
+            override suspend fun ask(type: String, fields: JSONObject, timeoutMs: Long): Msg = Msg.SecretsPasskeys(1, listOf(Passkey("passkey-aaaa1111", "Desk browser", 1)))
+        }
+        val c = PasskeysController(slow, key) { true }
+        val p = Passkey("passkey-aaaa1111", "Desk browser", 1)
+        val first = launch { c.remove(p) }
+        while (key.signed.isEmpty()) yield()
+        c.remove(p)
+        assertEquals(1, key.signed.size)
+        gate.complete(Unit)
+        first.join()
+        assertEquals(listOf("passkey-aaaa1111"), slow.removes)
+        assertFalse(c.ui.value.busy)
     }
 }
