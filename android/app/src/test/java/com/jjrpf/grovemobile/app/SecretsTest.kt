@@ -311,7 +311,7 @@ class SecretsTest {
         assertTrue(r.isPair)
         assertFalse(r.isApprove)
         assertEquals("register a browser passkey", r.title)
-        assertEquals(PairDetail("Firefox on Linux", "desk", "3F9A-0C1D"), parsePairDetail(r.detail))
+        assertEquals(PairDetail("Firefox on Linux", "desk", "3F9A-0C1D"), r.pairDetail)
         assertTrue(approveRefMatches(r))
     }
 
@@ -332,13 +332,10 @@ class SecretsTest {
         for (json in listOf(
             pairJson(detail = pairDetail.replace("3F9A-0C1D", "0000-0000")),
             pairJson(detail = pairDetail.replace("desk", "other")),
-            pairJson(what = "approve everything"),
-            // The code must be the last line and well formed, even when the hash agrees with the text.
-            pairJson(detail = "Match code: 3F9A-0C1D\nBrowser: x", ref = approveRef("register a browser passkey", "Match code: 3F9A-0C1D\nBrowser: x")),
-            pairJson(detail = "Browser: x\nMatch code: nope", ref = approveRef("register a browser passkey", "Browser: x\nMatch code: nope")),
         )) {
             val c = controller().also { store.device = "phone-test" }
             val r = parsePendingSecret(json)!!
+            assertTrue(r.isPair)
             assertFalse(approveRefMatches(r))
             c.approve(r, SecretScope.Once)
             assertTrue(signer.signed.isEmpty())
@@ -347,5 +344,45 @@ class SecretsTest {
         val c = controller().also { store.device = "phone-test" }
         c.deny(parsePendingSecret(pairJson(detail = "x"))!!)
         assertEquals("deny", bridge.sent.single().second.getString("decision"))
+    }
+
+    // The card says "Register a browser passkey" only when every line the ref hashes is the registration format.
+    // `kind` isn't signed, so anything else sent as `pair` must show as the ordinary approval, with all its text.
+    private fun relabeled(what: String = "register a browser passkey", detail: String = pairDetail) =
+        parsePendingSecret(pairJson(detail = detail, what = what, ref = approveRef(what, detail)))!!
+
+    @Test fun `another operation relabeled as pair is not a pair card and shows all its signed text`() {
+        val r = relabeled(what = "flash the firmware", detail = pairDetail)
+        assertFalse(r.isPair)
+        assertNull(r.pairDetail)
+        assertTrue(r.isApprove)
+        assertEquals("flash the firmware", r.title)
+        assertEquals(pairDetail, r.detail)
+        assertTrue(approveRefMatches(r))
+    }
+
+    @Test fun `a pair request with any extra or reordered detail is not a pair card`() {
+        for (detail in listOf(
+            "$pairDetail\nAlso: erase the boot partition",
+            "Also: erase the boot partition\n$pairDetail",
+            "Match code: 3F9A-0C1D\nBrowser: Firefox on Linux\nPasskey name: desk",
+            "Browser: Firefox on Linux\nPasskey name: desk\nMatch code: nope",
+            "Browser: Firefox on Linux\nMatch code: 3F9A-0C1D",
+            "$pairDetail\n",
+            "Browser: Firefox\nflash the firmware\nPasskey name: desk\nMatch code: 3F9A-0C1D",
+            "Browser: Firefox\u2028Also: this\nPasskey name: desk\nMatch code: 3F9A-0C1D",
+        )) {
+            val r = relabeled(detail = detail)
+            assertFalse(detail, r.isPair)
+            assertTrue(detail, r.isApprove)
+            assertEquals(detail, r.detail)
+        }
+        assertFalse(relabeled(what = "register a browser passkey ").isPair)
+        assertFalse(relabeled(what = "Register a browser passkey").isPair)
+    }
+
+    @Test fun `the exact registration format is a pair card`() {
+        assertTrue(relabeled().isPair)
+        assertFalse(relabeled().isApprove)
     }
 }

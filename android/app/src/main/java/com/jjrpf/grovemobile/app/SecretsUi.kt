@@ -123,14 +123,14 @@ private fun SecretCard(controller: SecretsController, r: PendingSecret, ui: Secr
                 mark?.let { MachineSquare(it, null, 18.dp) }
                 Text(listOf(r.machine, r.worktree, r.agent).filter { it.isNotEmpty() }.joinToString(" · "), color = Quiet, style = MaterialTheme.typography.bodySmall)
             }
-            val pair = if (r.isPair) parsePairDetail(r.detail) else null
+            val pair = r.pairDetail
             if (pair == null) Text(if (r.isApprove) r.what else if (r.isInput) r.label.ifEmpty { r.name } else if (r.isVault) r.name else r.ref, fontWeight = FontWeight.SemiBold)
             if (r.isApprove && r.detail.isNotEmpty()) Text(r.detail)
             if (pair != null) {
                 // The browser and passkey names are what the desktop page claims; only the match code is checked by the person.
                 if (pair.browser.isNotEmpty()) Text("Browser (as it says): ${pair.browser}")
                 if (pair.passkeyName.isNotEmpty()) Text("Passkey name (as it says): ${pair.passkeyName}")
-                if (pair.matchCode.isNotEmpty()) {
+                run {
                     // The security point of this card: the person approves only if their desktop shows this same code.
                     Text("Check the code on your desktop first", Modifier.padding(top = 6.dp), fontWeight = FontWeight.Bold, color = Warn)
                     Box(Modifier.fillMaxWidth().padding(vertical = 4.dp).border(2.dp, Warn, RoundedCornerShape(12.dp)).padding(vertical = 16.dp)) {
