@@ -54,6 +54,16 @@ private class FakeVaultBridge : Link {
         return r
     }
 
+    /** A desktop browser's enroll request: its one-time key R is `recipient`, and the request is registered under R's pair so the fake can open what is sealed to it. */
+    fun newEnroll(detail: String = "Browser: Firefox on Linux\nPasskey name: desk"): Pair<PendingSecret, ByteArray> {
+        val (sk, pk) = newX25519()
+        val id = "req-${++counter}"
+        val (_, bridgeKey) = newX25519()
+        val r = PendingSecret(id, "", "", "nonce-$id", clock + 300_000, "build-box", "", "", "", "vault", "", "", "", inputFingerprint(bridgeKey), "enroll", b64e.encodeToString(bridgeKey), detail = detail, recipient = b64e.encodeToString(pk))
+        requests[id] = Triple(r, sk, pk)
+        return r to pk
+    }
+
     override suspend fun call(type: String, fields: JSONObject): Msg.Ok {
         sent += type to fields
         return Msg.Ok(1, false)
@@ -410,6 +420,77 @@ class VaultTest {
         assertEquals("vault", e.scope)
         assertEquals("API_TOKEN", e.ref)
         assertEquals("approved, the vault unsealed for this one read", secretOutcomeWords(e))
+    }
+
+    // The match code is checked against values computed independently (python3 hashlib: sha256(b"grove-vault-match-v1\n" + raw key), first 12 hex digits, upper case).
+    @Test fun `the enroll match code is derived from the recipient key alone, as an independent computation gives it`() {
+        assertEquals("0710-056B-F674", enrollMatchCode("AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="))
+        assertEquals("B824-171E-B030", enrollMatchCode("q6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6s="))
+    }
+
+    @Test fun `no code can be derived from a recipient that isn't 32 bytes of base64`() {
+        assertNull(enrollMatchCode(""))
+        assertNull(enrollMatchCode("not base64!"))
+        assertNull(enrollMatchCode("AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh"))
+        assertNull(enrollMatchCode(Base64.getEncoder().encodeToString(ByteArray(33) { 1 })))
+    }
+
+    @Test fun `a code or text in the bridge's detail never becomes the card's code`() {
+        val (r, _) = bridge.newEnroll(detail = "Browser: X\nPasskey name: a\nMatch code: 1111-2222-3333")
+        assertTrue(r.isEnroll)
+        assertEquals(enrollMatchCode(r.recipient), r.enrollCode)
+        assertFalse(r.enrollCode!!.contains("1111"))
+        // With a different key under the same detail, the code follows the key.
+        val other = r.copy(recipient = "q6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6s=")
+        assertEquals("B824-171E-B030", other.enrollCode)
+    }
+
+    @Test fun `an enroll card is shown only when a code can be derived`() = runBlocking {
+        val c = secrets(ready())
+        val (good, _) = bridge.newEnroll()
+        c.onPending(listOf(good, good.copy(id = "bad1", recipient = ""), good.copy(id = "bad2", recipient = "AAAA")))
+        assertEquals(listOf(good.id), c.ui.value.pending.map { it.id })
+    }
+
+    @Test fun `approving an enroll seals the vault key to the browser's key, signs the usual text with it, and is never a secrets decide`() = runBlocking {
+        withKey()
+        val c = secrets(ready())
+        val (r, pk) = bridge.newEnroll()
+        c.onPending(listOf(r))
+        c.approve(r, SecretScope.Worktree)
+        assertEquals(FAKE_UNSEAL_KEY, bridge.openedKey)
+        assertNull(bridge.openedValue)
+        val f = bridge.sent.last { it.first == "vault.unseal" }.second
+        assertEquals(r.id, f.getString("request"))
+        assertEquals(b64e.encodeToString(pk), f.getString("recipient"))
+        assertTrue(bridge.lastSigned.endsWith("\n" + b64e.encodeToString(pk)))
+        assertEquals(0, bridge.sent.count { it.first == "secrets.decide" })
+        assertTrue(c.ui.value.pending.isEmpty())
+        assertEquals("approved", c.ui.value.history.single().outcome)
+    }
+
+    @Test fun `an enroll with no usable key, a lapsed one, or no key on this phone sends nothing`() = runBlocking {
+        val v = ready()
+        val c = secrets(v)
+        val (r, _) = bridge.newEnroll()
+        c.approve(r, SecretScope.Once)
+        assertTrue(c.ui.value.message!!.contains("doesn't hold the vault key"))
+        withKey()
+        c.approve(r.copy(recipient = "AAAA"), SecretScope.Once)
+        assertTrue(c.ui.value.message!!.contains("no usable key"))
+        bridge.clock += 400_000
+        c.approve(r, SecretScope.Once)
+        assertTrue(c.ui.value.message!!.contains("lapsed"))
+        assertEquals(0, bridge.sent.count { it.first == "vault.unseal" })
+    }
+
+    @Test fun `an enroll can be denied like any request`() = runBlocking {
+        val c = secrets(ready())
+        val (r, _) = bridge.newEnroll()
+        c.onPending(listOf(r))
+        c.deny(r)
+        assertEquals("deny", bridge.sent.single { it.first == "secrets.decide" }.second.getString("decision"))
+        assertEquals(0, bridge.sent.count { it.first == "vault.unseal" })
     }
 
     @Test fun `a lapsed read, or one with no key on this phone, is refused`() = runBlocking {

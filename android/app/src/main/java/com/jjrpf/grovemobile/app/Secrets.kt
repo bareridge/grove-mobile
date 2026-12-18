@@ -35,9 +35,15 @@ data class PendingSecret(
     /** `approve` only: the one line the agent asks to do, and more for the card. They are what [ref] is a hash of. */
     val what: String = "",
     val detail: String = "",
+    /** `vault` `enroll` only: the browser's one-time X25519 public key (base64) the unseal key is sealed to. Nothing the bridge says about it is trusted: see [enrollCode]. */
+    val recipient: String = "",
 ) {
     val isInput get() = kind == "input"
     val isVault get() = kind == "vault"
+    /** A desktop browser asks to keep a copy of the vault's key behind one of its passkeys. */
+    val isEnroll get() = isVault && op == "enroll"
+    /** The code to compare with the desktop page, derived here from [recipient] alone; null when there is no usable key (such a card is not shown). */
+    val enrollCode: String? get() = if (isEnroll) enrollMatchCode(recipient) else null
     /** The registration's text, only when this is a `pair` request whose complete [what] and [detail] are exactly the browser-registration format; null otherwise. */
     val pairDetail: PairDetail? get() = if (kind == "pair" && what == PAIR_WHAT) parsePairDetail(detail) else null
     /**
@@ -49,7 +55,7 @@ data class PendingSecret(
     val isApprove get() = kind == "approve" || (kind == "pair" && !isPair)
 
     /** What to call the request in a list: the reference, or for an input or the vault the secret's name, for an approval what it asks. */
-    val title get() = if (isInput || isVault) name else if (isApprove || isPair) what else ref
+    val title get() = if (isEnroll) "Vault in a browser" else if (isInput || isVault) name else if (isApprove || isPair) what else ref
 
     fun lapsed(now: Long) = expires <= now
 }
@@ -74,7 +80,19 @@ fun parsePendingSecret(o: JSONObject): PendingSecret? {
     // A request with no expiry can't be answered (it is part of what is signed): leave it out.
     if (o.isNull("expires")) return null
     return PendingSecret(id, o.s("ref"), o.s("reason"), o.s("nonce"), o.optLong("expires", 0L), o.s("machine"), o.s("worktree"), o.s("agent"), o.s("command"),
-        o.s("kind").ifEmpty { "read" }, o.s("name"), o.s("label"), o.s("pubkey"), o.s("fingerprint"), o.s("op"), o.s("vaultKey"), o.s("what"), o.s("detail"))
+        o.s("kind").ifEmpty { "read" }, o.s("name"), o.s("label"), o.s("pubkey"), o.s("fingerprint"), o.s("op"), o.s("vaultKey"), o.s("what"), o.s("detail"), o.s("recipient"))
+}
+
+/**
+ * The match code of an `enroll` request, from its `recipient` key alone: SHA-256 over `grove-vault-match-v1`, a line feed and the key's
+ * 32 raw bytes, the first 12 hex digits in upper case as `XXXX-XXXX-XXXX`. Null unless [recipient] is base64 of exactly 32 bytes.
+ * Never taken from anything else the bridge sends: a bridge that swapped in its own key can't also make this code agree with the page's.
+ */
+fun enrollMatchCode(recipient: String): String? {
+    val raw = try { Base64.getDecoder().decode(recipient) } catch (e: IllegalArgumentException) { return null }
+    if (raw.size != 32) return null
+    val h = hex(sha256("grove-vault-match-v1\n".toByteArray(Charsets.UTF_8) + raw)).take(12).uppercase()
+    return "${h.substring(0, 4)}-${h.substring(4, 8)}-${h.substring(8, 12)}"
 }
 
 /** The `ref` an approval request must carry: `approve:` and the lowercase hex SHA-256 of `what`, a newline, `detail`. */
@@ -209,7 +227,8 @@ class SecretsController(
     /** The bridge's list of waiting requests, as it changed. Whatever left it without this phone answering is recorded as it ended. */
     fun onPending(all: List<PendingSecret>) {
         // The vault's setup, store, list and forget are opened by a phone, by hand: no card asks for them. Only an agent's read does.
-        val list = all.filterNot { it.isVault && it.op != "read" }
+        // A browser's enrol is shown, but only when a match code can be derived from its key.
+        val list = all.filterNot { it.isVault && it.op != "read" && !(it.isEnroll && it.enrollCode != null) }
         val before = state.value.pending
         val gone = before.filter { b -> list.none { it.id == b.id } && state.value.history.none { it.id == b.id } }
         var history = state.value.history
@@ -235,7 +254,8 @@ class SecretsController(
         if (r.lapsed(now())) throw BridgeError("That request has lapsed.")
         if (r.isVault) {
             // Unsealing the vault is its own signed request, sealed to this request's key; never a `secrets.decide` approval.
-            (vault ?: throw BridgeError("This phone can't unseal the vault.")).approve(r)
+            val v = vault ?: throw BridgeError("This phone can't unseal the vault.")
+            if (r.isEnroll) v.approveEnroll(r) else v.approve(r)
             finish(r, "approved", "vault")
             return@guarded
         }

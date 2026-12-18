@@ -50,6 +50,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -115,7 +116,7 @@ private fun SecretCard(controller: SecretsController, r: PendingSecret, ui: Secr
     Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Panel)) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(if (r.isPair) "Register a browser passkey" else if (r.isApprove) "Approval requested" else if (r.isInput) "Secret needed" else if (r.isVault) "Stored secret requested" else "Secret requested", Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+                Text(if (r.isEnroll) "Keep the vault in a browser" else if (r.isPair) "Register a browser passkey" else if (r.isApprove) "Approval requested" else if (r.isInput) "Secret needed" else if (r.isVault) "Stored secret requested" else "Secret requested", Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
                 Text(secretTimeLeft(r.expires, now), color = if (lapsed) Bad else Quiet, style = MaterialTheme.typography.bodySmall)
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -124,7 +125,7 @@ private fun SecretCard(controller: SecretsController, r: PendingSecret, ui: Secr
                 Text(listOf(r.machine, r.worktree, r.agent).filter { it.isNotEmpty() }.joinToString(" · "), color = Quiet, style = MaterialTheme.typography.bodySmall)
             }
             val pair = r.pairDetail
-            if (pair == null) Text(if (r.isApprove) r.what else if (r.isInput) r.label.ifEmpty { r.name } else if (r.isVault) r.name else r.ref, fontWeight = FontWeight.SemiBold)
+            if (pair == null && !r.isEnroll) Text(if (r.isApprove) r.what else if (r.isInput) r.label.ifEmpty { r.name } else if (r.isVault) r.name else r.ref, fontWeight = FontWeight.SemiBold)
             if (r.isApprove && r.detail.isNotEmpty()) Text(r.detail)
             if (pair != null) {
                 // The browser and passkey names are what the desktop page claims; only the match code is checked by the person.
@@ -138,6 +139,16 @@ private fun SecretCard(controller: SecretsController, r: PendingSecret, ui: Secr
                     }
                     Text("Approve only if your desktop shows this same code. If it differs, or you didn't ask for this, tap Deny.", fontWeight = FontWeight.Bold)
                 }
+            }
+            r.enrollCode?.let { code ->
+                // What the page says about itself (a passkey's name can hold a newline or anything): shown small, capped, and apart from the code.
+                if (r.detail.isNotEmpty()) Text("The page says (not checked):\n${r.detail}", color = Quiet, style = MaterialTheme.typography.bodySmall, maxLines = 4, overflow = TextOverflow.Ellipsis)
+                Text("Check the code on your desktop first", Modifier.padding(top = 6.dp), fontWeight = FontWeight.Bold, color = Warn)
+                Box(Modifier.fillMaxWidth().padding(vertical = 4.dp).border(2.dp, Warn, RoundedCornerShape(12.dp)).padding(vertical = 16.dp)) {
+                    // Worked out on this phone from the browser's key: the bridge sends no code.
+                    Text(code, Modifier.fillMaxWidth(), fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, fontSize = 32.sp, textAlign = TextAlign.Center)
+                }
+                Text("Approve only if your desktop shows this same code. If it differs, or you didn't ask for this, tap Deny.", fontWeight = FontWeight.Bold)
             }
             if (r.isInput && r.label.isNotEmpty() && r.label != r.name) Text("for ${r.name}", color = Quiet, style = MaterialTheme.typography.bodySmall)
             if (r.reason.isNotEmpty()) Text(r.reason)
@@ -168,7 +179,7 @@ private fun SecretCard(controller: SecretsController, r: PendingSecret, ui: Secr
                 }
             } else if (r.isVault && !lapsed) {
                 // An agent wants a secret the vault holds: approving unseals it for this one read, then it seals again.
-                Text("Approving unseals the Grove vault on ${r.machine.ifEmpty { "the bridge's machine" }} for this one read, then seals it again. The vault's key opens only with your fingerprint.", color = Quiet, style = MaterialTheme.typography.bodySmall)
+                Text(if (r.isEnroll) "Approving gives that browser a copy of the vault's key, sealed so only it can open it, to open the vault with its passkey. Your fingerprint opens the key here." else "Approving unseals the Grove vault on ${r.machine.ifEmpty { "the bridge's machine" }} for this one read, then seals it again. The vault's key opens only with your fingerprint.", color = Quiet, style = MaterialTheme.typography.bodySmall)
                 if (!ui.registered) Text("Pair this phone first: Settings → Secrets.", color = Bad, style = MaterialTheme.typography.bodySmall)
                 else if (!vaultUi.hasKey) Text("This phone doesn't hold the vault key: restore it from your backup in Settings → Vault.", color = Bad, style = MaterialTheme.typography.bodySmall)
                 Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
