@@ -193,15 +193,31 @@ private fun VaultAdd(vault: VaultController, ui: VaultUi, names: List<String>?, 
     // Not rememberSaveable: a typed value never goes into saved state.
     var value by remember { mutableStateOf("") }
     var shown by remember { mutableStateOf(false) }
+    var file by remember { mutableStateOf<PickedSecretFile?>(null) }
+    var fileProblem by remember { mutableStateOf<String?>(null) }
     val problem = vaultNameProblem(name)
     SheetField("Name", name, { name = it.trim() }, "API_TOKEN")
-    SecureField(value, { value = it }, shown)
-    LinkButton(if (shown) "Hide" else "Show") { shown = !shown }
+    val chosen = file
+    if (chosen != null) {
+        PickedFileRow(chosen) { file = null; value = "" }
+    } else {
+        SecureField(value, { value = it }, shown)
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            LinkButton(if (shown) "Hide" else "Show") { shown = !shown }
+            ChooseFileButton({ res ->
+                when (res) {
+                    is FileRead.Ok -> { file = res.file; value = res.file.text; fileProblem = null }
+                    is FileRead.Refused -> fileProblem = res.why
+                }
+            }, enabled = !ui.busy)
+        }
+    }
+    fileProblem?.let { Text(it, color = Bad, style = MaterialTheme.typography.bodySmall) }
     if (name.isNotEmpty() && problem != null) Text(problem, color = Bad, style = MaterialTheme.typography.bodySmall)
     else if (vaultReplaces(name, names)) Text("$name is already remembered: this replaces its value.", color = Quiet, style = MaterialTheme.typography.bodySmall)
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        PillButton("Cancel", { value = ""; onDone() }, Modifier.weight(1f))
-        PillButton("Save", { scope.launch { if (vault.save(name, value)) { value = ""; onDone() } } }, Modifier.weight(1f), primary = true, enabled = !ui.busy && problem == null && value.isNotEmpty())
+        PillButton("Cancel", { value = ""; file = null; onDone() }, Modifier.weight(1f))
+        PillButton("Save", { scope.launch { if (vault.save(name, value)) { value = ""; file = null; onDone() } } }, Modifier.weight(1f), primary = true, enabled = !ui.busy && problem == null && value.isNotEmpty())
     }
 }
 
