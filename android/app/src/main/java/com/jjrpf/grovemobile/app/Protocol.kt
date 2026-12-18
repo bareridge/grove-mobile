@@ -82,6 +82,8 @@ sealed class Msg {
     data class Update(val result: UpdateResult) : Msg()
     data class Version(val version: String) : Msg()
     data class SecretsPending(val requests: List<PendingSecret>) : Msg()
+    /** `secrets.passkeys`: the passkeys registered from a desktop browser. Answers a request, by `id`. */
+    data class SecretsPasskeys(val id: Int?, val passkeys: List<Passkey>) : Msg()
     /** `vault.status`: whether the vault's binary is there and whether the vault was set up here. Answers a request, by `id`. */
     /** [together]: the bridge takes a `store` that carries the waiting typed-input request, under one signature. [reveal]: it takes the `reveal` op, so a phone can read a value back to itself. */
     data class VaultStatus(val id: Int?, val installed: Boolean, val setup: Boolean, val together: Boolean = false, val reveal: Boolean = false) : Msg()
@@ -153,6 +155,7 @@ fun parseMessage(text: String): Msg? {
         "notices" -> Msg.Notices(m.optJSONArray("notices").mapObjects { it }.mapNotNull(::parseNotice))
         "update" -> Msg.Update(describeUpdate(m.bool("updated"), m.str("reason"), m.str("version"), m.str("from"), m.str("to"), m.bool("restart"), m.str("channel")))
         "secrets.pending" -> Msg.SecretsPending(parsePendingSecrets(m))
+        "secrets.passkeys" -> Msg.SecretsPasskeys(callId(m), parsePasskeys(m))
         "vault.status" -> Msg.VaultStatus(callId(m), m.bool("installed"), m.bool("setup"), m.bool("together"), m.bool("reveal"))
         "vault.requested" -> Msg.VaultRequested(callId(m), m.obj("request")?.let(::parsePendingSecret))
         "vault.result" -> Msg.VaultResult(callId(m), m.str("request"), m.str("op"), m.bool("ok"), m.str("name"),

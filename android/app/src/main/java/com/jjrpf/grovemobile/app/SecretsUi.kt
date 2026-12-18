@@ -183,6 +183,7 @@ fun SecretsSettings(bridgeName: String, controller: SecretsController) {
     val scope = rememberCoroutineScope()
     var code by rememberSaveable(bridgeName) { mutableStateOf("") }
     var confirmRevoke by remember { mutableStateOf(false) }
+    LaunchedEffect(controller) { controller.passkeys.refresh() }
     Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Panel)) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(bridgeName, fontWeight = FontWeight.SemiBold)
@@ -199,6 +200,7 @@ fun SecretsSettings(bridgeName: String, controller: SecretsController) {
                 }
             }
             ui.message?.let { Text(it, color = if (it.startsWith("Paired") || it.startsWith("This phone's key was deleted")) Quiet else Bad, style = MaterialTheme.typography.bodySmall) }
+            PasskeysSection(controller.passkeys)
             if (ui.history.isNotEmpty()) {
                 Text("Recent", color = Quiet, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 6.dp))
                 ui.history.take(10).forEach { e ->
@@ -215,6 +217,33 @@ fun SecretsSettings(bridgeName: String, controller: SecretsController) {
         "Revoke this phone's key?", "The key is deleted from this phone, so it can't approve anything again. To approve with this bridge later, pair it again with a new code.", "Revoke", danger = true,
         onYes = { confirmRevoke = false; controller.revoke() }, onNo = { confirmRevoke = false },
     )
+}
+
+/** The desktop passkeys, under this phone's pairing: drawn only when the bridge lists them (an older one shows nothing new). */
+@Composable
+private fun PasskeysSection(controller: PasskeysController) {
+    val ui by controller.ui.collectAsState()
+    val scope = rememberCoroutineScope()
+    var asked by remember { mutableStateOf<Passkey?>(null) }
+    if (!ui.available) return
+    Text("Desktop passkeys", color = Quiet, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 6.dp))
+    if (ui.passkeys.isEmpty()) Text("None registered. Typing a secret at a desktop needs a passkey: run grove secret pair-browser on the bridge's machine.", color = Quiet, style = MaterialTheme.typography.bodySmall)
+    ui.passkeys.forEach { p ->
+        Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(p.title, style = MaterialTheme.typography.bodyMedium)
+                if (p.created > 0) Text("Registered " + secretWhen(p.created), color = Quiet, style = MaterialTheme.typography.bodySmall)
+            }
+            LinkButton("Remove") { if (!ui.busy) asked = p }
+        }
+    }
+    ui.message?.let { Text(it, color = if (ui.ok) Quiet else Bad, style = MaterialTheme.typography.bodySmall) }
+    asked?.let { p ->
+        ConfirmDialog(
+            "Remove ${p.title}?", "That desktop browser can no longer approve typed secrets until a passkey is registered there again. Your fingerprint (or screen lock) confirms it.", "Remove", danger = true,
+            onYes = { asked = null; if (!ui.busy) scope.launch { controller.remove(p) } }, onNo = { asked = null },
+        )
+    }
 }
 
 private fun secretWhen(at: Long): String =
