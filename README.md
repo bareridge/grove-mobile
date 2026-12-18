@@ -11,7 +11,7 @@ The bridge's WebSocket and HTTP protocol, the contract any app is built against:
 
 It is three small pieces:
 
-- **grove-bridge** (the Grove Bridge, in [`bareridge/grove`'s bridge](https://github.com/bareridge/grove/tree/v1.2.1/bridge), pinned at `v1.2.1` in `package.json`): a Bun server on your machine. It talks to herdr's socket API and streams panes with `herdr terminal session observe`.
+- **grove-bridge** (the Grove Bridge, in [`bareridge/grove`'s bridge](https://github.com/bareridge/grove/tree/v1.2.2-edge.45/bridge), pinned at `v1.2.2-edge.45` in `package.json`): a Bun server on your machine. It talks to herdr's socket API and streams panes with `herdr terminal session observe`.
 - **android/**: the app, a native Android app (Kotlin, Jetpack Compose). Its download is `grove-mobile-<version>.apk` on Releases.
 - **web/**: the legacy web app (PWA). It is off unless a bridge is told to serve it (`bun run start:web`, or `GM_WEB_ROOT`), and is kept only as a fallback: the Android app's **Add a bridge** dialog can open a bridge as the web app (**Open as web app (legacy)**). It will be removed.
 
@@ -461,6 +461,10 @@ A secret you type can be **remembered** in a sealed [OpenBao](https://openbao.or
 - **If the key is lost** (a new phone, or new fingerprints locked it), the Vault page offers **Restore the key**: paste the backup from 1Password; the vault is asked to list its names with it, so a wrong key keeps nothing. **Remove the key from this phone** deletes only this phone's copy.
 - It needs Android 13+ like approving does (an older phone says so). What no test covers: a real Keystore wrap and a real fingerprint. The value passes through the phone's memory as text while you type (as for typed input); the vault key is wiped from byte arrays after each use, though a JVM string made from the backup text can't be.
 
+#### Approving a step (`grove approve`)
+
+An agent can ask for a yes before a risky, hard-to-undo step (booting a test kernel, flashing firmware, changing boot policy) with `grove approve`. Its card says **Approval requested**: what it asks to do as the title, the detail and the agent's reason as the body, and the machine, worktree, agent and time left. **Approve** takes one fingerprint and signs the request; **Deny** needs none. Nothing is released and nothing is remembered per worktree: a yes is for that one step. **Before signing, the phone recomputes the request's `ref` from the text on the card** (`approve:` and the SHA-256 of the `what`, a newline and the `detail`) and refuses to sign if it differs, so the card can't show one thing and approve another; Approve is disabled and the card says why, and Deny still works. A bridge that doesn't send this kind changes nothing. It needs a grove that sends `kind: "approve"` (`v1.2.2-edge.45`, the first edge release with bareridge/grove#73, the pinned one).
+
 **Where a request shows.** On the bridge's Grove page, at the top. In the **chat** of the agent that asked, it opens as a sheet over the conversation, once per request, with the same card (Approve, Deny, the typed-value field). Closing the sheet leaves the request waiting and puts a **Secret request** button above the message box that reopens it; when the request is answered, expires or is withdrawn, the sheet closes. A chat is matched by its worktree; an agent outside any worktree gets only the requests that name no worktree and its agent's name. On a **linked group's page** each machine's waiting requests show at the top, marked with that machine's square when there are several, for the machines the chip is showing.
 
 The messages are in [the bridge protocol](docs/bridge-protocol.md) (`secrets.*`, from grove-bridge's Secrets section).
@@ -692,7 +696,7 @@ bun test              # web client, protocol contract and tooling tests
 bun run dev           # local mode with reload
 ```
 
-The bridge daemon lives in [`bareridge/grove`'s bridge](https://github.com/bareridge/grove/tree/v1.2.1/bridge) (pinned at `v1.2.1` in `package.json`), and the web app loads xterm.js 5.5.0 from jsDelivr.
+The bridge daemon lives in [`bareridge/grove`'s bridge](https://github.com/bareridge/grove/tree/v1.2.2-edge.45/bridge) (pinned at `v1.2.2-edge.45` in `package.json`), and the web app loads xterm.js 5.5.0 from jsDelivr.
 
 ```
 web/
