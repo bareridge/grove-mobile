@@ -355,3 +355,12 @@ Code says *what* the program does. It rarely says *why*, what we tried that didn
 - **The pin is unchanged.** No grove tag contains #94 yet; the pin moves to the first edge tag that does.
 - **Not run on a device:** parsing, the ref check and signing are JVM-tested; the card is compiled in CI only.
 
+## A browser keeps the vault's key (GH-57)
+
+**Built:** a `kind: "vault"` request with `op: "enroll"` (bareridge/grove#97) is its own card. Decisions:
+- **The phone derives the match code itself.** From `recipient` only: SHA-256 over `grove-vault-match-v1`, a line feed and the key's 32 raw bytes, the first 12 hex digits in upper case as `XXXX-XXXX-XXXX`. A compromised bridge could put its own key in `recipient` and the vault key would go to it; a code the bridge sent could say anything, so none is read, and the card never shows anything from `detail` as the code. The test compares against values computed independently (Python's hashlib).
+- **`detail` is shown apart, small, capped at four lines,** as "not checked": a passkey name could contain a newline and imitate a code.
+- **No card without a code.** A recipient that isn't base64 of 32 bytes is dropped from the pending list, and approving one is refused.
+- **Approving is the usual unseal,** with the key sealed to `recipient` instead of the bridge's `vaultKey`, one fingerprint, the usual signed text (which holds the box's hash and `recipient`). Deny is a normal `secrets.decide`.
+- **The pin is unchanged** (edge.53): #97 is on `edge` but no tag has it yet; it moves to the first edge tag that does.
+- **Not run on a device:** JVM tests only; the card is compiled in CI.

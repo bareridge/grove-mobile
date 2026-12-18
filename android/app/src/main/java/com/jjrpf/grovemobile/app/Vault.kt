@@ -190,6 +190,19 @@ class VaultController(
         withKey { key, ok -> unseal(r, key, null, null, ok) }
     }
 
+    /**
+     * Approves a desktop browser's `enroll` ([r]): the vault's key sealed to the browser's one-time key (`recipient`), which only that
+     * browser can open, under one fingerprint. The request is refused here unless a match code can be derived from that key, the one
+     * the person compared on the card. Throws [BridgeError] when it can't.
+     */
+    suspend fun approveEnroll(r: PendingSecret) {
+        if (!r.isEnroll) throw BridgeError("That isn't a browser's request to keep the vault's key.")
+        if (r.lapsed(now())) throw BridgeError("That request has lapsed.")
+        val target = rawRequesterKey(r.recipient)?.takeIf { r.enrollCode != null } ?: throw BridgeError("This request has no usable key to seal to: nothing was sent.")
+        requireKey(fromStatus = false)
+        withKey { key, ok -> unseal(r, key, null, target, ok, sealTo = target) }
+    }
+
     /** Asks the vault which names it holds (one approval). */
     suspend fun loadNames() = guarded {
         requireKey()
@@ -322,10 +335,11 @@ class VaultController(
      * unseal for it. A setup carries no key, only the one-time [recipient] the new key comes back sealed to.
      * Returns the result, or throws [BridgeError] with the bridge's own fixed words.
      */
-    private suspend fun unseal(r: PendingSecret, key: ByteArray?, value: ByteArray?, recipient: ByteArray?, approved: OneSignature? = null, input: Pair<PendingSecret, ByteArray>? = null): Msg.VaultResult {
+    private suspend fun unseal(r: PendingSecret, key: ByteArray?, value: ByteArray?, recipient: ByteArray?, approved: OneSignature? = null, input: Pair<PendingSecret, ByteArray>? = null, sealTo: ByteArray? = null): Msg.VaultResult {
         if (r.lapsed(now())) throw BridgeError("That request has lapsed.")
         val device = devices.deviceId(bridgeId) ?: throw BridgeError("Pair this phone first: Settings → Secrets.")
-        val vaultKey = rawRequesterKey(r.vaultKey) ?: throw BridgeError("This request has no usable key to seal to.")
+        // An enroll seals to the browser's own key (`sealTo`), not the bridge's `vaultKey`.
+        val vaultKey = sealTo ?: rawRequesterKey(r.vaultKey) ?: throw BridgeError("This request has no usable key to seal to.")
         val enc = Base64.getEncoder()
         val sealedKey = key?.let { sealVault(it, vaultKey, r.id, r.nonce) }
         val sealedValue = value?.let { sealVault(it, vaultKey, r.id, r.nonce) }
