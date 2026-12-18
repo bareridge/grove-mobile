@@ -11,7 +11,7 @@ The bridge's WebSocket and HTTP protocol, the contract any app is built against:
 
 It is three small pieces:
 
-- **grove-bridge** (the Grove Bridge, in [`bareridge/grove`'s bridge](https://github.com/bareridge/grove/tree/v1.2.2-edge.45/bridge), pinned at `v1.2.2-edge.45` in `package.json`): a Bun server on your machine. It talks to herdr's socket API and streams panes with `herdr terminal session observe`.
+- **grove-bridge** (the Grove Bridge, in [`bareridge/grove`'s bridge](https://github.com/bareridge/grove/tree/v1.2.2-edge.53/bridge), pinned at `v1.2.2-edge.53` in `package.json`): a Bun server on your machine. It talks to herdr's socket API and streams panes with `herdr terminal session observe`.
 - **android/**: the app, a native Android app (Kotlin, Jetpack Compose). Its download is `grove-mobile-<version>.apk` on Releases.
 - **web/**: the legacy web app (PWA). It is off unless a bridge is told to serve it (`bun run start:web`, or `GM_WEB_ROOT`), and is kept only as a fallback: the Android app's **Add a bridge** dialog can open a bridge as the web app (**Open as web app (legacy)**). It will be removed.
 
@@ -700,7 +700,7 @@ bun test              # web client, protocol contract and tooling tests
 bun run dev           # local mode with reload
 ```
 
-The bridge daemon lives in [`bareridge/grove`'s bridge](https://github.com/bareridge/grove/tree/v1.2.2-edge.45/bridge) (pinned at `v1.2.2-edge.45` in `package.json`), and the web app loads xterm.js 5.5.0 from jsDelivr.
+The bridge daemon lives in [`bareridge/grove`'s bridge](https://github.com/bareridge/grove/tree/v1.2.2-edge.53/bridge) (pinned at `v1.2.2-edge.53` in `package.json`), and the web app loads xterm.js 5.5.0 from jsDelivr.
 
 ```
 web/
