@@ -299,4 +299,53 @@ class SecretsTest {
         // No detail: the separator is still there.
         assertEquals("approve:73cb3858a687a8494ca3323053016282f3dad39d42cf62ca4e79dda2aac7d9ac", approveRef("x", ""))
     }
+
+    // A browser's passkey registration (`kind: "pair"`): the same ref as an approval, over a three-line detail ending in the match code.
+    private val pairDetail = "Browser: Firefox on Linux\nPasskey name: desk\nMatch code: 3F9A-0C1D"
+    private val pairRef = "approve:cc06ce5c9719034ce767696a4045b9fa4e4750eeade5040b04972648b4743581"
+    private fun pairJson(detail: String = pairDetail, ref: String = pairRef, what: String = "register a browser passkey") =
+        JSONObject().put("id", "q1").put("kind", "pair").put("what", what).put("detail", detail).put("ref", ref).put("nonce", "n2").put("expires", 2000000).put("machine", "m").put("worktree", "").put("agent", "").put("command", "")
+
+    @Test fun `a pair request shows the browser, the name and the match code, each as the page claims`() {
+        val r = parsePendingSecret(pairJson())!!
+        assertTrue(r.isPair)
+        assertFalse(r.isApprove)
+        assertEquals("register a browser passkey", r.title)
+        assertEquals(PairDetail("Firefox on Linux", "desk", "3F9A-0C1D"), parsePairDetail(r.detail))
+        assertTrue(approveRefMatches(r))
+    }
+
+    @Test fun `its ref is fixed, computed outside this code`() {
+        assertEquals(pairRef, approveRef("register a browser passkey", pairDetail))
+    }
+
+    @Test fun `a pair request is signed once, with no scope choice, over the ref`() = runBlocking {
+        val c = controller().also { store.device = "phone-test" }
+        c.approve(parsePendingSecret(pairJson())!!, SecretScope.Worktree)
+        assertEquals("grove-secret-v1\nq1\n$pairRef\nn2\n2000000\napprove\nonce", signer.signed.single())
+        val (type, f) = bridge.sent.single()
+        assertEquals("secrets.decide", type)
+        assertEquals("once", f.getString("scope"))
+    }
+
+    @Test fun `a pair request whose text or code was changed is not signed, but can be denied`() = runBlocking {
+        for (json in listOf(
+            pairJson(detail = pairDetail.replace("3F9A-0C1D", "0000-0000")),
+            pairJson(detail = pairDetail.replace("desk", "other")),
+            pairJson(what = "approve everything"),
+            // The code must be the last line and well formed, even when the hash agrees with the text.
+            pairJson(detail = "Match code: 3F9A-0C1D\nBrowser: x", ref = approveRef("register a browser passkey", "Match code: 3F9A-0C1D\nBrowser: x")),
+            pairJson(detail = "Browser: x\nMatch code: nope", ref = approveRef("register a browser passkey", "Browser: x\nMatch code: nope")),
+        )) {
+            val c = controller().also { store.device = "phone-test" }
+            val r = parsePendingSecret(json)!!
+            assertFalse(approveRefMatches(r))
+            c.approve(r, SecretScope.Once)
+            assertTrue(signer.signed.isEmpty())
+            assertTrue(bridge.sent.isEmpty())
+        }
+        val c = controller().also { store.device = "phone-test" }
+        c.deny(parsePendingSecret(pairJson(detail = "x"))!!)
+        assertEquals("deny", bridge.sent.single().second.getString("decision"))
+    }
 }

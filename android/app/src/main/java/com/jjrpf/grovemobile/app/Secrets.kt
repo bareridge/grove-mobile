@@ -39,9 +39,11 @@ data class PendingSecret(
     val isInput get() = kind == "input"
     val isVault get() = kind == "vault"
     val isApprove get() = kind == "approve"
+    /** A desktop browser asks to register a passkey; its [detail] holds the browser, the passkey's name and the match code. */
+    val isPair get() = kind == "pair"
 
     /** What to call the request in a list: the reference, or for an input or the vault the secret's name, for an approval what it asks. */
-    val title get() = if (isInput || isVault) name else if (isApprove) what else ref
+    val title get() = if (isInput || isVault) name else if (isApprove || isPair) what else ref
 
     fun lapsed(now: Long) = expires <= now
 }
@@ -73,8 +75,26 @@ fun parsePendingSecret(o: JSONObject): PendingSecret? {
 fun approveRef(what: String, detail: String): String =
     "approve:" + java.security.MessageDigest.getInstance("SHA-256").digest((what + "\n" + detail).toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
 
-/** Whether an approval's `ref` is the hash of the text its card shows. A card that shows one thing must not sign another. */
-fun approveRefMatches(r: PendingSecret): Boolean = r.isApprove && r.ref == approveRef(r.what, r.detail)
+/** Whether an approval's (or a passkey request's) `ref` is the hash of the text its card shows. A card that shows one thing must not sign another. */
+fun approveRefMatches(r: PendingSecret): Boolean =
+    (r.isApprove || r.isPair) && r.ref == approveRef(r.what, r.detail) && (!r.isPair || parsePairDetail(r.detail).matchCode.isNotEmpty())
+
+/**
+ * What a `pair` request's `detail` says, line by line: `Browser: <browser>`, `Passkey name: <name>`, `Match code: XXXX-XXXX`.
+ * The browser and name are the asking page's own claims; the match code is the last line and what the person compares with their desktop.
+ * [matchCode] is empty unless the last line is a well-formed code, and a card without one can't be approved.
+ */
+data class PairDetail(val browser: String, val passkeyName: String, val matchCode: String)
+
+private val MATCH_CODE = Regex("^[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}$")
+
+fun parsePairDetail(detail: String): PairDetail {
+    val lines = detail.split("\n")
+    fun field(prefix: String) = lines.firstOrNull { it.startsWith(prefix) }?.removePrefix(prefix)?.trim().orEmpty()
+    val last = lines.lastOrNull().orEmpty()
+    val code = if (last.startsWith("Match code: ")) last.removePrefix("Match code: ").trim() else ""
+    return PairDetail(field("Browser: "), field("Passkey name: "), if (MATCH_CODE.matches(code)) code.uppercase() else "")
+}
 
 /** What a phone signs, byte for byte what the bridge checks: every field that makes an answer this request's. */
 fun approvalText(r: PendingSecret, decision: String, scope: SecretScope): String =
@@ -217,8 +237,8 @@ class SecretsController(
         }
         val device = store.deviceId(bridgeId) ?: throw BridgeError("Pair this phone first: Settings → Secrets.")
         // An approval is for this one request: nothing about it is remembered per worktree. And what is signed must be what is shown.
-        if (r.isApprove && !approveRefMatches(r)) throw BridgeError("This request's text doesn't match what it asks to sign, so it was not approved. Deny it.")
-        val sc = if (r.worktree.isEmpty() || r.isApprove) SecretScope.Once else scope
+        if ((r.isApprove || r.isPair) && !approveRefMatches(r)) throw BridgeError("This request's text doesn't match what it asks to sign, so it was not approved. Deny it.")
+        val sc = if (r.worktree.isEmpty() || r.isApprove || r.isPair) SecretScope.Once else scope
         val signature = try { signer.sign(approvalText(r, "approve", sc)) } catch (e: SignerError) { throw BridgeError(e.message ?: "Not approved.") }
         sendDecision(r, device, "approve", sc, Base64.getEncoder().encodeToString(signature))
         finish(r, "approved", sc.wire)
