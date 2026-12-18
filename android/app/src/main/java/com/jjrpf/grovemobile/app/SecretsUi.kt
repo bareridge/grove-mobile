@@ -69,6 +69,7 @@ internal fun secretTimeLeft(expires: Long, now: Long): String {
 /** A request's history line: "approved · once", "denied", "expired". */
 internal fun secretOutcomeWords(e: SecretEntry): String = when {
     e.outcome == "approved" && e.scope == SecretScope.Worktree.wire -> "approved for $WORKTREE_GRANT_MINUTES min in this worktree"
+    e.outcome == "approved" && e.scope == "enroll" -> "approved: a browser can now open the vault without the phone, until it's switched off"
     e.outcome == "approved" && e.scope == "vault" -> "approved, the vault unsealed for this one read"
     e.outcome == "approved" -> "approved, once"
     e.outcome == "sent" && e.scope == "vault" -> "sent, sealed to the agent, and remembered in the vault"

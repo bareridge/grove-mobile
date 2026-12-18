@@ -466,7 +466,10 @@ class VaultTest {
         assertTrue(bridge.lastSigned.endsWith("\n" + b64e.encodeToString(pk)))
         assertEquals(0, bridge.sent.count { it.first == "secrets.decide" })
         assertTrue(c.ui.value.pending.isEmpty())
-        assertEquals("approved", c.ui.value.history.single().outcome)
+        val e = c.ui.value.history.single()
+        assertEquals("approved", e.outcome)
+        // Not "unsealed for this one read": the browser keeps lasting access, and the history says so.
+        assertEquals("approved: a browser can now open the vault without the phone, until it's switched off", secretOutcomeWords(e))
     }
 
     @Test fun `an enroll with no usable key, a lapsed one, or no key on this phone sends nothing`() = runBlocking {

@@ -256,7 +256,8 @@ class SecretsController(
             // Unsealing the vault is its own signed request, sealed to this request's key; never a `secrets.decide` approval.
             val v = vault ?: throw BridgeError("This phone can't unseal the vault.")
             if (r.isEnroll) v.approveEnroll(r) else v.approve(r)
-            finish(r, "approved", "vault")
+            // An enroll isn't one read: the browser keeps its own copy of the key, so its history line says that.
+            finish(r, "approved", if (r.isEnroll) "enroll" else "vault")
             return@guarded
         }
         val device = store.deviceId(bridgeId) ?: throw BridgeError("Pair this phone first: Settings → Secrets.")
