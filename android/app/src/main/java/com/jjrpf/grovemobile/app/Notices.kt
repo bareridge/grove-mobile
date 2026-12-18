@@ -340,6 +340,7 @@ class Calls {
             is Msg.VaultStatus -> m.id
             is Msg.VaultRequested -> m.id
             is Msg.VaultResult -> m.id
+            is Msg.SecretsPasskeys -> m.id
             else -> null
         } ?: return false
         return pending.remove(id)?.complete(m) ?: false

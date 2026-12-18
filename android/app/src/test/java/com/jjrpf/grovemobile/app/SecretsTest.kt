@@ -290,4 +290,13 @@ class SecretsTest {
         assertEquals("boot a test kernel", c.ui.value.history.single().ref)
         assertEquals("approved", c.ui.value.history.single().outcome)
     }
+
+    @Test fun `the ref is fixed, not recomputed the way production does`() {
+        // Expected values from `printf '<what>\n<detail>' | sha256sum`, computed outside this code.
+        assertEquals("approve:9e51146e2169a626a360597d210a893f20f8f492ac107e6c66778970883b6225", approveRef("boot a test kernel", "on the bench board"))
+        // Non-ASCII text and a multi-line detail: UTF-8 bytes, newlines kept as they are.
+        assertEquals("approve:6f0a36291dd9a300f6ccc0ff314cd0d067647f12d4979a30da643fa843d164d1", approveRef("flash the firmware: caf\u00e9 \u2713", "line one\nline two"))
+        // No detail: the separator is still there.
+        assertEquals("approve:73cb3858a687a8494ca3323053016282f3dad39d42cf62ca4e79dda2aac7d9ac", approveRef("x", ""))
+    }
 }

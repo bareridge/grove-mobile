@@ -176,6 +176,9 @@ class SecretsController(
     )
     val ui: StateFlow<SecretsUi> = state
 
+    /** The passkeys registered from a desktop browser on this bridge: listed and removed in Settings → Secrets. */
+    val passkeys = PasskeysController(link, signer) { state.value.registered }
+
     /** The vault's own state (nothing drawn while it is off or missing). */
     val vaultUi: StateFlow<VaultUi> get() = vault?.ui ?: NO_VAULT
 
