@@ -299,4 +299,90 @@ class SecretsTest {
         // No detail: the separator is still there.
         assertEquals("approve:73cb3858a687a8494ca3323053016282f3dad39d42cf62ca4e79dda2aac7d9ac", approveRef("x", ""))
     }
+
+    // A browser's passkey registration (`kind: "pair"`): the same ref as an approval, over a three-line detail ending in the match code.
+    private val pairDetail = "Browser: Firefox on Linux\nPasskey name: desk\nMatch code: 3F9A-0C1D"
+    private val pairRef = "approve:cc06ce5c9719034ce767696a4045b9fa4e4750eeade5040b04972648b4743581"
+    private fun pairJson(detail: String = pairDetail, ref: String = pairRef, what: String = "register a browser passkey") =
+        JSONObject().put("id", "q1").put("kind", "pair").put("what", what).put("detail", detail).put("ref", ref).put("nonce", "n2").put("expires", 2000000).put("machine", "m").put("worktree", "").put("agent", "").put("command", "")
+
+    @Test fun `a pair request shows the browser, the name and the match code, each as the page claims`() {
+        val r = parsePendingSecret(pairJson())!!
+        assertTrue(r.isPair)
+        assertFalse(r.isApprove)
+        assertEquals("register a browser passkey", r.title)
+        assertEquals(PairDetail("Firefox on Linux", "desk", "3F9A-0C1D"), r.pairDetail)
+        assertTrue(approveRefMatches(r))
+    }
+
+    @Test fun `its ref is fixed, computed outside this code`() {
+        assertEquals(pairRef, approveRef("register a browser passkey", pairDetail))
+    }
+
+    @Test fun `a pair request is signed once, with no scope choice, over the ref`() = runBlocking {
+        val c = controller().also { store.device = "phone-test" }
+        c.approve(parsePendingSecret(pairJson())!!, SecretScope.Worktree)
+        assertEquals("grove-secret-v1\nq1\n$pairRef\nn2\n2000000\napprove\nonce", signer.signed.single())
+        val (type, f) = bridge.sent.single()
+        assertEquals("secrets.decide", type)
+        assertEquals("once", f.getString("scope"))
+    }
+
+    @Test fun `a pair request whose text or code was changed is not signed, but can be denied`() = runBlocking {
+        for (json in listOf(
+            pairJson(detail = pairDetail.replace("3F9A-0C1D", "0000-0000")),
+            pairJson(detail = pairDetail.replace("desk", "other")),
+        )) {
+            val c = controller().also { store.device = "phone-test" }
+            val r = parsePendingSecret(json)!!
+            assertTrue(r.isPair)
+            assertFalse(approveRefMatches(r))
+            c.approve(r, SecretScope.Once)
+            assertTrue(signer.signed.isEmpty())
+            assertTrue(bridge.sent.isEmpty())
+        }
+        val c = controller().also { store.device = "phone-test" }
+        c.deny(parsePendingSecret(pairJson(detail = "x"))!!)
+        assertEquals("deny", bridge.sent.single().second.getString("decision"))
+    }
+
+    // The card says "Register a browser passkey" only when every line the ref hashes is the registration format.
+    // `kind` isn't signed, so anything else sent as `pair` must show as the ordinary approval, with all its text.
+    private fun relabeled(what: String = "register a browser passkey", detail: String = pairDetail) =
+        parsePendingSecret(pairJson(detail = detail, what = what, ref = approveRef(what, detail)))!!
+
+    @Test fun `another operation relabeled as pair is not a pair card and shows all its signed text`() {
+        val r = relabeled(what = "flash the firmware", detail = pairDetail)
+        assertFalse(r.isPair)
+        assertNull(r.pairDetail)
+        assertTrue(r.isApprove)
+        assertEquals("flash the firmware", r.title)
+        assertEquals(pairDetail, r.detail)
+        assertTrue(approveRefMatches(r))
+    }
+
+    @Test fun `a pair request with any extra or reordered detail is not a pair card`() {
+        for (detail in listOf(
+            "$pairDetail\nAlso: erase the boot partition",
+            "Also: erase the boot partition\n$pairDetail",
+            "Match code: 3F9A-0C1D\nBrowser: Firefox on Linux\nPasskey name: desk",
+            "Browser: Firefox on Linux\nPasskey name: desk\nMatch code: nope",
+            "Browser: Firefox on Linux\nMatch code: 3F9A-0C1D",
+            "$pairDetail\n",
+            "Browser: Firefox\nflash the firmware\nPasskey name: desk\nMatch code: 3F9A-0C1D",
+            "Browser: Firefox\u2028Also: this\nPasskey name: desk\nMatch code: 3F9A-0C1D",
+        )) {
+            val r = relabeled(detail = detail)
+            assertFalse(detail, r.isPair)
+            assertTrue(detail, r.isApprove)
+            assertEquals(detail, r.detail)
+        }
+        assertFalse(relabeled(what = "register a browser passkey ").isPair)
+        assertFalse(relabeled(what = "Register a browser passkey").isPair)
+    }
+
+    @Test fun `the exact registration format is a pair card`() {
+        assertTrue(relabeled().isPair)
+        assertFalse(relabeled().isApprove)
+    }
 }

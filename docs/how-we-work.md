@@ -345,3 +345,13 @@ Code says *what* the program does. It rarely says *why*, what we tried that didn
 - **Shown only where the bridge lists them.** A bridge that answers `secrets.passkeys` with "unknown message" shows nothing new. The list is asked for when the settings open and again after each removal, so it always shows what the bridge holds, and a refusal (the passkey was already gone) is shown as the bridge said it.
 - **No pin change.** The pinned release (`v1.2.1`) already has `secrets.passkeys` and `secrets.passkey.remove`.
 - **Not run on a device:** the list and removal are JVM-tested against a fake bridge; the screen is compiled in CI only.
+
+## A browser's passkey registration (GH-55)
+
+**Built:** a `kind: "pair"` request (bareridge/grove#83, bridge side in #94) is its own card with the browser and passkey name shown as the page's claims and the match code in large type. Decisions made along the way:
+- **The match code is the security point.** The browser and passkey names are whatever the desktop page says, so the only thing that proves the card belongs to the page in front of the person is the code. It is drawn large in a bordered box with a bold "approve only if your desktop shows this same code", and Deny is offered with it.
+- **It signs like an approval, once.** The ref is the same `approve:` hash of `what`, a newline and `detail`, so the match code (the last line of `detail`) is covered by the signature. The phone recomputes the hash before signing, as for #53, and the card is a passkey card only when the complete `what` and `detail` are exactly the registration format. `kind` isn't in the signed text, so a bridge could send any operation as `pair` with a plausible last line; the signed hash covers every line, and a card that hid the others would sign what it never showed. Anything that isn't exactly the format (another `what`, an extra, reordered or control-character line) falls back to the ordinary approval card, which shows all of its text. Found in review on the first version of this card. The scope is always `once`.
+- **Nothing is added to the wire.** The card reads fields the bridge already sends; a bridge that never sends the kind changes nothing.
+- **The pin is unchanged.** No grove tag contains #94 yet; the pin moves to the first edge tag that does.
+- **Not run on a device:** parsing, the ref check and signing are JVM-tested; the card is compiled in CI only.
+

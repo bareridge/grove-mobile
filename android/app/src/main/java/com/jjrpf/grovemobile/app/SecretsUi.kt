@@ -12,6 +12,7 @@ import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -47,8 +48,11 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -111,7 +115,7 @@ private fun SecretCard(controller: SecretsController, r: PendingSecret, ui: Secr
     Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Panel)) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(if (r.isApprove) "Approval requested" else if (r.isInput) "Secret needed" else if (r.isVault) "Stored secret requested" else "Secret requested", Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+                Text(if (r.isPair) "Register a browser passkey" else if (r.isApprove) "Approval requested" else if (r.isInput) "Secret needed" else if (r.isVault) "Stored secret requested" else "Secret requested", Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
                 Text(secretTimeLeft(r.expires, now), color = if (lapsed) Bad else Quiet, style = MaterialTheme.typography.bodySmall)
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -119,8 +123,22 @@ private fun SecretCard(controller: SecretsController, r: PendingSecret, ui: Secr
                 mark?.let { MachineSquare(it, null, 18.dp) }
                 Text(listOf(r.machine, r.worktree, r.agent).filter { it.isNotEmpty() }.joinToString(" · "), color = Quiet, style = MaterialTheme.typography.bodySmall)
             }
-            Text(if (r.isApprove) r.what else if (r.isInput) r.label.ifEmpty { r.name } else if (r.isVault) r.name else r.ref, fontWeight = FontWeight.SemiBold)
+            val pair = r.pairDetail
+            if (pair == null) Text(if (r.isApprove) r.what else if (r.isInput) r.label.ifEmpty { r.name } else if (r.isVault) r.name else r.ref, fontWeight = FontWeight.SemiBold)
             if (r.isApprove && r.detail.isNotEmpty()) Text(r.detail)
+            if (pair != null) {
+                // The browser and passkey names are what the desktop page claims; only the match code is checked by the person.
+                if (pair.browser.isNotEmpty()) Text("Browser (as it says): ${pair.browser}")
+                if (pair.passkeyName.isNotEmpty()) Text("Passkey name (as it says): ${pair.passkeyName}")
+                run {
+                    // The security point of this card: the person approves only if their desktop shows this same code.
+                    Text("Check the code on your desktop first", Modifier.padding(top = 6.dp), fontWeight = FontWeight.Bold, color = Warn)
+                    Box(Modifier.fillMaxWidth().padding(vertical = 4.dp).border(2.dp, Warn, RoundedCornerShape(12.dp)).padding(vertical = 16.dp)) {
+                        Text(pair.matchCode, Modifier.fillMaxWidth(), fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, fontSize = 40.sp, textAlign = TextAlign.Center)
+                    }
+                    Text("Approve only if your desktop shows this same code. If it differs, or you didn't ask for this, tap Deny.", fontWeight = FontWeight.Bold)
+                }
+            }
             if (r.isInput && r.label.isNotEmpty() && r.label != r.name) Text("for ${r.name}", color = Quiet, style = MaterialTheme.typography.bodySmall)
             if (r.reason.isNotEmpty()) Text(r.reason)
             if (r.command.isNotEmpty()) Text("Asked by: ${r.command}", color = Quiet, style = MaterialTheme.typography.bodySmall)
@@ -157,7 +175,7 @@ private fun SecretCard(controller: SecretsController, r: PendingSecret, ui: Secr
                     PillButton("Deny", { scope.launch { controller.deny(r) } }, Modifier.weight(1f), danger = true, enabled = !ui.busy && ui.registered)
                     PillButton("Approve", { scope.launch { controller.approve(r, SecretScope.Once) } }, Modifier.weight(1f), primary = true, enabled = !ui.busy && ui.registered && vaultUi.hasKey)
                 }
-            } else if (r.isApprove && !lapsed) {
+            } else if ((r.isApprove || r.isPair) && !lapsed) {
                 // A yes for this one step: it releases nothing and is remembered nowhere. The card shows exactly what is signed.
                 val intact = approveRefMatches(r)
                 if (!intact) Text("This request's text doesn't match what it asks to sign, so it can't be approved.", color = Bad, style = MaterialTheme.typography.bodySmall)
