@@ -60,16 +60,21 @@ class PasskeysController(
         // One removal at a time: a second tap while one waits for the fingerprint or the bridge does nothing.
         if (state.value.busy) return
         update { copy(busy = true, message = null) }
+        // Busy until the list shows what the bridge holds now, so no tap acts on a passkey already gone; and never
+        // left busy, even when leaving Settings cancels this while it waits for the fingerprint or the bridge.
         try {
-            if (!registered()) throw BridgeError("Pair this phone first: Settings → Secrets.")
-            try { signer.sign(passkeyRemoveText(p)) } catch (e: SignerError) { throw BridgeError(e.message ?: "Not removed.") }
-            link.call("secrets.passkey.remove", JSONObject().put("device", p.id))
-            update { copy(message = "Removed ${p.title}.", ok = true) }
-        } catch (e: BridgeError) {
-            update { copy(message = e.message, ok = false) }
+            try {
+                if (!registered()) throw BridgeError("Pair this phone first: Settings → Secrets.")
+                try { signer.sign(passkeyRemoveText(p)) } catch (e: SignerError) { throw BridgeError(e.message ?: "Not removed.") }
+                link.call("secrets.passkey.remove", JSONObject().put("device", p.id))
+                update { copy(message = "Removed ${p.title}.", ok = true) }
+            } catch (e: BridgeError) {
+                update { copy(message = e.message, ok = false) }
+            }
+            refresh()
+        } finally {
+            update { copy(busy = false) }
         }
-        // Busy until the list shows what the bridge holds now, so no tap acts on a passkey already gone.
-        try { refresh() } finally { update { copy(busy = false) } }
     }
 
     private fun update(f: PasskeysUi.() -> PasskeysUi) {
