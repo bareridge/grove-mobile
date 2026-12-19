@@ -2,7 +2,7 @@
 // build is called, and which old edge pre-releases to delete. Kept here, not in the
 // workflow's shell, so `bun test` checks it and it can be tried without pushing (--dry-run).
 //
-//   bun scripts/edge-release.ts version <run number>    prints e.g. 0.4.1-edge.12
+//   bun scripts/edge-release.ts version                 prints e.g. 0.4.1-edge.3 (next for the base, from the git tags)
 //   bun scripts/edge-release.ts prune [--keep 5] [--dry-run]
 //
 // `version` reads the stable tags from git (the checkout needs them: fetch-depth 0).
@@ -18,17 +18,26 @@ export const KEEP = 5;
 
 /**
  * The version name of an edge build: the patch after the newest stable tag, as a pre-release
- * of it, numbered by the workflow run (0.4.0 is out, so edge run 12 is 0.4.1-edge.12, which
- * semver sorts after 0.4.0 and before 0.4.1). No stable tag yet: 0.0.1-edge.<run>.
+ * of it, numbered per base version: one more than the highest `v<base>-edge.N` tag already
+ * there, or 1 for the first (0.4.0 is out and nothing is on 0.4.1 yet: 0.4.1-edge.1, then
+ * 0.4.1-edge.2). Semver sorts these after 0.4.0 and before 0.4.1. The counter starts again
+ * when the base moves; it is not Android's version code, which the workflow keeps separately
+ * and monotonic. No stable tag yet: 0.0.1-edge.1.
  */
-export function edgeVersion(tags: string[], run: number): string {
-  if (!Number.isInteger(run) || run < 1) throw new Error(`not a run number: ${run}`);
-  const newest = tags
-    .map((t) => STABLE.exec(t.trim()))
+export function edgeVersion(tags: string[]): string {
+  const clean = tags.map((t) => t.trim());
+  const newest = clean
+    .map((t) => STABLE.exec(t))
     .filter((m): m is RegExpExecArray => !!m)
     .map((m) => [Number(m[1]), Number(m[2]), Number(m[3])])
     .sort((a, b) => b[0] - a[0] || b[1] - a[1] || b[2] - a[2])[0] ?? [0, 0, 0];
-  return `${newest[0]}.${newest[1]}.${newest[2] + 1}-edge.${run}`;
+  const base = `${newest[0]}.${newest[1]}.${newest[2] + 1}`;
+  const prefix = `v${base}-edge.`;
+  const last = clean
+    .filter((t) => EDGE_TAG.test(t) && t.startsWith(prefix))
+    .map((t) => Number(t.slice(prefix.length)))
+    .reduce((m, n) => Math.max(m, n), 0);
+  return `${base}-edge.${last + 1}`;
 }
 
 export interface ReleaseRow {
@@ -60,7 +69,7 @@ function main(argv: string[]): void {
   };
   if (cmd === "version") {
     const tags = run("git", ["tag", "--list", "v*"]).split("\n").filter(Boolean);
-    console.log(edgeVersion(tags, Number(rest[0])));
+    console.log(edgeVersion(tags));
     return;
   }
   if (cmd === "prune") {
@@ -75,7 +84,7 @@ function main(argv: string[]): void {
     }
     return;
   }
-  console.error("usage: bun scripts/edge-release.ts version <run> | prune [--keep N] [--dry-run]");
+  console.error("usage: bun scripts/edge-release.ts version | prune [--keep N] [--dry-run]");
   process.exit(2);
 }
 
