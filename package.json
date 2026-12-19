@@ -1,6 +1,6 @@
 {
   "name": "grove-mobile",
-  "version": "0.6.1",
+  "version": "0.6.3",
   "private": true,
   "description": "Phone app for herdr TUI sessions: agent inbox, live pane view, key bar and compose box.",
   "type": "module",
@@ -15,7 +15,7 @@
     "e2e": "bun test/e2e/run.ts"
   },
   "dependencies": {
-    "grove-bridge": "git+https://github.com/bareridge/grove.git#v1.2.2"
+    "grove-bridge": "git+https://github.com/bareridge/grove.git#v1.2.3-edge.81"
   },
   "devDependencies": {
     "@types/bun": "1.2.17",
