@@ -40,8 +40,12 @@ private class PasskeyKey(var cancel: Boolean = false) : SecretSigner {
     override val supported = true
     override val why = ""
     val signed = ArrayList<String>()
+    /** When set, sign waits here, as a fingerprint prompt does; [waiting] completes once it does. */
+    var gate: CompletableDeferred<Unit>? = null
+    val waiting = CompletableDeferred<Unit>()
     override fun publicKey(): ByteArray? = ByteArray(32)
     override suspend fun sign(text: String): ByteArray {
+        gate?.let { waiting.complete(Unit); it.await() }
         if (cancel) throw SignerError("Cancelled: nothing was approved.")
         signed += text
         return "sig".toByteArray()
@@ -167,6 +171,22 @@ class PasskeysTest {
         second.join()
         assertEquals(1, key.signed.size)
         assertEquals(listOf("passkey-aaaa1111"), slow.removes)
+        assertFalse(c.ui.value.busy)
+    }
+    @Test fun `leaving Settings while a removal waits for the fingerprint leaves Remove working`() = runBlocking {
+        val c = controller()
+        c.refresh()
+        key.gate = CompletableDeferred()
+        val job = launch { c.remove(bridge.held[0]) }
+        key.waiting.await()
+        assertTrue(c.ui.value.busy)
+        job.cancel()
+        job.join()
+        assertFalse(c.ui.value.busy)
+        // The next visit's tap is not ignored.
+        key.gate = null
+        c.remove(bridge.held[0])
+        assertEquals(listOf("passkey-bbbb2222"), bridge.held.map { it.id })
         assertFalse(c.ui.value.busy)
     }
 }

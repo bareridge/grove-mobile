@@ -463,7 +463,9 @@ class VaultTest {
         val f = bridge.sent.last { it.first == "vault.unseal" }.second
         assertEquals(r.id, f.getString("request"))
         assertEquals(b64e.encodeToString(pk), f.getString("recipient"))
-        assertTrue(bridge.lastSigned.endsWith("\n" + b64e.encodeToString(pk)))
+        // What the phone signed, not the fake's own expectation: it names the browser's key last.
+        assertTrue(signer.signed.last().endsWith("\n" + b64e.encodeToString(pk)))
+        assertEquals(bridge.lastSigned, signer.signed.last())
         assertEquals(0, bridge.sent.count { it.first == "secrets.decide" })
         assertTrue(c.ui.value.pending.isEmpty())
         val e = c.ui.value.history.single()
