@@ -32,12 +32,30 @@ data class PendingSecret(
     /** `vault` only: what is asked (`setup`, `store`, `read`, `list` or `forget`) and the bridge's one-time X25519 key (base64) to seal to. */
     val op: String = "",
     val vaultKey: String = "",
+    /** `approve` only: the one line the agent asks to do, and more for the card. They are what [ref] is a hash of. */
+    val what: String = "",
+    val detail: String = "",
+    /** `vault` `enroll` only: the browser's one-time X25519 public key (base64) the unseal key is sealed to. Nothing the bridge says about it is trusted: see [enrollCode]. */
+    val recipient: String = "",
 ) {
     val isInput get() = kind == "input"
     val isVault get() = kind == "vault"
+    /** A desktop browser asks to keep a copy of the vault's key behind one of its passkeys. */
+    val isEnroll get() = isVault && op == "enroll"
+    /** The code to compare with the desktop page, derived here from [recipient] alone; null when there is no usable key (such a card is not shown). */
+    val enrollCode: String? get() = if (isEnroll) enrollMatchCode(recipient) else null
+    /** The registration's text, only when this is a `pair` request whose complete [what] and [detail] are exactly the browser-registration format; null otherwise. */
+    val pairDetail: PairDetail? get() = if (kind == "pair" && what == PAIR_WHAT) parsePairDetail(detail) else null
+    /**
+     * A desktop browser asks to register a passkey, and every line the ref hashes is the registration format: only then does the
+     * card say so. `kind` isn't part of what is signed, so a `pair` request that is anything else is shown as the ordinary approval below.
+     */
+    val isPair get() = pairDetail != null
+    /** A yes for one step. A `pair` request that isn't the registration format is one too, showing all of its signed text. */
+    val isApprove get() = kind == "approve" || (kind == "pair" && !isPair)
 
-    /** What to call the request in a list: the reference, or for an input or the vault the secret's name. */
-    val title get() = if (isInput || isVault) name else ref
+    /** What to call the request in a list: the reference, or for an input or the vault the secret's name, for an approval what it asks. */
+    val title get() = if (isEnroll) "Vault in a browser" else if (isInput || isVault) name else if (isApprove || isPair) what else ref
 
     fun lapsed(now: Long) = expires <= now
 }
@@ -62,8 +80,43 @@ fun parsePendingSecret(o: JSONObject): PendingSecret? {
     // A request with no expiry can't be answered (it is part of what is signed): leave it out.
     if (o.isNull("expires")) return null
     return PendingSecret(id, o.s("ref"), o.s("reason"), o.s("nonce"), o.optLong("expires", 0L), o.s("machine"), o.s("worktree"), o.s("agent"), o.s("command"),
-        o.s("kind").ifEmpty { "read" }, o.s("name"), o.s("label"), o.s("pubkey"), o.s("fingerprint"), o.s("op"), o.s("vaultKey"))
+        o.s("kind").ifEmpty { "read" }, o.s("name"), o.s("label"), o.s("pubkey"), o.s("fingerprint"), o.s("op"), o.s("vaultKey"), o.s("what"), o.s("detail"), o.s("recipient"))
 }
+
+/**
+ * The match code of an `enroll` request, from its `recipient` key alone: SHA-256 over `grove-vault-match-v1`, a line feed and the key's
+ * 32 raw bytes, the first 12 hex digits in upper case as `XXXX-XXXX-XXXX`. Null unless [recipient] is base64 of exactly 32 bytes.
+ * Never taken from anything else the bridge sends: a bridge that swapped in its own key can't also make this code agree with the page's.
+ */
+fun enrollMatchCode(recipient: String): String? {
+    val raw = try { Base64.getDecoder().decode(recipient) } catch (e: IllegalArgumentException) { return null }
+    if (raw.size != 32) return null
+    val h = hex(sha256("grove-vault-match-v1\n".toByteArray(Charsets.UTF_8) + raw)).take(12).uppercase()
+    return "${h.substring(0, 4)}-${h.substring(4, 8)}-${h.substring(8, 12)}"
+}
+
+/** The `ref` an approval request must carry: `approve:` and the lowercase hex SHA-256 of `what`, a newline, `detail`. */
+fun approveRef(what: String, detail: String): String =
+    "approve:" + java.security.MessageDigest.getInstance("SHA-256").digest((what + "\n" + detail).toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+
+/** Whether an approval's (or a passkey request's) `ref` is the hash of the text its card shows. A card that shows one thing must not sign another. */
+fun approveRefMatches(r: PendingSecret): Boolean = (r.isApprove || r.isPair) && r.ref == approveRef(r.what, r.detail)
+
+/** The `what` of a browser-passkey registration, exactly. */
+const val PAIR_WHAT = "register a browser passkey"
+
+/**
+ * What a registration's `detail` says, and it says nothing else: `Browser: <browser>`, `Passkey name: <name>` and `Match code: XXXX-XXXX`, on three lines.
+ * The browser and name are the asking page's own claims; the match code is what the person compares with their desktop.
+ */
+data class PairDetail(val browser: String, val passkeyName: String, val matchCode: String)
+
+// No control characters or line separators in the claims, so no line can hide another; nothing is trimmed, so the card shows what is hashed.
+private val PAIR_DETAIL = Regex("Browser: ([^\\p{Cntrl}\\u2028\\u2029]*)\\nPasskey name: ([^\\p{Cntrl}\\u2028\\u2029]*)\\nMatch code: ([0-9A-Fa-f]{4}-[0-9A-Fa-f]{4})")
+
+/** The registration's fields, or null unless the whole [detail] is exactly that format. */
+fun parsePairDetail(detail: String): PairDetail? =
+    PAIR_DETAIL.matchEntire(detail)?.destructured?.let { (browser, name, code) -> PairDetail(browser, name, code) }
 
 /** What a phone signs, byte for byte what the bridge checks: every field that makes an answer this request's. */
 fun approvalText(r: PendingSecret, decision: String, scope: SecretScope): String =
@@ -165,13 +218,17 @@ class SecretsController(
     )
     val ui: StateFlow<SecretsUi> = state
 
+    /** The passkeys registered from a desktop browser on this bridge: listed and removed in Settings → Secrets. */
+    val passkeys = PasskeysController(link, signer) { state.value.registered }
+
     /** The vault's own state (nothing drawn while it is off or missing). */
     val vaultUi: StateFlow<VaultUi> get() = vault?.ui ?: NO_VAULT
 
     /** The bridge's list of waiting requests, as it changed. Whatever left it without this phone answering is recorded as it ended. */
     fun onPending(all: List<PendingSecret>) {
         // The vault's setup, store, list and forget are opened by a phone, by hand: no card asks for them. Only an agent's read does.
-        val list = all.filterNot { it.isVault && it.op != "read" }
+        // A browser's enrol is shown, but only when a match code can be derived from its key.
+        val list = all.filterNot { it.isVault && it.op != "read" && !(it.isEnroll && it.enrollCode != null) }
         val before = state.value.pending
         val gone = before.filter { b -> list.none { it.id == b.id } && state.value.history.none { it.id == b.id } }
         var history = state.value.history
@@ -197,12 +254,16 @@ class SecretsController(
         if (r.lapsed(now())) throw BridgeError("That request has lapsed.")
         if (r.isVault) {
             // Unsealing the vault is its own signed request, sealed to this request's key; never a `secrets.decide` approval.
-            (vault ?: throw BridgeError("This phone can't unseal the vault.")).approve(r)
-            finish(r, "approved", "vault")
+            val v = vault ?: throw BridgeError("This phone can't unseal the vault.")
+            if (r.isEnroll) v.approveEnroll(r) else v.approve(r)
+            // An enroll isn't one read: the browser keeps its own copy of the key, so its history line says that.
+            finish(r, "approved", if (r.isEnroll) "enroll" else "vault")
             return@guarded
         }
         val device = store.deviceId(bridgeId) ?: throw BridgeError("Pair this phone first: Settings → Secrets.")
-        val sc = if (r.worktree.isEmpty()) SecretScope.Once else scope
+        // An approval is for this one request: nothing about it is remembered per worktree. And what is signed must be what is shown.
+        if ((r.isApprove || r.isPair) && !approveRefMatches(r)) throw BridgeError("This request's text doesn't match what it asks to sign, so it was not approved. Deny it.")
+        val sc = if (r.worktree.isEmpty() || r.isApprove || r.isPair) SecretScope.Once else scope
         val signature = try { signer.sign(approvalText(r, "approve", sc)) } catch (e: SignerError) { throw BridgeError(e.message ?: "Not approved.") }
         sendDecision(r, device, "approve", sc, Base64.getEncoder().encodeToString(signature))
         finish(r, "approved", sc.wire)

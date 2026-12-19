@@ -12,6 +12,7 @@ import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -47,8 +48,12 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -64,6 +69,7 @@ internal fun secretTimeLeft(expires: Long, now: Long): String {
 /** A request's history line: "approved · once", "denied", "expired". */
 internal fun secretOutcomeWords(e: SecretEntry): String = when {
     e.outcome == "approved" && e.scope == SecretScope.Worktree.wire -> "approved for $WORKTREE_GRANT_MINUTES min in this worktree"
+    e.outcome == "approved" && e.scope == "enroll" -> "approved: a browser can now open the vault without the phone, until it's switched off"
     e.outcome == "approved" && e.scope == "vault" -> "approved, the vault unsealed for this one read"
     e.outcome == "approved" -> "approved, once"
     e.outcome == "sent" && e.scope == "vault" -> "sent, sealed to the agent, and remembered in the vault"
@@ -111,7 +117,7 @@ private fun SecretCard(controller: SecretsController, r: PendingSecret, ui: Secr
     Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Panel)) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(if (r.isInput) "Secret needed" else if (r.isVault) "Stored secret requested" else "Secret requested", Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+                Text(if (r.isEnroll) "Keep the vault in a browser" else if (r.isPair) "Register a browser passkey" else if (r.isApprove) "Approval requested" else if (r.isInput) "Secret needed" else if (r.isVault) "Stored secret requested" else "Secret requested", Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
                 Text(secretTimeLeft(r.expires, now), color = if (lapsed) Bad else Quiet, style = MaterialTheme.typography.bodySmall)
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -119,7 +125,32 @@ private fun SecretCard(controller: SecretsController, r: PendingSecret, ui: Secr
                 mark?.let { MachineSquare(it, null, 18.dp) }
                 Text(listOf(r.machine, r.worktree, r.agent).filter { it.isNotEmpty() }.joinToString(" · "), color = Quiet, style = MaterialTheme.typography.bodySmall)
             }
-            Text(if (r.isInput) r.label.ifEmpty { r.name } else if (r.isVault) r.name else r.ref, fontWeight = FontWeight.SemiBold)
+            val pair = r.pairDetail
+            if (pair == null && !r.isEnroll) Text(if (r.isApprove) r.what else if (r.isInput) r.label.ifEmpty { r.name } else if (r.isVault) r.name else r.ref, fontWeight = FontWeight.SemiBold)
+            if (r.isApprove && r.detail.isNotEmpty()) Text(r.detail)
+            if (pair != null) {
+                // The browser and passkey names are what the desktop page claims; only the match code is checked by the person.
+                if (pair.browser.isNotEmpty()) Text("Browser (as it says): ${pair.browser}")
+                if (pair.passkeyName.isNotEmpty()) Text("Passkey name (as it says): ${pair.passkeyName}")
+                run {
+                    // The security point of this card: the person approves only if their desktop shows this same code.
+                    Text("Check the code on your desktop first", Modifier.padding(top = 6.dp), fontWeight = FontWeight.Bold, color = Warn)
+                    Box(Modifier.fillMaxWidth().padding(vertical = 4.dp).border(2.dp, Warn, RoundedCornerShape(12.dp)).padding(vertical = 16.dp)) {
+                        Text(pair.matchCode, Modifier.fillMaxWidth(), fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, fontSize = 40.sp, textAlign = TextAlign.Center)
+                    }
+                    Text("Approve only if your desktop shows this same code. If it differs, or you didn't ask for this, tap Deny.", fontWeight = FontWeight.Bold)
+                }
+            }
+            r.enrollCode?.let { code ->
+                // What the page says about itself (a passkey's name can hold a newline or anything): shown small, capped, and apart from the code.
+                if (r.detail.isNotEmpty()) Text("The page says (not checked):\n${r.detail}", color = Quiet, style = MaterialTheme.typography.bodySmall, maxLines = 4, overflow = TextOverflow.Ellipsis)
+                Text("Check the code on your desktop first", Modifier.padding(top = 6.dp), fontWeight = FontWeight.Bold, color = Warn)
+                Box(Modifier.fillMaxWidth().padding(vertical = 4.dp).border(2.dp, Warn, RoundedCornerShape(12.dp)).padding(vertical = 16.dp)) {
+                    // Worked out on this phone from the browser's key: the bridge sends no code.
+                    Text(code, Modifier.fillMaxWidth(), fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, fontSize = 32.sp, textAlign = TextAlign.Center)
+                }
+                Text("Approve only if your desktop shows this same code. If it differs, or you didn't ask for this, tap Deny.", fontWeight = FontWeight.Bold)
+            }
             if (r.isInput && r.label.isNotEmpty() && r.label != r.name) Text("for ${r.name}", color = Quiet, style = MaterialTheme.typography.bodySmall)
             if (r.reason.isNotEmpty()) Text(r.reason)
             if (r.command.isNotEmpty()) Text("Asked by: ${r.command}", color = Quiet, style = MaterialTheme.typography.bodySmall)
@@ -149,12 +180,21 @@ private fun SecretCard(controller: SecretsController, r: PendingSecret, ui: Secr
                 }
             } else if (r.isVault && !lapsed) {
                 // An agent wants a secret the vault holds: approving unseals it for this one read, then it seals again.
-                Text("Approving unseals the Grove vault on ${r.machine.ifEmpty { "the bridge's machine" }} for this one read, then seals it again. The vault's key opens only with your fingerprint.", color = Quiet, style = MaterialTheme.typography.bodySmall)
+                Text(if (r.isEnroll) "Approving gives that browser a copy of the vault's key, sealed so only it can open it, to open the vault with its passkey. Your fingerprint opens the key here." else "Approving unseals the Grove vault on ${r.machine.ifEmpty { "the bridge's machine" }} for this one read, then seals it again. The vault's key opens only with your fingerprint.", color = Quiet, style = MaterialTheme.typography.bodySmall)
                 if (!ui.registered) Text("Pair this phone first: Settings → Secrets.", color = Bad, style = MaterialTheme.typography.bodySmall)
                 else if (!vaultUi.hasKey) Text("This phone doesn't hold the vault key: restore it from your backup in Settings → Vault.", color = Bad, style = MaterialTheme.typography.bodySmall)
                 Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     PillButton("Deny", { scope.launch { controller.deny(r) } }, Modifier.weight(1f), danger = true, enabled = !ui.busy && ui.registered)
                     PillButton("Approve", { scope.launch { controller.approve(r, SecretScope.Once) } }, Modifier.weight(1f), primary = true, enabled = !ui.busy && ui.registered && vaultUi.hasKey)
+                }
+            } else if ((r.isApprove || r.isPair) && !lapsed) {
+                // A yes for this one step: it releases nothing and is remembered nowhere. The card shows exactly what is signed.
+                val intact = approveRefMatches(r)
+                if (!intact) Text("This request's text doesn't match what it asks to sign, so it can't be approved.", color = Bad, style = MaterialTheme.typography.bodySmall)
+                if (!ui.registered) Text("Pair this phone first: Settings → Secrets.", color = Bad, style = MaterialTheme.typography.bodySmall)
+                Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    PillButton("Deny", { scope.launch { controller.deny(r) } }, Modifier.weight(1f), danger = true, enabled = !ui.busy && ui.registered)
+                    PillButton("Approve", { scope.launch { controller.approve(r, SecretScope.Once) } }, Modifier.weight(1f), primary = true, enabled = !ui.busy && ui.registered && intact)
                 }
             } else if (!lapsed) {
                 // The picker: this request, or this reference in this worktree for a while (needs a worktree to be about).
@@ -183,6 +223,7 @@ fun SecretsSettings(bridgeName: String, controller: SecretsController) {
     val scope = rememberCoroutineScope()
     var code by rememberSaveable(bridgeName) { mutableStateOf("") }
     var confirmRevoke by remember { mutableStateOf(false) }
+    LaunchedEffect(controller) { controller.passkeys.refresh() }
     Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Panel)) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(bridgeName, fontWeight = FontWeight.SemiBold)
@@ -199,6 +240,7 @@ fun SecretsSettings(bridgeName: String, controller: SecretsController) {
                 }
             }
             ui.message?.let { Text(it, color = if (it.startsWith("Paired") || it.startsWith("This phone's key was deleted")) Quiet else Bad, style = MaterialTheme.typography.bodySmall) }
+            PasskeysSection(controller.passkeys)
             if (ui.history.isNotEmpty()) {
                 Text("Recent", color = Quiet, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 6.dp))
                 ui.history.take(10).forEach { e ->
@@ -215,6 +257,33 @@ fun SecretsSettings(bridgeName: String, controller: SecretsController) {
         "Revoke this phone's key?", "The key is deleted from this phone, so it can't approve anything again. To approve with this bridge later, pair it again with a new code.", "Revoke", danger = true,
         onYes = { confirmRevoke = false; controller.revoke() }, onNo = { confirmRevoke = false },
     )
+}
+
+/** The desktop passkeys, under this phone's pairing: drawn only when the bridge lists them (an older one shows nothing new). */
+@Composable
+private fun PasskeysSection(controller: PasskeysController) {
+    val ui by controller.ui.collectAsState()
+    val scope = rememberCoroutineScope()
+    var asked by remember { mutableStateOf<Passkey?>(null) }
+    if (!ui.available) return
+    Text("Desktop passkeys", color = Quiet, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 6.dp))
+    if (ui.passkeys.isEmpty()) Text("None registered. Typing a secret at a desktop needs a passkey: run grove secret pair-browser on the bridge's machine.", color = Quiet, style = MaterialTheme.typography.bodySmall)
+    ui.passkeys.forEach { p ->
+        Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(p.title, style = MaterialTheme.typography.bodyMedium)
+                if (p.created > 0) Text("Registered " + secretWhen(p.created), color = Quiet, style = MaterialTheme.typography.bodySmall)
+            }
+            LinkButton("Remove") { if (!ui.busy) asked = p }
+        }
+    }
+    ui.message?.let { Text(it, color = if (ui.ok) Quiet else Bad, style = MaterialTheme.typography.bodySmall) }
+    asked?.let { p ->
+        ConfirmDialog(
+            "Remove ${p.title}?", "That desktop browser can no longer approve typed secrets until a passkey is registered there again. Your fingerprint (or screen lock) confirms it.", "Remove", danger = true,
+            onYes = { asked = null; if (!ui.busy) scope.launch { controller.remove(p) } }, onNo = { asked = null },
+        )
+    }
 }
 
 private fun secretWhen(at: Long): String =
