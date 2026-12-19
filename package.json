@@ -1,6 +1,6 @@
 {
   "name": "grove-mobile",
-  "version": "0.6.1",
+  "version": "0.6.2",
   "private": true,
   "description": "Phone app for herdr TUI sessions: agent inbox, live pane view, key bar and compose box.",
   "type": "module",
