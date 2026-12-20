@@ -109,6 +109,9 @@ private fun SecretCard(controller: SecretsController, r: PendingSecret, ui: Secr
     // Not rememberSaveable: a typed value never goes into saved state.
     var typed by remember(r.id) { mutableStateOf("") }
     var shown by remember(r.id) { mutableStateOf(false) }
+    // A chosen file's text stands in for a typed value; not saved state either.
+    var file by remember(r.id) { mutableStateOf<PickedSecretFile?>(null) }
+    var fileProblem by remember(r.id) { mutableStateOf<String?>(null) }
     val vaultUi by controller.vaultUi.collectAsState()
     // Off unless ticked, for this one secret.
     var keep by rememberSaveable(r.id) { mutableStateOf(false) }
@@ -157,8 +160,22 @@ private fun SecretCard(controller: SecretsController, r: PendingSecret, ui: Secr
             if (r.isInput && !lapsed) {
                 Text("Fingerprint ${r.fingerprint}", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
                 Text("Send only if this matches the one in the agent's terminal. The value is sealed on this phone to that process alone; nothing stores it.", color = Quiet, style = MaterialTheme.typography.bodySmall)
-                SecureField(typed, { typed = it }, shown)
-                LinkButton(if (shown) "Hide" else "Show") { shown = !shown }
+                val chosen = file
+                if (chosen != null) {
+                    PickedFileRow(chosen) { file = null; typed = "" }
+                } else {
+                    SecureField(typed, { typed = it }, shown)
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        LinkButton(if (shown) "Hide" else "Show") { shown = !shown }
+                        ChooseFileButton({ res ->
+                            when (res) {
+                                is FileRead.Ok -> { file = res.file; typed = res.file.text; fileProblem = null }
+                                is FileRead.Refused -> fileProblem = res.why
+                            }
+                        }, enabled = !ui.busy)
+                    }
+                }
+                fileProblem?.let { Text(it, color = Bad, style = MaterialTheme.typography.bodySmall) }
                 if (vaultUi.canStore) {
                     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(keep, role = Role.Checkbox, onValueChange = { keep = it }), verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(keep, onCheckedChange = null)
@@ -175,8 +192,8 @@ private fun SecretCard(controller: SecretsController, r: PendingSecret, ui: Secr
                 }
                 if (!ui.registered) Text("Pair this phone first: Settings → Secrets.", color = Bad, style = MaterialTheme.typography.bodySmall)
                 Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    PillButton("Deny", { typed = ""; scope.launch { controller.deny(r) } }, Modifier.weight(1f), danger = true, enabled = !ui.busy && ui.registered)
-                    PillButton("Send", { scope.launch { if (controller.provide(r, typed, keep && vaultUi.canStore)) typed = "" } }, Modifier.weight(1f), primary = true, enabled = !ui.busy && ui.registered && typed.isNotEmpty())
+                    PillButton("Deny", { typed = ""; file = null; scope.launch { controller.deny(r) } }, Modifier.weight(1f), danger = true, enabled = !ui.busy && ui.registered)
+                    PillButton("Send", { scope.launch { if (controller.provide(r, typed, keep && vaultUi.canStore)) { typed = ""; file = null } } }, Modifier.weight(1f), primary = true, enabled = !ui.busy && ui.registered && typed.isNotEmpty())
                 }
             } else if (r.isVault && !lapsed) {
                 // An agent wants a secret the vault holds: approving unseals it for this one read, then it seals again.
