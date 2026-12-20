@@ -11,7 +11,7 @@ The bridge's WebSocket and HTTP protocol, the contract any app is built against:
 
 It is three small pieces:
 
-- **grove-bridge** (the Grove Bridge, in [`bareridge/grove`'s bridge](https://github.com/bareridge/grove/tree/v1.2.2/bridge), pinned at `v1.2.2` in `package.json`): a Bun server on your machine. It talks to herdr's socket API and streams panes with `herdr terminal session observe`.
+- **grove-bridge** (the Grove Bridge, in [`bareridge/grove`'s bridge](https://github.com/bareridge/grove/tree/v1.2.3-edge.81/bridge), pinned at `v1.2.3-edge.81` in `package.json`): a Bun server on your machine. It talks to herdr's socket API and streams panes with `herdr terminal session observe`.
 - **android/**: the app, a native Android app (Kotlin, Jetpack Compose). Its download is `grove-mobile-<version>.apk` on Releases.
 - **web/**: the legacy web app (PWA). It is off unless a bridge is told to serve it (`bun run start:web`, or `GM_WEB_ROOT`), and is kept only as a fallback: the Android app's **Add a bridge** dialog can open a bridge as the web app (**Open as web app (legacy)**). It will be removed.
 
@@ -601,7 +601,7 @@ A change is tried on a real phone before it reaches a stable release. The flow i
 
 **integration branch → `edge` (testing) → `main` (release)**
 
-- **Get edge.** Every push to the `edge` branch builds the APK (`.github/workflows/edge-release.yml`) and publishes it on the Releases page as a **pre-release**, named like `Grove Mobile 0.4.1-edge.12 (edge)` with the tag `v0.4.1-edge.12`: the patch after the newest stable release, numbered by the workflow run. `Latest` stays the stable release. Install the APK from the newest edge pre-release; the next one installs over it. Only the newest five edge pre-releases are kept, older ones (and their tags) are deleted.
+- **Get edge.** Every push to the `edge` branch builds the APK (`.github/workflows/edge-release.yml`) and publishes it on the Releases page as a **pre-release**, named like `Grove Mobile 0.4.1-edge.12 (edge)` with the tag `v0.4.1-edge.12`: the patch after the newest stable release, numbered from 1 for each such version (the counter restarts when a stable release moves the base; Android's version code stays on the workflow run number, so updates still install in place). `Latest` stays the stable release. Install the APK from the newest edge pre-release; the next one installs over it. Only the newest five edge pre-releases are kept, older ones (and their tags) are deleted.
 - **Beside stable, not instead of it.** An edge build is its own app: id `com.jjrpf.grovemobile.edge`, called **Grove Edge**, with its own bridges, settings and saved chats. So you can keep the stable app for work and try edge next to it, and drop edge by uninstalling it. Settings → Updates says `This app: 0.4.1-edge.12 (edge)`. It is signed with the same release key as stable, so each edge APK updates the last one.
 - **Bridges.** A bridge on the `edge` branch (or with `GM_UPDATE_CHANNEL=edge`) updates itself from `origin/edge` instead of `origin/main`, so the web app it serves is edge too. Settings shows each bridge's channel (`bridge a1b2c3d (edge)`, `Up to date (a1b2c3d, edge channel)`). On Windows, `install-bridge-task.ps1 -Channel edge` puts the bridge's run copy on edge, and `-Channel stable` back on main ([Run it at logon on Windows](#run-it-at-logon-on-windows)).
 - **Get a change onto edge.** Merge its PR (an integration branch, or a single change) into `edge` instead of `main`. The tests run on PRs into `edge` and on every push to it, as for `main`.
@@ -704,7 +704,7 @@ bun test              # web client, protocol contract and tooling tests
 bun run dev           # local mode with reload
 ```
 
-The bridge daemon lives in [`bareridge/grove`'s bridge](https://github.com/bareridge/grove/tree/v1.2.2/bridge) (pinned at `v1.2.2` in `package.json`), and the web app loads xterm.js 5.5.0 from jsDelivr.
+The bridge daemon lives in [`bareridge/grove`'s bridge](https://github.com/bareridge/grove/tree/v1.2.3-edge.81/bridge) (pinned at `v1.2.3-edge.81` in `package.json`), and the web app loads xterm.js 5.5.0 from jsDelivr.
 
 ```
 web/
