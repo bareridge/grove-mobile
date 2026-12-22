@@ -37,6 +37,10 @@ data class PendingSecret(
     val detail: String = "",
     /** `vault` `enroll` only: the browser's one-time X25519 public key (base64) the unseal key is sealed to. Nothing the bridge says about it is trusted: see [enrollCode]. */
     val recipient: String = "",
+    /** The optional ML-KEM-768 encapsulation keys (base64) of the same requests, offered for `grove-input-v2` / `grove-vault-v2`; empty when not offered. */
+    val pubkey2: String = "",
+    val vaultKey2: String = "",
+    val recipient2: String = "",
 ) {
     val isInput get() = kind == "input"
     val isVault get() = kind == "vault"
@@ -80,7 +84,8 @@ fun parsePendingSecret(o: JSONObject): PendingSecret? {
     // A request with no expiry can't be answered (it is part of what is signed): leave it out.
     if (o.isNull("expires")) return null
     return PendingSecret(id, o.s("ref"), o.s("reason"), o.s("nonce"), o.optLong("expires", 0L), o.s("machine"), o.s("worktree"), o.s("agent"), o.s("command"),
-        o.s("kind").ifEmpty { "read" }, o.s("name"), o.s("label"), o.s("pubkey"), o.s("fingerprint"), o.s("op"), o.s("vaultKey"), o.s("what"), o.s("detail"), o.s("recipient"))
+        o.s("kind").ifEmpty { "read" }, o.s("name"), o.s("label"), o.s("pubkey"), o.s("fingerprint"), o.s("op"), o.s("vaultKey"), o.s("what"), o.s("detail"), o.s("recipient"),
+        pubkey2 = o.s("pubkey2"), vaultKey2 = o.s("vaultKey2"), recipient2 = o.s("recipient2"))
 }
 
 /**
@@ -302,7 +307,9 @@ class SecretsController(
             val key = rawRequesterKey(r.pubkey) ?: throw BridgeError("This request has no usable key to seal to.")
             // The code the person compares with the agent's terminal must be the key's own, not just what the bridge said.
             if (!inputFingerprint(key).equals(r.fingerprint, ignoreCase = true)) throw BridgeError("This request's fingerprint doesn't match its key: nothing was sent.")
-            val sealed = try { sealInput(bytes, key, r.id, r.nonce) } catch (e: Exception) { throw BridgeError("This phone couldn't seal the value.") }
+            // An asker that offered a second key gets the hybrid seal; a malformed second key is refused, never quietly downgraded.
+            val key2 = if (r.pubkey2.isEmpty()) null else rawKemKey(r.pubkey2) ?: throw BridgeError("This request's post-quantum key isn't usable: nothing was sent.")
+            val sealed = try { if (key2 != null) sealInputV2(bytes, key, key2, r.id, r.nonce) else sealInput(bytes, key, r.id, r.nonce) } catch (e: Exception) { throw BridgeError("This phone couldn't seal the value.") }
             if (remember) {
                 val v = vault ?: throw BridgeError("This bridge has no vault.")
                 try {
@@ -320,7 +327,8 @@ class SecretsController(
             }
             val signature = try { signer.sign(inputText(r, sealed)) } catch (e: SignerError) { throw BridgeError(e.message ?: "Not sent.") }
             link.call("secrets.provide", JSONObject().put("request", r.id).put("device", device)
-                .put("ciphertext", Base64.getEncoder().encodeToString(sealed)).put("signature", Base64.getEncoder().encodeToString(signature)))
+                .put("ciphertext", Base64.getEncoder().encodeToString(sealed)).put("signature", Base64.getEncoder().encodeToString(signature))
+                .also { if (key2 != null) it.put("seal", INPUT_VERSION_V2) })
             finish(r, "sent", if (remember) "vault" else "")
             sent = true
         }
