@@ -414,6 +414,8 @@ Both are drawn from the panes the app already receives: live while the app is op
 - **The first read announces nothing**; it's only remembered. **One notice per change**: what was seen is kept in `GM_NOTIFY_DIR/memory.json`, so a bridge restart neither repeats old news nor loses what changed while it was down. A grove that can't be read, a herdr that can't be reached, or a read that didn't get the review requests or my PRs, changes nothing, so nothing is told twice when it comes back. The same PR change seen by two groves (one GitHub account) is told once. Remembered state older than a day, or from before notifications were last switched off everywhere, isn't trusted: the next read is a first read again.
 - **Web Push** needs no account with Google, Apple or Mozilla. The bridge makes its own key pair (VAPID) the first time a device asks, in `GM_NOTIFY_DIR/vapid.json`, readable only by you, and encrypts each message for the one device it's for (RFC 8291), so the push service can't read it. Devices are kept in `GM_NOTIFY_DIR/subscriptions.json`. Delete the folder and devices just subscribe again. A device the push service says is gone is dropped.
 
+**Official APK: the push relay.** The official APK has Bare Ridge's `google-services.json` compiled in, and bridges reach Firebase through a small stateless Cloudflare Worker (`relay/`) that holds the one service-account key, so you set up no Firebase project and the bridge needs no key file: just the relay's URL (`GM_FCM_RELAY_URL`, which needs a bridge release with it, [bareridge/grove#173](https://github.com/bareridge/grove/issues/173)). The relay sees only the opaque token and the same wordless count/kind/route as below, and rate-limits per token. How it is deployed, and how to give a token a higher or unlimited limit: [docs/push-relay.md](docs/push-relay.md). Everything below is the self-hosted way (your own Firebase project and `GM_FCM_KEY_FILE`, or your own relay), which keeps working.
+
 **Android push (Firebase Cloud Messaging).** A second delivery beside Web Push, for the native app. It takes two things from one Firebase project, both yours and neither ever in the repo: **`google-services.json`**, compiled into the app (without it the APK has no push at all, and the bridge's page says so), and a **service-account key**, kept on each bridge's machine (without it the bridge can't send). Set it up once:
 
 1. **Make the Firebase project.** At [console.firebase.google.com](https://console.firebase.google.com), Add project (Google Analytics isn't needed). Its Cloud Messaging uses the *Firebase Cloud Messaging API (V1)*, on by default in a new project; if Project settings > Cloud Messaging says it is disabled, enable it there.
@@ -714,6 +716,7 @@ android/           Android: the native app (Kotlin, Jetpack Compose, app/) and t
 .github/workflows/
   android-release.yml   builds the APK and publishes it as a release
   test.yml              runs the tests on every PR and push to main
+relay/             Cloudflare Worker push relay (docs/push-relay.md)
 scripts/
   latency.ts       keystroke-to-frame timing on a real pane
   statusline.ts    Claude Code status line helper (plan limits, context window)
@@ -722,6 +725,7 @@ test/
   fake-herdr.ts    stand-in herdr socket and CLI
   fake-herdr-cli.ts  the stand-in observe CLI, compiled with bun build --compile
   fake-relay.ts    stand-in WSL relay for multi-herdr e2e tests
+  relay/test/      the push relay's tests (fake Google and KV)
   bridges.test.ts  the app's connection layer against fake bridges
   cdp.test.ts      headless Chromium launcher checks
   edge-release.test.ts  edge release naming and retention checks

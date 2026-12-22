@@ -154,7 +154,7 @@ fun NotifyCard(controller: NotifyController, online: Boolean, groves: List<Grove
                     Text(NO_PUSH_BODY, color = Quiet, style = MaterialTheme.typography.bodySmall)
                 }
                 ui.loading -> Text(if (online) "Checking…" else "Connect to the bridge to set notifications.", color = Quiet, style = MaterialTheme.typography.bodySmall)
-                !ui.bridgeCanPush && sub == null -> Text("This bridge can't push to the app yet. It needs GM_FCM_KEY_FILE (see the README).", color = Quiet, style = MaterialTheme.typography.bodySmall)
+                !ui.bridgeCanPush && sub == null -> Text("This bridge can't push to the app yet. It needs the push relay or GM_FCM_KEY_FILE (see the README).", color = Quiet, style = MaterialTheme.typography.bodySmall)
                 else -> {
                     ToggleRow("With the app closed", sub != null, !ui.busy) { on ->
                         if (!on) scope.launch { controller.turnOff() }

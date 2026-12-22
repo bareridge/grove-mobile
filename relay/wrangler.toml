@@ -1,0 +1,18 @@
+# The Grove push relay. Deploy notes: ../docs/push-relay.md
+name = "grove-push-relay"
+main = "src/index.ts"
+compatibility_date = "2025-01-01"
+
+# Optional: pushes allowed per token per window, unless a token has an override.
+[vars]
+DEFAULT_LIMIT = "30"
+WINDOW_SECONDS = "60"
+
+# Counters and per-token overrides. Make it with `wrangler kv namespace create RATE_LIMITS`
+# and put the id it prints here (an id is not a secret).
+[[kv_namespaces]]
+binding = "RATE_LIMITS"
+id = "REPLACE_WITH_KV_NAMESPACE_ID"
+
+# The Firebase key is a secret, never a var and never in this file:
+#   wrangler secret put FIREBASE_SERVICE_ACCOUNT < key.json
