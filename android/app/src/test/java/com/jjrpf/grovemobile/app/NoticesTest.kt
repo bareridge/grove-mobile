@@ -86,6 +86,11 @@ class NoticesTest {
         assertNull((parseMessage("""{"t":"ok","id":5}""") as Msg.Ok).notify) // an ok with no notify fields has no notify info
     }
 
+    @Test fun `a bridge that pushes through a relay lists fcm with no project and still counts as able to push`() {
+        val relay = parseMessage("""{"t":"ok","id":6,"kinds":["waiting"],"deliveries":{"fcm":{}},"subscription":null}""") as Msg.Ok
+        assertEquals("firebase", relay.notify!!.fcmProject)
+    }
+
     @Test fun `an answer reaches whoever asked, and a closed connection fails what was waiting`() {
         val calls = Calls()
         val (a, first) = calls.begin()

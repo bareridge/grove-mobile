@@ -179,6 +179,13 @@ One person can have several groves: a work PC, WSL on that same PC, a home machi
 - **Opt-in, additive.** The notification is off until switched on (its own low-importance channel, no sound), the widget exists only if added. Nothing changes for anyone who doesn't. The logic is `Ongoing.kt` (JVM-tested); `OngoingUi.kt` only draws it.
 - **Not run on a device:** the widget and notification are compiled in CI only.
 
+**Zero-config push for the official APK (GH-71, with bareridge/grove#173).** Firebase needed a project and a key on every bridge, which no one installing the APK should have to make. Decisions made along the way:
+- **A relay, not a key per bridge.** Bare Ridge owns one Firebase project, bakes its `google-services.json` into official APKs, and runs `relay/`, a stateless Cloudflare Worker holding the one service-account key. The bridge posts the token and the same five wordless fields it already sent Google; the relay signs the JWT with Web Crypto and calls FCM. Self-hosting stays: `GM_FCM_KEY_FILE`, or a relay of your own.
+- **Zero-knowledge by shape.** The relay accepts a closed set of five short, constrained fields (`count`, `priority`, `/` or `/?pane=<id>`, and short lowercase slug `tag`/`kind`) and rejects the rest (`400`), so no title, agent word, URL or Tailscale address can be said through it, and it stores no token, only a hash for rate limiting. [docs/push-relay.md](../docs/push-relay.md) has the shape and the status codes (`410` makes the bridge drop a dead token, `429` doesn't).
+- **Rate limits per token, with overrides in KV.** A default per window, and `limit:<hash>` keys that raise, lower or remove it for one token (`unlimited` or a number), managed by `relay/scripts/token-limit.ts`. KV isn't atomic, so the limit is approximate by design: it stops a runaway bridge, it isn't a meter.
+- **The app needed almost nothing.** It already counts a bridge as able to push when `notify.get` lists `fcm`, with or without a `project` (a test now holds that); only the "can't push yet" hint changed to name the relay.
+- **Not run for real:** the relay is tested with fakes for Google and KV; deploying it, the bridge's `GM_FCM_RELAY_URL` (grove#173) and a push on a phone are still to be tried.
+
 The other way, not taken: keep the bridge's WebSocket open from a foreground service and listen to `notices`. Nothing outside the tailnet is involved, but Android insists on a permanent "running" notification, the connection uses battery, and the OS can still kill it.
 
 **agy chat before its first prompt (#50).** An agy pane showed no chat on one machine while another showed it fully; both ran the same bridge. The likely difference: herdr's agy hook reports the conversation on `PreInvocation`, so only when a prompt is sent. A pane that was just started, or resumed after herdr or the machine restarted, has no session until then, and the chat said only "No session reported". Claude already fell back to the folder's newest transcript; agy now does too. agy's transcripts aren't kept by folder, but its prompt history (`history.jsonl`, one line per prompt with `workspace` and `conversationId`) is, so the bridge takes the folder's newest conversation from it, marks the chat `guessed` (the app says so), and switches to the exact one as soon as herdr reports it (the session is part of the chat's key). Only the history's last megabyte is read; a folder whose newest conversation has no transcript yet shows nothing rather than an older one.
@@ -270,6 +277,13 @@ Typing into an agent mid-turn interrupts it, so a prompt written while a pane's 
 - **The saved copy is said to be one.** An offline chat says it is the phone's copy and how old; the bridge's conversation replaces it as soon as it comes. A chat the bridge can't show any more (the pane closed) keeps the saved history under the reason.
 - **Not yet:** attachments offline (an upload needs the bridge), the web app (browser storage would do the same against the same `once`), and the terminal view, which is live by nature.
 - **Not run on a device.** As before, there's no emulator here: the policy, the outbox and the offline chat flow are JVM-tested, the SQLite adapter and the screens only compiled.
+
+## Secrets from a file (GH-61)
+
+**Built, first half:** a **Choose file** button beside the secret field and on the vault's add screen. Decisions made along the way:
+- **A file is a value for now.** Today's bridges take only a UTF-8 value of at most 4096 bytes, so a text file that fits is put in the field's place and goes through the same seal, signature and approval as a typed value; nothing in the protocol changes. Anything else is refused in words, saying the bridge needs updating.
+- **Memory only.** The file is read through the document picker's stream, capped at one byte over the limit; no copy, cache, log or saved state, and the screen shows name and size, never contents (`PickedSecretFile.toString` hides them too).
+- **Not yet:** the file kind (raw bytes up to 64 KiB, `kind` and `filename` in the seals), the bridge's capability flag, and leading with the picker when an asker wants a file all wait for bareridge/grove#113's wire fields. The refusal of a binary file then becomes a send.
 
 ## Keep it generic
 

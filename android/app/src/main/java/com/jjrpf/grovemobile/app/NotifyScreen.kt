@@ -196,7 +196,7 @@ fun NotifyCard(controller: NotifyController, online: Boolean, groves: List<Grove
 /** Why a bridge can't push the way chosen, and what fixes it. */
 fun bridgeCannotPush(method: String): String =
     if (method == PushMethod.UNIFIED) "This bridge doesn't offer UnifiedPush yet. It needs a newer grove (see the README)."
-    else "This bridge can't push to the app yet. It needs GM_FCM_KEY_FILE (see the README)."
+    else "This bridge can't push to the app yet. It needs the push relay or GM_FCM_KEY_FILE (see the README)."
 
 @Composable
 private fun MethodRow(method: String, enabled: Boolean, onChoose: (String) -> Unit) {
