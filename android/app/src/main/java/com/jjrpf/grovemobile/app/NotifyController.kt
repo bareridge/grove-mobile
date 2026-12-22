@@ -87,8 +87,11 @@ class NotifyController(
     private val state = MutableStateFlow(NotifyUi(supported = source().supported, firebaseBuilt = tokens.supported, method = method()))
     val ui: StateFlow<NotifyUi> = state
 
-    /** The way this bridge wakes this phone: what was chosen, else Firebase where it is built in, else UnifiedPush. */
-    fun method(): String = store.method(bridgeId)?.takeIf { it == PushMethod.FCM || (it == PushMethod.UNIFIED && unified != null) }
+    /**
+     * The way this bridge wakes this phone: what was used or chosen, else Firebase where it is built in, else UnifiedPush.
+     * A remembered Firebase doesn't count in a build without it (the app was updated to one) while UnifiedPush can be used.
+     */
+    fun method(): String = store.method(bridgeId)?.takeIf { (it == PushMethod.FCM && (tokens.supported || unified == null)) || (it == PushMethod.UNIFIED && unified != null) }
         ?: if (!tokens.supported && unified != null) PushMethod.UNIFIED else PushMethod.FCM
 
     private fun source(): Tokens = if (method() == PushMethod.UNIFIED && unified != null) unified else tokens

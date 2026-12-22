@@ -91,6 +91,17 @@ class UnifiedPushTest {
         assertFalse(c.ui.value.firebaseBuilt)
     }
 
+    @Test fun `a phone that used firebase and moved to a build without it falls back to unifiedpush and can turn on`() = runBlocking {
+        val (c, bridge, mem) = setup(firebase = false)
+        mem.first.setMethod("b1", PushMethod.FCM)
+        assertEquals(PushMethod.UNIFIED, c.method())
+        c.refresh()
+        assertTrue(c.ui.value.supported)
+        c.turnOn()
+        assertEquals("unifiedpush", bridge.sub!!.delivery)
+        assertEquals(PushMethod.UNIFIED, mem.first.method("b1"))
+    }
+
     @Test fun `turning on registers with the one installed distributor and subscribes with the endpoint`() = runBlocking {
         val (c, bridge, mem) = setup(firebase = false)
         val (store, port) = mem
