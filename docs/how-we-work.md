@@ -267,6 +267,13 @@ Typing into an agent mid-turn interrupts it, so a prompt written while a pane's 
 - **Not yet:** attachments offline (an upload needs the bridge), the web app (browser storage would do the same against the same `once`), and the terminal view, which is live by nature.
 - **Not run on a device.** As before, there's no emulator here: the policy, the outbox and the offline chat flow are JVM-tested, the SQLite adapter and the screens only compiled.
 
+## Secrets from a file (GH-61)
+
+**Built, first half:** a **Choose file** button beside the secret field and on the vault's add screen. Decisions made along the way:
+- **A file is a value for now.** Today's bridges take only a UTF-8 value of at most 4096 bytes, so a text file that fits is put in the field's place and goes through the same seal, signature and approval as a typed value; nothing in the protocol changes. Anything else is refused in words, saying the bridge needs updating.
+- **Memory only.** The file is read through the document picker's stream, capped at one byte over the limit; no copy, cache, log or saved state, and the screen shows name and size, never contents (`PickedSecretFile.toString` hides them too).
+- **Not yet:** the file kind (raw bytes up to 64 KiB, `kind` and `filename` in the seals), the bridge's capability flag, and leading with the picker when an asker wants a file all wait for bareridge/grove#113's wire fields. The refusal of a binary file then becomes a send.
+
 ## Keep it generic
 
 grove-mobile is a personal project that also gets used at work, so it stays clean of anything work-specific:
