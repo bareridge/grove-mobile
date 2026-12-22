@@ -71,6 +71,10 @@ class PrefsPushStore(context: Context) : PushStore {
     override fun setLastSeen(bridge: String, at: Long) = p.edit().putLong("seen.$bridge", at).apply()
     override fun subId(bridge: String): String? = p.getString("sub.$bridge", null)
     override fun setSubId(bridge: String, id: String?) = p.edit().also { if (id == null) it.remove("sub.$bridge") else it.putString("sub.$bridge", id) }.apply()
+    override fun method(bridge: String): String? = p.getString("method.$bridge", null)
+    override fun setMethod(bridge: String, method: String) = p.edit().putString("method.$bridge", method).apply()
+    override fun endpoint(bridge: String): String? = p.getString("endpoint.$bridge", null)
+    override fun setEndpoint(bridge: String, endpoint: String?) = p.edit().also { if (endpoint == null) it.remove("endpoint.$bridge") else it.putString("endpoint.$bridge", endpoint) }.apply()
 
     /** How the last push went, in words (see [wakeReport]), so a real phone's delivery can be checked from the app. */
     var lastWake: String
@@ -206,70 +210,87 @@ object NoticeShower {
 }
 
 /**
- * A data message wakes this with the app closed, and no service of ours is running. The push has no
- * words, so for each bridge this phone asked to push to, connect over the tailnet, ask what it hasn't
+ * A wake-up, however it came (a Firebase data message, a UnifiedPush message). The push has no words, so for each bridge this
+ * phone asked to push to (or just [only], when the push says which one sent it), connect over the tailnet, ask what it hasn't
  * seen (`notices.watch` with `since`), show it, and hang up.
  */
-class GroveMessagingService : FirebaseMessagingService() {
-    override fun onMessageReceived(message: RemoteMessage) {
-        val received = System.currentTimeMillis()
-        val push = PushData.parse(message.data)
-        val store = PrefsPushStore(this)
-        val bridges = BridgeList.decode(getSharedPreferences("grove-native", 0).getString("bridges", null)).filter { it.id in store.enabled() }
-        // Firebase allows a data message about 10 seconds of work, and a high-priority one lifts Doze only that
-        // long. So every bridge is asked at once (the push doesn't say which one sent it), each within 6 s to
-        // connect and 2.5 s to answer, and whatever hasn't answered by then counts as not reached.
-        val read = java.util.concurrent.ConcurrentHashMap<String, List<Pane>>()
-        val fetches = runBlocking(Dispatchers.IO) {
-            bridges.map { b -> async { withTimeoutOrNull(9_000) { fetch(b, store, read) } ?: WakeFetch(b.id, false, emptyList()) } }.awaitAll()
-        }
-        // The ongoing notification and the widget move with each push too, from the panes the same connection saw.
-        val settings = Settings.decode(getSharedPreferences("grove-native", 0).getString("settings", null))
-        val all = BridgeList.decode(getSharedPreferences("grove-native", 0).getString("bridges", null))
-        if (settings.ongoing || OngoingUi.hasWidgets(this)) {
-            OngoingUi.refresh(this, all.mapNotNull { b -> read[b.id]?.let { BridgePanes(b, it) } }, { settings.hidden(it) }, all, settings.ongoing)
-        }
-        val outcome = wakeOutcome(fetches, AppVisible.now)
-        for ((id, got) in outcome.show) {
-            val b = bridges.first { it.id == id }
-            NoticeShower.show(this, b, got)
-            store.setLastSeen(id, newestAt(got, store.lastSeen(id)))
-        }
-        if (outcome.bare) NoticeShower.showBare(this, push)
-        store.lastWake = wakeReport(received, fetches, outcome, System.currentTimeMillis())
+internal suspend fun handleWake(context: Context, push: PushData, only: String? = null, received: Long = System.currentTimeMillis()) {
+    val store = PrefsPushStore(context)
+    val prefs = context.getSharedPreferences("grove-native", 0)
+    val bridges = BridgeList.decode(prefs.getString("bridges", null)).filter { it.id in store.enabled() && (only == null || it.id == only) }
+    if (only != null && bridges.isEmpty()) return
+    // Firebase allows a data message about 10 seconds of work, and a high-priority one lifts Doze only that
+    // long. So every bridge is asked at once (a Firebase push doesn't say which one sent it), each within 6 s to
+    // connect and 2.5 s to answer, and whatever hasn't answered by then counts as not reached.
+    val read = java.util.concurrent.ConcurrentHashMap<String, List<Pane>>()
+    val fetches = kotlinx.coroutines.coroutineScope {
+        bridges.map { b -> async(Dispatchers.IO) { withTimeoutOrNull(9_000) { fetchMissed(b, store, read) } ?: WakeFetch(b.id, false, emptyList()) } }.awaitAll()
     }
+    // The ongoing notification and the widget move with each push too, from the panes the same connection saw.
+    val settings = Settings.decode(prefs.getString("settings", null))
+    val all = BridgeList.decode(prefs.getString("bridges", null))
+    if (settings.ongoing || OngoingUi.hasWidgets(context)) {
+        OngoingUi.refresh(context, all.mapNotNull { b -> read[b.id]?.let { BridgePanes(b, it) } }, { settings.hidden(it) }, all, settings.ongoing)
+    }
+    val outcome = wakeOutcome(fetches, AppVisible.now)
+    for ((id, got) in outcome.show) {
+        val b = bridges.first { it.id == id }
+        NoticeShower.show(context, b, got)
+        store.setLastSeen(id, newestAt(got, store.lastSeen(id)))
+    }
+    if (outcome.bare) NoticeShower.showBare(context, push)
+    store.lastWake = wakeReport(received, fetches, outcome, System.currentTimeMillis())
+}
 
-    private suspend fun fetch(b: Bridge, store: PrefsPushStore, read: MutableMap<String, List<Pane>>): WakeFetch {
+private suspend fun fetchMissed(b: Bridge, store: PrefsPushStore, read: MutableMap<String, List<Pane>>): WakeFetch {
+    val link = BridgeLink(b, Net.client)
+    return try {
+        if (!link.open(6_000)) WakeFetch(b.id, false, emptyList())
+        else WakeFetch(b.id, true, link.missed(watchSince(store.lastSeen(b.id), System.currentTimeMillis()), store.subId(b.id))).also {
+            link.panes()?.let { panes -> read[b.id] = panes }
+        }
+    } finally {
+        link.close()
+    }
+}
+
+/** This phone's address changed: every one of [bridgeIds] is told, or its notices stop arriving. */
+internal suspend fun resubscribeBridges(context: Context, bridgeIds: List<String>, tokens: Tokens, address: String, old: String?, store: PrefsPushStore) {
+    val label = deviceLabel()
+    val bridges = BridgeList.decode(context.getSharedPreferences("grove-native", 0).getString("bridges", null)).filter { it.id in bridgeIds }
+    for (b in bridges) {
         val link = BridgeLink(b, Net.client)
-        return try {
-            if (!link.open(6_000)) WakeFetch(b.id, false, emptyList())
-            else WakeFetch(b.id, true, link.missed(watchSince(store.lastSeen(b.id), System.currentTimeMillis()), store.subId(b.id))).also {
-                link.panes()?.let { panes -> read[b.id] = panes }
-            }
+        try {
+            if (link.open()) NotifyController.resubscribe(b.id, link, tokens, address, old, label, store)
+        } catch (_: BridgeError) {
         } finally {
             link.close()
         }
     }
+}
 
-    /** Firebase rotated the token: every bridge that pushes to this phone has to be told, or its notices stop arriving. */
+/** A Firebase data message wakes this with the app closed, and no service of ours is running. */
+class GroveMessagingService : FirebaseMessagingService() {
+    override fun onMessageReceived(message: RemoteMessage) {
+        val received = System.currentTimeMillis()
+        runBlocking(Dispatchers.IO) { handleWake(this@GroveMessagingService, PushData.parse(message.data), received = received) }
+    }
+
+    /** Firebase rotated the token: every bridge that pushes to this phone by Firebase has to be told, or its notices stop arriving. */
     override fun onNewToken(token: String) {
         val store = PrefsPushStore(this)
         val old = store.token
         store.token = token
-        val label = deviceLabel()
-        val bridges = BridgeList.decode(getSharedPreferences("grove-native", 0).getString("bridges", null)).filter { it.id in store.enabled() }
-        runBlocking(Dispatchers.IO) {
-            for (b in bridges) {
-                val link = BridgeLink(b, Net.client)
-                try {
-                    if (link.open()) NotifyController.resubscribe(b.id, link, token, old, label, store)
-                } catch (_: BridgeError) {
-                } finally {
-                    link.close()
-                }
-            }
-        }
+        // A bridge that wakes this phone by UnifiedPush has nothing to do with Firebase's token.
+        val ids = store.enabled().filter { store.method(it) != PushMethod.UNIFIED }
+        runBlocking(Dispatchers.IO) { resubscribeBridges(this@GroveMessagingService, ids, FirebaseTokensPlain, token, old, store) }
     }
+}
+
+/** Names Firebase's delivery for [NotifyController.resubscribe] when no Android context is at hand to build a [FirebaseTokens]. */
+private object FirebaseTokensPlain : Tokens {
+    override val supported = true
+    override suspend fun token(): String? = null
 }
 
 fun deviceLabel(): String = "Android · ${Build.MODEL}".take(60)

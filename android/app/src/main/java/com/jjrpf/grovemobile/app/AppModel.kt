@@ -96,7 +96,11 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     /** Notifications on one bridge: its switches and its subscription. */
     fun notify(b: Bridge): NotifyController = controllers.getOrPut(b.id) {
         // A device turning notifications on starts with the switches in Settings → Notifications.
-        NotifyController(b.id, client(b), tokens, pushStore, deviceLabel()) { NoticePrefs.from(settingsFlow.value.notifyPrefs()) }
+        NotifyController(
+            b.id, client(b), tokens, pushStore, deviceLabel(),
+            defaults = { NoticePrefs.from(settingsFlow.value.notifyPrefs()) },
+            unified = UnifiedPushTokens(AndroidUnifiedPush(getApplication<Application>()), pushStore, b.id),
+        )
     }
 
     private val secretControllers = HashMap<String, SecretsController>()

@@ -12,7 +12,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -148,13 +150,16 @@ fun NotifyCard(controller: NotifyController, online: Boolean, groves: List<Grove
     Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Panel)) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("Notifications", fontWeight = FontWeight.SemiBold)
+            // Firebase or UnifiedPush, where the build has both. Without Firebase compiled in, UnifiedPush is the only way and there is no choice to draw.
+            if (ui.firebaseBuilt) MethodRow(ui.method, !ui.busy && !ui.loading) { scope.launch { controller.chooseMethod(it) } }
+            if (ui.method == PushMethod.UNIFIED) DistributorRows(ui, controller)
             when {
                 !ui.supported -> {
                     Text(NO_PUSH_TITLE, color = Bad, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodySmall)
                     Text(NO_PUSH_BODY, color = Quiet, style = MaterialTheme.typography.bodySmall)
                 }
                 ui.loading -> Text(if (online) "Checking…" else "Connect to the bridge to set notifications.", color = Quiet, style = MaterialTheme.typography.bodySmall)
-                !ui.bridgeCanPush && sub == null -> Text("This bridge can't push to the app yet. It needs GM_FCM_KEY_FILE (see the README).", color = Quiet, style = MaterialTheme.typography.bodySmall)
+                !ui.bridgeCanPush && sub == null -> Text(bridgeCannotPush(ui.method), color = Quiet, style = MaterialTheme.typography.bodySmall)
                 else -> {
                     ToggleRow("With the app closed", sub != null, !ui.busy) { on ->
                         if (!on) scope.launch { controller.turnOff() }
@@ -184,6 +189,40 @@ fun NotifyCard(controller: NotifyController, online: Boolean, groves: List<Grove
                 }
             }
             ui.message?.let { Text(it, color = if (it.startsWith("Sent")) Quiet else Bad, style = MaterialTheme.typography.bodySmall) }
+        }
+    }
+}
+
+/** Why a bridge can't push the way chosen, and what fixes it. */
+fun bridgeCannotPush(method: String): String =
+    if (method == PushMethod.UNIFIED) "This bridge doesn't offer UnifiedPush yet. It needs a newer grove (see the README)."
+    else "This bridge can't push to the app yet. It needs GM_FCM_KEY_FILE (see the README)."
+
+@Composable
+private fun MethodRow(method: String, enabled: Boolean, onChoose: (String) -> Unit) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text("Delivered by", Modifier.weight(1f), color = Quiet, style = MaterialTheme.typography.bodySmall)
+        for ((id, label) in listOf(PushMethod.FCM to "Firebase", PushMethod.UNIFIED to "UnifiedPush")) {
+            val on = method == id
+            val pick = { if (!on) onChoose(id) }
+            if (on) Button(onClick = pick, enabled = enabled) { Text(label) } else OutlinedButton(onClick = pick, enabled = enabled) { Text(label) }
+        }
+    }
+}
+
+/** UnifiedPush needs a distributor app on the phone: say so when there is none, and let the person choose when there are several. */
+@Composable
+private fun DistributorRows(ui: NotifyUi, controller: NotifyController) {
+    when {
+        ui.distributors.isEmpty() -> Text(NO_DISTRIBUTOR, color = Bad, style = MaterialTheme.typography.bodySmall)
+        ui.distributors.size == 1 -> Text("Delivered through ${ui.distributors[0].label}.", color = Quiet, style = MaterialTheme.typography.bodySmall)
+        else -> {
+            Text(if (ui.distributor == null) PICK_DISTRIBUTOR else "Delivered through:", color = Quiet, style = MaterialTheme.typography.bodySmall)
+            ui.distributors.forEach { d ->
+                val on = d.pkg == ui.distributor
+                val pick = { controller.chooseDistributor(d.pkg) }
+                if (on) Button(onClick = pick, enabled = !ui.busy) { Text(d.label) } else OutlinedButton(onClick = pick, enabled = !ui.busy) { Text(d.label) }
+            }
         }
     }
 }
