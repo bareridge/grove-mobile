@@ -134,7 +134,7 @@ class NotifyControllerTest {
     @Test fun `a new token replaces the old subscription and keeps the switches`() = runBlocking {
         val bridge = FakeBridge().also { it.sub = Subscription("s0", "fcm", "Android · Test", NoticePrefs().with("review", false)) }
         val store = MemStore().also { it.subs["b1"] = "s0" }
-        NotifyController.resubscribe("b1", bridge, "token-bbbbbbbbbbbbbbbbbbbb", "token-aaaaaaaaaaaaaaaaaaaa", "Android · Test", store)
+        NotifyController.resubscribe("b1", bridge, FakeTokens(), "token-bbbbbbbbbbbbbbbbbbbb", "token-aaaaaaaaaaaaaaaaaaaa", "Android · Test", store)
         assertEquals(listOf("notify.get", "notify.unsubscribe", "notify.subscribe"), bridge.sent.map { it.first })
         assertEquals("token-aaaaaaaaaaaaaaaaaaaa", bridge.sent[0].second.getJSONObject("target").getString("token")) // found by the old token
         assertEquals(false, bridge.sent[2].second.getJSONObject("prefs").getJSONObject("kinds").getBoolean("review"))
@@ -144,7 +144,7 @@ class NotifyControllerTest {
 
     @Test fun `a new subscription starts from the phone's defaults in Settings`() = runBlocking {
         val bridge = FakeBridge()
-        val c = NotifyController("b1", bridge, FakeTokens(), MemStore(), "Android · Test") { NoticePrefs().with("review", false) }
+        val c = NotifyController("b1", bridge, FakeTokens(), MemStore(), "Android · Test", defaults = { NoticePrefs().with("review", false) })
         c.turnOn()
         val prefs = bridge.sent.last().second.getJSONObject("prefs")
         assertFalse(prefs.getJSONObject("kinds").getBoolean("review"))
