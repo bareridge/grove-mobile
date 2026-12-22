@@ -106,7 +106,7 @@ class NotifyController(
             // A phone that was told it was subscribed but whose bridge forgot it (or the reverse) follows the bridge.
             store.setEnabled(bridgeId, sub != null)
             store.setSubId(bridgeId, sub?.id)
-            val can = if (src.delivery == PushMethod.UNIFIED) info?.unifiedPush == true else info?.fcmProject != null
+            val can = canPush(src, info)
             update { copy(loading = false, supported = true, method = method(), firebaseBuilt = tokens.supported, bridgeCanPush = can, subscription = sub, distributors = shown.first, distributor = shown.second, message = null) }
         } catch (e: BridgeError) {
             update { copy(loading = false, message = e.message, method = method(), firebaseBuilt = tokens.supported, distributors = shown.first, distributor = shown.second) }
@@ -123,6 +123,8 @@ class NotifyController(
         val address = src.token() ?: throw BridgeError(src.missing)
         val reply = link.call("notify.subscribe", JSONObject().put("delivery", src.delivery).put("target", src.target(address)).put("label", label).put("prefs", prefs.toJson()))
         val sub = reply.notify?.subscription ?: throw BridgeError("The bridge didn't confirm the subscription.")
+        // Remembered even where there was no choice to make (a build without Firebase): the distributor's events are judged by it.
+        store.setMethod(bridgeId, src.delivery)
         store.setEnabled(bridgeId, true)
         store.setSubId(bridgeId, sub.id)
         update { copy(subscription = sub, message = null) }
@@ -142,16 +144,31 @@ class NotifyController(
     /**
      * Changes how this bridge wakes the phone. A subscription made the old way is withdrawn and, with its switches kept,
      * made the new way, so the bridge never pushes twice and never to an address that is no longer listened to.
+     * Everything the new way needs (the bridge offers it, a distributor, an address) is had first: a switch that can't
+     * be made leaves the old subscription and the old choice as they were.
      */
     suspend fun chooseMethod(method: String) = guarded {
         if (method == method() || (method == PushMethod.UNIFIED && unified == null) || (method == PushMethod.FCM && !tokens.supported)) return@guarded
         val had = state.value.subscription
-        unsubscribe()
+        if (had != null) {
+            prepare(if (method == PushMethod.UNIFIED && unified != null) unified else tokens)
+            unsubscribe()
+        }
         store.setMethod(bridgeId, method)
         update { copy(method = method, subscription = null, bridgeCanPush = false, supported = true, message = null) }
         refresh()
         if (had != null) subscribe(had.prefs)
     }
+
+    /** Checks that [src] can deliver for this bridge and gets its address, or says why not. Changes nothing the current subscription uses. */
+    private suspend fun prepare(src: Tokens) {
+        val info = link.call("notify.get", JSONObject().put("delivery", src.delivery)).notify
+        if (!canPush(src, info)) throw BridgeError(bridgeCannotPush(src.delivery))
+        unified?.takeIf { src === it }?.ensureDistributor()
+        src.token() ?: throw BridgeError(src.missing)
+    }
+
+    private fun canPush(src: Tokens, info: NotifyInfo?): Boolean = if (src.delivery == PushMethod.UNIFIED) info?.unifiedPush == true else info?.fcmProject != null
 
     /** Which installed UnifiedPush distributor delivers. A change gives a new endpoint, which the service then hands to the bridge. */
     fun chooseDistributor(pkg: String) {

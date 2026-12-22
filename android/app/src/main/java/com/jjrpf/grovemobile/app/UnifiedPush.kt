@@ -112,11 +112,35 @@ class UnifiedPushTokens(
         if (port.distributors().any { it.pkg == pkg }) port.save(pkg)
     }
 
-    /** After a new distributor was chosen: register again with it. Its endpoint reaches the service, which tells the bridge. */
-    fun reregister() {
-        store.setEndpoint(instance, null)
-        port.register(instance)
-    }
+    /**
+     * After a new distributor was chosen: register again with it. Its endpoint reaches the service, which tells the bridge.
+     * The old endpoint stays until then: it is how [endpointArrived] knows there is one to replace.
+     */
+    fun reregister() = port.register(instance)
+}
+
+/**
+ * The distributor gave [endpoint] for [instance]'s registration: it is kept, and handed to whoever waits for it. Returns the
+ * endpoint the bridge still holds when that has to be replaced (it is subscribed by UnifiedPush with a different one), else null.
+ */
+fun endpointArrived(store: PushStore, hub: EndpointHub, instance: String, endpoint: String): String? {
+    val old = store.endpoint(instance)
+    store.setEndpoint(instance, endpoint)
+    hub.arrived(instance, endpoint)
+    return old?.takeIf { it != endpoint && instance in store.enabled() && store.method(instance) == PushMethod.UNIFIED }
+}
+
+/**
+ * The distributor was removed, or this app was unregistered from it: the endpoint is dead and forgotten. Returns the id of the
+ * subscription to end at the bridge, or null when this bridge isn't subscribed by UnifiedPush.
+ */
+fun endpointGone(store: PushStore, instance: String): String? {
+    store.setEndpoint(instance, null)
+    if (store.method(instance) != PushMethod.UNIFIED) return null
+    val sub = store.subId(instance) ?: return null
+    store.setEnabled(instance, false)
+    store.setSubId(instance, null)
+    return sub
 }
 
 /** The real connector, for the phone. */
@@ -152,15 +176,11 @@ class GroveUnifiedPushService : PushService() {
 
     override fun onNewEndpoint(endpoint: PushEndpoint, instance: String) {
         val store = PrefsPushStore(this)
-        val old = store.endpoint(instance)
-        store.setEndpoint(instance, endpoint.url)
-        EndpointHub.shared.arrived(instance, endpoint.url)
         // A different endpoint for a bridge already subscribed: it holds one nothing listens to any more, so replace it.
-        if (old != null && old != endpoint.url && instance in store.enabled() && store.method(instance) == PushMethod.UNIFIED) {
-            val app = applicationContext
-            background.launch {
-                resubscribeBridges(app, listOf(instance), UnifiedPushTokens(AndroidUnifiedPush(app), store, instance), endpoint.url, old, store)
-            }
+        val old = endpointArrived(store, EndpointHub.shared, instance, endpoint.url) ?: return
+        val app = applicationContext
+        background.launch {
+            resubscribeBridges(app, listOf(instance), UnifiedPushTokens(AndroidUnifiedPush(app), store, instance), endpoint.url, old, store)
         }
     }
 
@@ -171,12 +191,7 @@ class GroveUnifiedPushService : PushService() {
     /** The distributor was removed, or this app was unregistered from it: that bridge's subscription can no longer be reached, so end it. */
     override fun onUnregistered(instance: String) {
         val app = applicationContext
-        val store = PrefsPushStore(app)
-        store.setEndpoint(instance, null)
-        val sub = store.subId(instance) ?: return
-        if (store.method(instance) != PushMethod.UNIFIED) return
-        store.setEnabled(instance, false)
-        store.setSubId(instance, null)
+        val sub = endpointGone(PrefsPushStore(app), instance) ?: return
         background.launch {
             val bridge = BridgeList.decode(app.getSharedPreferences("grove-native", 0).getString("bridges", null)).firstOrNull { it.id == instance } ?: return@launch
             val link = BridgeLink(bridge, Net.client)

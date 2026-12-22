@@ -106,6 +106,7 @@ class UnifiedPushTest {
         assertEquals(listOf("b1"), port.registered) // one registration per bridge: the instance is the bridge's id
         assertTrue("b1" in store.enabled())
         assertEquals("unifiedpush", c.ui.value.subscription!!.delivery)
+        assertEquals("unifiedpush", store.method("b1")) // remembered though nothing was chosen: a later endpoint is judged by it
     }
 
     @Test fun `a bridge that doesn't list unifiedpush is said to be unable, and Firebase's listing doesn't count`() = runBlocking {
@@ -217,6 +218,49 @@ class UnifiedPushTest {
         assertEquals(false, c.ui.value.subscription!!.prefs.kinds["finished"])
     }
 
+    /** Subscribed by Firebase, then asked to switch to UnifiedPush where that can't work: nothing may be lost. */
+    private fun refusedSwitch(says: String, installed: List<Distributor> = listOf(NTFY), bridge: UpBridge = UpBridge(), endpoint: String? = "https://push.example/up/abc") = runBlocking {
+        val (c, _, mem) = setup(installed = installed, bridge = bridge, endpoint = endpoint)
+        val store = mem.first
+        c.refresh()
+        c.turnOn()
+        c.setKind("finished", false)
+        val before = bridge.sub!!
+        c.chooseMethod(PushMethod.UNIFIED)
+        assertEquals(says, c.ui.value.message)
+        assertEquals(before, bridge.sub) // the bridge still pushes by Firebase
+        assertTrue(bridge.sent.none { it.first == "notify.unsubscribe" })
+        assertEquals(before, c.ui.value.subscription)
+        assertEquals(PushMethod.FCM, c.method())
+        assertEquals(PushMethod.FCM, c.ui.value.method)
+        assertEquals(PushMethod.FCM, store.method("b1"))
+        assertEquals(before.id, store.subId("b1"))
+        assertTrue("b1" in store.enabled())
+        assertFalse(c.ui.value.busy)
+    }
+
+    @Test fun `a switch with no distributor installed keeps firebase`() = refusedSwitch(NO_DISTRIBUTOR, installed = emptyList())
+
+    @Test fun `a switch with several distributors and none chosen keeps firebase`() = refusedSwitch(PICK_DISTRIBUTOR, installed = listOf(NTFY, SUNUP))
+
+    @Test fun `a switch on a bridge without unifiedpush keeps firebase`() = refusedSwitch(bridgeCannotPush(PushMethod.UNIFIED), bridge = UpBridge(unified = false))
+
+    @Test fun `a switch whose distributor gives no endpoint keeps firebase`() =
+        refusedSwitch(UnifiedPushTokens(FakeDistributors(listOf(NTFY)), Mem(), "b1", EndpointHub()).missing, endpoint = null)
+
+    @Test fun `switching back to firebase on a bridge without it keeps unifiedpush`() = runBlocking {
+        val (c, bridge, mem) = setup(bridge = UpBridge(fcm = null))
+        mem.first.setMethod("b1", PushMethod.UNIFIED)
+        c.refresh()
+        c.turnOn()
+        val before = bridge.sub!!
+        c.chooseMethod(PushMethod.FCM)
+        assertEquals(bridgeCannotPush(PushMethod.FCM), c.ui.value.message)
+        assertEquals(before, bridge.sub)
+        assertEquals(PushMethod.UNIFIED, c.method())
+        assertTrue(mem.second.unregistered.isEmpty())
+    }
+
     @Test fun `switching while off only remembers the choice`() = runBlocking {
         val (c, bridge, mem) = setup()
         c.refresh()
@@ -247,6 +291,53 @@ class UnifiedPushTest {
         assertEquals(bridge.sub!!.id, mem.first.subId("b1"))
         val asked = bridge.sent.first { it.first == "notify.get" && it.second.has("target") && it.second.getJSONObject("target").optString("endpoint") == "https://push.example/up/abc" }
         assertEquals("unifiedpush", asked.second.getString("delivery")) // the old subscription is found by its own endpoint
+    }
+
+    @Test fun `another distributor chosen while subscribed keeps the old endpoint until the new one replaces it at the bridge`() = runBlocking {
+        val (c, bridge, mem) = setup(installed = listOf(NTFY, SUNUP), firebase = false)
+        val (store, port) = mem
+        port.saved = NTFY.pkg
+        c.turnOn()
+        store.setEndpoint("b1", "https://push.example/up/abc") // what the service keeps when the endpoint arrives
+        c.setKind("pr", false)
+        c.chooseDistributor(SUNUP.pkg)
+        assertEquals(SUNUP.pkg, port.saved)
+        assertEquals(listOf("b1", "b1"), port.registered)
+        assertEquals("https://push.example/up/abc", store.endpoint("b1"))
+        val new = "https://sunup.example/up/new"
+        val old = endpointArrived(store, EndpointHub(), "b1", new)
+        assertEquals("https://push.example/up/abc", old) // so the bridge is told
+        assertEquals(new, store.endpoint("b1"))
+        NotifyController.resubscribe("b1", bridge, UnifiedPushTokens(port, store, "b1", EndpointHub()), new, old, "Android · Test", store)
+        assertEquals(new, bridge.target)
+        assertEquals(false, bridge.sub!!.prefs.kinds["pr"])
+    }
+
+    @Test fun `an endpoint is told to the bridge only when it replaces one the bridge holds`() {
+        val url = "https://push.example/up/abc"
+        fun store(method: String?, on: Boolean, endpoint: String?) = Mem().also { m ->
+            method?.let { m.methods["b1"] = it }
+            if (on) m.on += "b1"
+            endpoint?.let { m.endpoints["b1"] = it }
+        }
+        assertEquals(url, endpointArrived(store(PushMethod.UNIFIED, true, url), EndpointHub(), "b1", "$url-2"))
+        assertNull(endpointArrived(store(PushMethod.UNIFIED, true, url), EndpointHub(), "b1", url)) // the same one again
+        assertNull(endpointArrived(store(PushMethod.UNIFIED, true, null), EndpointHub(), "b1", url)) // the first: turning on subscribes it
+        assertNull(endpointArrived(store(PushMethod.UNIFIED, false, url), EndpointHub(), "b1", "$url-2")) // turned off
+        assertNull(endpointArrived(store(PushMethod.FCM, true, url), EndpointHub(), "b1", "$url-2")) // woken by Firebase
+    }
+
+    @Test fun `a removed distributor ends the subscription in a build without firebase too, and never a firebase one`() = runBlocking {
+        val (c, bridge, mem) = setup(firebase = false)
+        c.turnOn()
+        assertEquals(bridge.sub!!.id, endpointGone(mem.first, "b1"))
+        assertFalse("b1" in mem.first.enabled())
+        assertNull(mem.first.subId("b1"))
+        assertNull(mem.first.endpoint("b1"))
+        assertNull(endpointGone(mem.first, "b1")) // told once
+        val fcm = Mem().also { it.methods["b1"] = PushMethod.FCM; it.on += "b1"; it.subs["b1"] = "s1" }
+        assertNull(endpointGone(fcm, "b1"))
+        assertEquals("s1", fcm.subId("b1"))
     }
 
     @Test fun `a wake-up is only a wake-up whatever the body`() {
