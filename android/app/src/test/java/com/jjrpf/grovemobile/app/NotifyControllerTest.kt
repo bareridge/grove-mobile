@@ -144,7 +144,7 @@ class NotifyControllerTest {
 
     @Test fun `a new subscription starts from the phone's defaults in Settings`() = runBlocking {
         val bridge = FakeBridge()
-        val c = NotifyController("b1", bridge, FakeTokens(), MemStore(), "Android · Test") { NoticePrefs().with("review", false) }
+        val c = NotifyController("b1", bridge, FakeTokens(), MemStore(), "Android · Test", defaults = { NoticePrefs().with("review", false) })
         c.turnOn()
         val prefs = bridge.sent.last().second.getJSONObject("prefs")
         assertFalse(prefs.getJSONObject("kinds").getBoolean("review"))
