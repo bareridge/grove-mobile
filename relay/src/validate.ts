@@ -1,6 +1,7 @@
 // Strict validation of a bridge's wake-up request. The relay is zero-knowledge on purpose:
-// it accepts an opaque FCM token and five short, closed-shape fields, and nothing else, so no
-// arbitrary text (a title, a repo name, an agent's words, a Tailscale address) can pass through it.
+// it accepts an opaque FCM token and five short, constrained fields (count, priority, `/` or
+// `/?pane=<id>`, and short lowercase slug `tag`/`kind`), and nothing else, so no titles,
+// agent words, URLs, or Tailscale addresses can pass through it.
 
 export interface WakeUp {
   token: string;
@@ -11,6 +12,9 @@ export type Checked = { ok: true; value: WakeUp } | { ok: false; error: string }
 
 const FIELDS = ["count", "tag", "open", "kind", "priority"] as const;
 const PRIORITIES = new Set(["low", "default", "high", "urgent"]);
+// A herdr pane id is w<workspace>:p<pane>, letters or digits (w1W:p1), after "<grove id>/" when the
+// pane is in a grove's own herdr; the bridge percent-encodes the whole of it.
+const OPEN = /^\/(?:\?pane=(?:[A-Za-z0-9][A-Za-z0-9_-]{0,30}(?:\/|%2F))?w[A-Za-z0-9]{1,8}(?::|%3A)p[A-Za-z0-9]{1,8})?$/;
 
 /** A token the phone's app got from Firebase: opaque, no spaces (the same test the bridge makes). */
 export const validToken = (t: unknown): t is string => typeof t === "string" && t.length >= 20 && t.length <= 4096 && /^[\x21-\x7e]+$/.test(t);
@@ -47,8 +51,8 @@ export function checkWakeUp(body: unknown): Checked {
     out.priority = d.priority;
   }
   if (d.open !== undefined) {
-    // the app route a tap opens (/ or /?pane=<id>): ids, never words
-    if (typeof d.open !== "string" || d.open.length > 120 || !/^\/[A-Za-z0-9:._~/%?=&-]*$/.test(d.open)) return { ok: false, error: "open must be an app route starting with /" };
+    // the app route a tap opens (/ or /?pane=<id>): pane ids, never paths or words
+    if (typeof d.open !== "string" || d.open.length > 120 || !OPEN.test(d.open)) return { ok: false, error: "open must be / or /?pane=<id>" };
     out.open = d.open;
   }
   return { ok: true, value: { token: body.token, data: out } };

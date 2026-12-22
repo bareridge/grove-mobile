@@ -3,6 +3,9 @@ name = "grove-push-relay"
 main = "src/index.ts"
 compatibility_date = "2025-01-01"
 
+# The official relay's address (the bridge's default). A relay of your own: change or remove it.
+routes = [{ pattern = "fcm-relay.jjrpf.com", custom_domain = true }]
+
 # Optional: pushes allowed per token per window, unless a token has an override.
 [vars]
 DEFAULT_LIMIT = "30"
@@ -12,7 +15,7 @@ WINDOW_SECONDS = "60"
 # and put the id it prints here (an id is not a secret).
 [[kv_namespaces]]
 binding = "RATE_LIMITS"
-id = "REPLACE_WITH_KV_NAMESPACE_ID"
+id = "76bdeef159b24a31924b17dffaec14f9"
 
 # The Firebase key is a secret, never a var and never in this file:
 #   wrangler secret put FIREBASE_SERVICE_ACCOUNT < key.json

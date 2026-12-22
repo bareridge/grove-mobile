@@ -33,14 +33,19 @@ export function parseOverride(v: string | null): number | "unlimited" | null {
 export type Verdict = { allowed: true } | { allowed: false; retryAfter: number };
 
 export async function checkLimit(kv: KV, hash: string, cfg: LimitConfig, nowMs: number): Promise<Verdict> {
-  const override = parseOverride(await kv.get(`limit:${hash}`));
-  if (override === "unlimited") return { allowed: true };
-  const limit = override ?? cfg.limit;
-  const window = Math.floor(nowMs / 1000 / cfg.windowSec);
-  const key = `count:${hash}:${window}`;
-  const seen = Number((await kv.get(key)) ?? 0) || 0;
-  if (seen >= limit) return { allowed: false, retryAfter: Math.max(1, (window + 1) * cfg.windowSec - Math.floor(nowMs / 1000)) };
-  // KV's smallest expirationTtl is 60 s
-  await kv.put(key, String(seen + 1), { expirationTtl: Math.max(60, cfg.windowSec * 2) });
-  return { allowed: true };
+  try {
+    const override = parseOverride(await kv.get(`limit:${hash}`));
+    if (override === "unlimited") return { allowed: true };
+    const limit = override ?? cfg.limit;
+    const window = Math.floor(nowMs / 1000 / cfg.windowSec);
+    const key = `count:${hash}:${window}`;
+    const seen = Number((await kv.get(key)) ?? 0) || 0;
+    if (seen >= limit) return { allowed: false, retryAfter: Math.max(1, (window + 1) * cfg.windowSec - Math.floor(nowMs / 1000)) };
+    // KV's smallest expirationTtl is 60 s
+    await kv.put(key, String(seen + 1), { expirationTtl: Math.max(60, cfg.windowSec * 2) });
+    return { allowed: true };
+  } catch {
+    // KV allows ~1 write/s per key and can fail transiently; fail open rather than losing a push.
+    return { allowed: true };
+  }
 }

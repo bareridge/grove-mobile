@@ -96,12 +96,20 @@ describe("validation: no arbitrary text gets through", () => {
   test("accepts the bridge's shapes", () => {
     expect(checkWakeUp(good).ok).toBe(true);
     expect(checkWakeUp({ token: TOKEN, data: { count: 3, tag: "grove-mobile", open: "/" } }).ok).toBe(true);
+    expect(data({ open: "/?pane=w1:p1" }).ok).toBe(true);
+    expect(data({ open: "/?pane=wsl/w1:p1" }).ok).toBe(true);
+    expect(data({ open: "/?pane=wsl%2Fw8%3Ap1" }).ok).toBe(true);
+    // the way the bridge writes it, with herdr's letters in the ids
+    for (const pane of ["w1W:p1", "w24:pA", "wsl/w1X:p12"]) expect(data({ open: `/?pane=${encodeURIComponent(pane)}` }).ok).toBe(true);
   });
   test("rejects extra fields and free text", () => {
     expect(data({ title: "Waiting on you: acme/secret-repo" }).ok).toBe(false);
     expect(data({ tag: "Waiting on you" }).ok).toBe(false);
     expect(data({ kind: "x".repeat(40) }).ok).toBe(false);
     expect(data({ open: "http://100.64.0.1:7341/" }).ok).toBe(false);
+    expect(data({ open: "/acme/secret-repo" }).ok).toBe(false);
+    expect(data({ open: "/?pane=100.64.0.1:7341" }).ok).toBe(false);
+    expect(data({ open: "/?pane=Waiting%20on%20you" }).ok).toBe(false);
     expect(data({ open: "/?pane=" + "a".repeat(200) }).ok).toBe(false);
     expect(data({ open: "/ some words" }).ok).toBe(false);
     expect(data({ priority: "loud" }).ok).toBe(false);
@@ -167,6 +175,16 @@ describe("rate limits", () => {
   test("the token is only ever kept as a hash", async () => {
     await post(good);
     for (const k of kv.m.keys()) expect(k).not.toContain(TOKEN);
+  });
+
+  test("a KV write failure does not lose the push", async () => {
+    const failingKv: KV = {
+      get: (k) => kv.get(k),
+      put: async () => { throw new Error("KV 429: too many writes to the same key"); },
+    };
+    const res = await post(good, env({ RATE_LIMITS: failingKv }));
+    expect(res.status).toBe(200);
+    expect(calls.some((c) => c.url.includes("fcm.googleapis.com"))).toBe(true);
   });
 });
 

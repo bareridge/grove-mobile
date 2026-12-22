@@ -10,8 +10,8 @@ bridge ──POST /push {token, data}──▶ relay (Worker, key in a secret) �
 
 It sees an opaque FCM token and five short fields, the same ones `dataOf` in the bridge's `fcm.ts` already sends Google: `count`, `tag`, `open`, `kind`, `priority`. It forwards them as an empty, high-priority, **data-only** message (no `notification`, so no title or body exists to leak). Nothing else passes:
 
-- unknown fields anywhere are a `400`; `tag` and `kind` are short lowercase words, `priority` is `low|default|high|urgent`, `count` a whole number 0–9999, `open` an app route (`/` or `/?pane=<id>`) of at most 120 characters, the body at most 4 KiB;
-- no titles, repo names, agent words or Tailscale addresses can be expressed in that shape (a test checks it).
+- unknown fields anywhere are a `400`; `tag` and `kind` are short lowercase slugs (`[a-z][a-z0-9_-]{0,31}`), `priority` is `low|default|high|urgent`, `count` a whole number 0–9999, `open` is `/` or `/?pane=<id>` (matching herdr's pane-id shape, optionally prefixed with a grove id) of at most 120 characters, the body at most 4 KiB;
+- no titles, agent words, URLs or Tailscale addresses can be expressed in that shape (a test checks it).
 
 It stores no tokens. Rate-limit state is keyed by a SHA-256 of the token.
 
@@ -58,7 +58,7 @@ One time, with a Cloudflare account and the Firebase project the official APK is
 2. `bunx wrangler kv namespace create RATE_LIMITS`, then put the id it prints in `wrangler.toml` (`[[kv_namespaces]]`). An id isn't a secret.
 3. Firebase console > Project settings > Service accounts > Generate new private key. Then, without ever printing it or committing it:
    `bunx wrangler secret put FIREBASE_SERVICE_ACCOUNT < key.json`, and delete the downloaded file. It must be from the same project as the `google-services.json` in the APK, or pushes fail (`502`).
-4. `bunx wrangler deploy`. Its URL (`https://grove-push-relay.<account>.workers.dev`, or a custom route) is what bridges are given as `GM_FCM_RELAY_URL`.
+4. `bunx wrangler deploy`. The `routes` entry in `wrangler.toml` serves the official relay at `https://fcm-relay.jjrpf.com` (the zone must be on the same Cloudflare account); for a relay of your own, change or remove it. Its URL is what bridges are given as `GM_FCM_RELAY_URL`.
 5. Check: `curl -i -X POST <url>/push -d '{}'` answers `400`; a real test comes from the app's **Send a test** once a bridge uses the relay.
 
 Rotating the key is `wrangler secret put` again; the Worker notices the new value on its next request.
