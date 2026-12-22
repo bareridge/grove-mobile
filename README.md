@@ -414,6 +414,8 @@ Both are drawn from the panes the app already receives: live while the app is op
 - **The first read announces nothing**; it's only remembered. **One notice per change**: what was seen is kept in `GM_NOTIFY_DIR/memory.json`, so a bridge restart neither repeats old news nor loses what changed while it was down. A grove that can't be read, a herdr that can't be reached, or a read that didn't get the review requests or my PRs, changes nothing, so nothing is told twice when it comes back. The same PR change seen by two groves (one GitHub account) is told once. Remembered state older than a day, or from before notifications were last switched off everywhere, isn't trusted: the next read is a first read again.
 - **Web Push** needs no account with Google, Apple or Mozilla. The bridge makes its own key pair (VAPID) the first time a device asks, in `GM_NOTIFY_DIR/vapid.json`, readable only by you, and encrypts each message for the one device it's for (RFC 8291), so the push service can't read it. Devices are kept in `GM_NOTIFY_DIR/subscriptions.json`. Delete the folder and devices just subscribe again. A device the push service says is gone is dropped.
 
+**Official APK: the push relay.** The official APK has Bare Ridge's `google-services.json` compiled in, and bridges reach Firebase through a small stateless Cloudflare Worker (`relay/`) that holds the one service-account key, so you set up no Firebase project and the bridge needs no key file: just the relay's URL (`GM_FCM_RELAY_URL`, which needs a bridge release with it, [bareridge/grove#173](https://github.com/bareridge/grove/issues/173)). The relay sees only the opaque token and the same wordless count/kind/route as below, and rate-limits per token. How it is deployed, and how to give a token a higher or unlimited limit: [docs/push-relay.md](docs/push-relay.md). Everything below is the self-hosted way (your own Firebase project and `GM_FCM_KEY_FILE`, or your own relay), which keeps working.
+
 **Android push (Firebase Cloud Messaging).** A second delivery beside Web Push, for the native app. It takes two things from one Firebase project, both yours and neither ever in the repo: **`google-services.json`**, compiled into the app (without it the APK has no push at all, and the bridge's page says so), and a **service-account key**, kept on each bridge's machine (without it the bridge can't send). Set it up once:
 
 1. **Make the Firebase project.** At [console.firebase.google.com](https://console.firebase.google.com), Add project (Google Analytics isn't needed). Its Cloud Messaging uses the *Firebase Cloud Messaging API (V1)*, on by default in a new project; if Project settings > Cloud Messaging says it is disabled, enable it there.
@@ -603,7 +605,7 @@ A change is tried on a real phone before it reaches a stable release. The flow i
 
 **integration branch → `edge` (testing) → `main` (release)**
 
-- **Get edge.** Every push to the `edge` branch builds the APK (`.github/workflows/edge-release.yml`) and publishes it on the Releases page as a **pre-release**, named like `Grove Mobile 0.4.1-edge.12 (edge)` with the tag `v0.4.1-edge.12`: the patch after the newest stable release, numbered by the workflow run. `Latest` stays the stable release. Install the APK from the newest edge pre-release; the next one installs over it. Only the newest five edge pre-releases are kept, older ones (and their tags) are deleted.
+- **Get edge.** Every push to the `edge` branch builds the APK (`.github/workflows/edge-release.yml`) and publishes it on the Releases page as a **pre-release**, named like `Grove Mobile 0.4.1-edge.12 (edge)` with the tag `v0.4.1-edge.12`: the patch after the newest stable release, numbered from 1 for each such version (the counter restarts when a stable release moves the base; Android's version code stays on the workflow run number, so updates still install in place). `Latest` stays the stable release. Install the APK from the newest edge pre-release; the next one installs over it. Only the newest five edge pre-releases are kept, older ones (and their tags) are deleted.
 - **Beside stable, not instead of it.** An edge build is its own app: id `com.jjrpf.grovemobile.edge`, called **Grove Edge**, with its own bridges, settings and saved chats. So you can keep the stable app for work and try edge next to it, and drop edge by uninstalling it. Settings → Updates says `This app: 0.4.1-edge.12 (edge)`. It is signed with the same release key as stable, so each edge APK updates the last one.
 - **Bridges.** A bridge on the `edge` branch (or with `GM_UPDATE_CHANNEL=edge`) updates itself from `origin/edge` instead of `origin/main`, so the web app it serves is edge too. Settings shows each bridge's channel (`bridge a1b2c3d (edge)`, `Up to date (a1b2c3d, edge channel)`). On Windows, `install-bridge-task.ps1 -Channel edge` puts the bridge's run copy on edge, and `-Channel stable` back on main ([Run it at logon on Windows](#run-it-at-logon-on-windows)).
 - **Get a change onto edge.** Merge its PR (an integration branch, or a single change) into `edge` instead of `main`. The tests run on PRs into `edge` and on every push to it, as for `main`.
@@ -716,6 +718,7 @@ android/           Android: the native app (Kotlin, Jetpack Compose, app/) and t
 .github/workflows/
   android-release.yml   builds the APK and publishes it as a release
   test.yml              runs the tests on every PR and push to main
+relay/             Cloudflare Worker push relay (docs/push-relay.md)
 scripts/
   latency.ts       keystroke-to-frame timing on a real pane
   statusline.ts    Claude Code status line helper (plan limits, context window)
@@ -724,6 +727,7 @@ test/
   fake-herdr.ts    stand-in herdr socket and CLI
   fake-herdr-cli.ts  the stand-in observe CLI, compiled with bun build --compile
   fake-relay.ts    stand-in WSL relay for multi-herdr e2e tests
+  relay/test/      the push relay's tests (fake Google and KV)
   bridges.test.ts  the app's connection layer against fake bridges
   cdp.test.ts      headless Chromium launcher checks
   edge-release.test.ts  edge release naming and retention checks

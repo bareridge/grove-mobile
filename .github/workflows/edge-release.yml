@@ -7,8 +7,8 @@ name: Edge release
 # An edge build is its own app beside the stable one (application id
 # com.jjrpf.grovemobile.edge, named "Grove Edge"), signed with the same release
 # key, so each edge APK installs over the older edge one. Its version is the patch
-# after the newest stable tag with the run number (0.4.1-edge.12), its tag
-# v0.4.1-edge.12 (which android-release.yml ignores), and it never becomes
+# after the newest stable tag with a counter that restarts at 1 for each such base
+# (0.4.1-edge.3), its tag v0.4.1-edge.3 (which android-release.yml ignores), and it never becomes
 # "Latest". Only the newest few edge pre-releases are kept; older ones are deleted
 # with their tags. The naming and pruning live in scripts/edge-release.ts, tested
 # by `bun test`; run by hand with "dry run" it builds and prints what it would
@@ -51,12 +51,13 @@ jobs:
 
       - name: Version
         run: |
-          # The run number plus 100: this repository's runs restarted at 1 when it moved, and
+          # BUILD is only Android's version code (the edge counter in the name restarts per
+          # base version, so it can't be used): the run number plus 100: this repository's runs restarted at 1 when it moved, and
           # Android only installs a higher version code over the edge app already on a phone
           # (the old repository's edge builds went up to 11).
           build=$(( ${{ github.run_number }} + 100 ))
           echo "BUILD=$build" >> "$GITHUB_ENV"
-          version="$(bun scripts/edge-release.ts version "$build")"
+          version="$(bun scripts/edge-release.ts version)"
           echo "VERSION=$version" >> "$GITHUB_ENV"
           echo "TAG=v$version" >> "$GITHUB_ENV"
           echo "Edge build $version"

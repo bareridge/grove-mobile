@@ -5,27 +5,39 @@ import { join } from "node:path";
 import { EDGE_TAG, edgeVersion, KEEP, toPrune, type ReleaseRow } from "../scripts/edge-release";
 
 describe("edge version", () => {
-  test("the patch after the newest stable tag, numbered by the run", () => {
-    expect(edgeVersion(["v0.2.0", "v0.4.0", "v0.3.0", "v0.2.2"], 12)).toBe("0.4.1-edge.12");
+  test("the patch after the newest stable tag, starting at edge.1", () => {
+    expect(edgeVersion(["v0.2.0", "v0.4.0", "v0.3.0", "v0.2.2"])).toBe("0.4.1-edge.1");
+  });
+
+  test("counts on from the highest edge tag of the same base", () => {
+    expect(edgeVersion(["v0.4.0", "v0.4.1-edge.2", "v0.4.1-edge.10", "v0.4.1-edge.9"])).toBe("0.4.1-edge.11");
+  });
+
+  test("the counter starts again when the stable base moves", () => {
+    expect(edgeVersion(["v0.6.2", "v0.6.3-edge.128"])).toBe("0.6.3-edge.129");
+    expect(edgeVersion(["v0.6.2", "v0.6.3", "v0.6.3-edge.128", "v0.6.4-edge.2"])).toBe("0.6.4-edge.3");
+    expect(edgeVersion(["v0.6.2", "v0.6.3", "v0.6.3-edge.128"])).toBe("0.6.4-edge.1");
   });
 
   test("compares numbers, not text, and skips tags that aren't stable releases", () => {
-    expect(edgeVersion(["v0.9.0", "v0.10.0", "v0.10.1-edge.3", "v1.0.0-rc.1", "other", ""], 4)).toBe("0.10.1-edge.4");
+    expect(edgeVersion(["v0.9.0", "v0.10.0", "v0.10.1-edge.3", "v1.0.0-rc.1", "other", ""])).toBe("0.10.1-edge.4");
   });
 
   test("no stable tag yet starts at 0.0.1", () => {
-    expect(edgeVersion([], 1)).toBe("0.0.1-edge.1");
+    expect(edgeVersion([])).toBe("0.0.1-edge.1");
   });
 
   test("its tag is an edge tag, and the stable release workflow ignores it", () => {
-    expect(EDGE_TAG.test(`v${edgeVersion(["v0.4.0"], 7)}`)).toBe(true);
+    expect(EDGE_TAG.test(`v${edgeVersion(["v0.4.0"])}`)).toBe(true);
     const stable = readFileSync(join(import.meta.dir, "..", ".github", "workflows", "android-release.yml"), "utf8");
     expect(stable).toContain('tags: ["v*", "!v*-*"]');
   });
 
-  test("refuses a run number that isn't one", () => {
-    expect(() => edgeVersion(["v0.4.0"], NaN)).toThrow();
-    expect(() => edgeVersion(["v0.4.0"], 0)).toThrow();
+  test("the workflow keeps the version code on the run number, apart from the edge counter", () => {
+    const wf = readFileSync(join(import.meta.dir, "..", ".github", "workflows", "edge-release.yml"), "utf8");
+    expect(wf).toContain("build=$(( ${{ github.run_number }} + 100 ))");
+    expect(wf).toContain("GM_VERSION_CODE: ${{ env.BUILD }}");
+    expect(wf).toContain("bun scripts/edge-release.ts version)");
   });
 });
 
