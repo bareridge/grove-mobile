@@ -61,6 +61,8 @@ data class NotifyUi(
     val method: String = PushMethod.FCM,
     /** Firebase is built into this app, so it can be chosen. */
     val firebaseBuilt: Boolean = true,
+    /** The bridge lists a `unifiedpush` delivery in `notify.get`. Stable bridges leave it off unless asked, so the choice is drawn only where it is true (see [showMethodChoice]). */
+    val bridgeOffersUnified: Boolean = false,
     /** The UnifiedPush distributors installed on this phone (ntfy, Sunup, ...), and the one in use. */
     val distributors: List<Distributor> = emptyList(),
     val distributor: String? = null,
@@ -72,6 +74,12 @@ data class NotifyUi(
     /** The last thing that went wrong, or a short confirmation, in words for a person. */
     val message: String? = null,
 )
+
+/**
+ * Whether the Firebase / UnifiedPush choice is drawn: Firebase is built in, and the bridge has said it offers UnifiedPush
+ * (not while loading or offline), or UnifiedPush is already this bridge's way, so it can always be switched back to Firebase.
+ */
+fun showMethodChoice(ui: NotifyUi): Boolean = ui.firebaseBuilt && (ui.method == PushMethod.UNIFIED || (!ui.loading && ui.bridgeOffersUnified))
 
 /**
  * Notifications on one bridge: turn them on (`notify.get`, then `notify.subscribe` with the Firebase
@@ -110,7 +118,7 @@ class NotifyController(
             store.setEnabled(bridgeId, sub != null)
             store.setSubId(bridgeId, sub?.id)
             val can = canPush(src, info)
-            update { copy(loading = false, supported = true, method = method(), firebaseBuilt = tokens.supported, bridgeCanPush = can, subscription = sub, distributors = shown.first, distributor = shown.second, message = null) }
+            update { copy(loading = false, supported = true, method = method(), firebaseBuilt = tokens.supported, bridgeCanPush = can, bridgeOffersUnified = info?.unifiedPush == true, subscription = sub, distributors = shown.first, distributor = shown.second, message = null) }
         } catch (e: BridgeError) {
             update { copy(loading = false, message = e.message, method = method(), firebaseBuilt = tokens.supported, distributors = shown.first, distributor = shown.second) }
         }

@@ -150,8 +150,8 @@ fun NotifyCard(controller: NotifyController, online: Boolean, groves: List<Grove
     Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Panel)) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("Notifications", fontWeight = FontWeight.SemiBold)
-            // Firebase or UnifiedPush, where the build has both. Without Firebase compiled in, UnifiedPush is the only way and there is no choice to draw.
-            if (ui.firebaseBuilt) MethodRow(ui.method, !ui.busy && !ui.loading) { scope.launch { controller.chooseMethod(it) } }
+            // Firebase or UnifiedPush, where the build has both and the bridge offers UnifiedPush (or it is already the way). Without Firebase compiled in, UnifiedPush is the only way and there is no choice to draw.
+            if (showMethodChoice(ui)) MethodRow(ui.method, !ui.busy && !ui.loading) { scope.launch { controller.chooseMethod(it) } }
             if (ui.method == PushMethod.UNIFIED) DistributorRows(ui, controller)
             when {
                 !ui.supported -> {
@@ -195,7 +195,7 @@ fun NotifyCard(controller: NotifyController, online: Boolean, groves: List<Grove
 
 /** Why a bridge can't push the way chosen, and what fixes it. */
 fun bridgeCannotPush(method: String): String =
-    if (method == PushMethod.UNIFIED) "This bridge doesn't offer UnifiedPush yet. It needs a newer grove (see the README)."
+    if (method == PushMethod.UNIFIED) "This bridge doesn't offer UnifiedPush. It needs a grove with UnifiedPush turned on (GM_UNIFIEDPUSH=on on a stable one; see the README)."
     else "This bridge can't push to the app yet. It needs the push relay or GM_FCM_KEY_FILE (see the README)."
 
 @Composable
