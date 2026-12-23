@@ -24,9 +24,10 @@ private val VAULT_NAME = Regex("^[A-Za-z_][A-Za-z0-9_]{0,63}$")
 fun validVaultName(name: String) = VAULT_NAME.matches(name)
 
 /** What a phone signs to unseal for one request, byte for byte what the bridge checks (`vaultText`). [key] and [value] are the sealed bytes. */
-fun vaultText(r: PendingSecret, key: ByteArray?, value: ByteArray?, recipient: String): String =
-    listOf(VAULT_VERSION, r.id, r.op, r.name, r.nonce, r.expires.toString(), r.fingerprint,
-        key?.let { hex(sha256(it)) }.orEmpty(), value?.let { hex(sha256(it)) }.orEmpty(), recipient).joinToString("\n")
+fun vaultText(r: PendingSecret, key: ByteArray?, value: ByteArray?, recipient: String, version: String = VAULT_VERSION, recipient2: String = ""): String =
+    listOf(version, r.id, r.op, r.name, r.nonce, r.expires.toString(), r.fingerprint,
+        key?.let { hex(sha256(it)) }.orEmpty(), value?.let { hex(sha256(it)) }.orEmpty(), recipient)
+        .plus(if (recipient2.isEmpty()) emptyList() else listOf("recipient2", recipient2)).joinToString("\n")
 
 /**
  * The vault key this phone holds for one bridge. The key is a few dozen characters of text; it is kept
@@ -94,6 +95,7 @@ class VaultController(
     private val devices: SecretStore,
     private val now: () -> Long = System::currentTimeMillis,
     private val newRecipient: () -> Pair<ByteArray, ByteArray> = ::newX25519,
+    private val newKem: () -> KemPair = { newKem768() },
 ) {
     private val state = MutableStateFlow(VaultUi(supported = signer.supported && keys.supported, unsupportedWhy = signer.why.ifEmpty { keys.why }, hasKey = keys.has()))
     val ui: StateFlow<VaultUi> = state
@@ -111,9 +113,11 @@ class VaultController(
         if (state.value.setup) throw BridgeError("The vault is already set up. Restore its key from your backup instead.")
         val r = open("setup", "")
         val (sk, pk) = newRecipient()
-        val res = unseal(r, null, null, pk)
+        // A bridge that offered a second key gets ours back, so the new key returns as a hybrid box; one that didn't is asked as ever.
+        val kem = if (r.vaultKey2.isNotEmpty()) newKem() else null
+        val res = unseal(r, null, null, pk, recipient2 = kem?.publicRaw)
         val sealed = try { Base64.getDecoder().decode(res.key) } catch (e: IllegalArgumentException) { ByteArray(0) }
-        val key = openVault(sealed, sk, pk, r.id, r.nonce)
+        val key = openAnswer(res, sealed, sk, pk, kem, r)
         sk.fill(0)
         if (key == null) {
             update { copy(setup = true) }
@@ -200,7 +204,9 @@ class VaultController(
         if (r.lapsed(now())) throw BridgeError("That request has lapsed.")
         val target = rawRequesterKey(r.recipient)?.takeIf { r.enrollCode != null } ?: throw BridgeError("This request has no usable key to seal to: nothing was sent.")
         requireKey(fromStatus = false)
-        withKey { key, ok -> unseal(r, key, null, target, ok, sealTo = target) }
+        // A browser that offered an ML-KEM key (`recipient2`) gets the hybrid box; a malformed one is refused, never quietly downgraded.
+        val target2 = if (r.recipient2.isEmpty()) null else rawKemKey(r.recipient2) ?: throw BridgeError("This request has no usable key to seal to: nothing was sent.")
+        withKey { key, ok -> unseal(r, key, null, target, ok, sealTo = target, recipient2 = target2) }
     }
 
     /** Asks the vault which names it holds (one approval). */
@@ -235,10 +241,11 @@ class VaultController(
             requireKey()
             val r = open("reveal", name)
             val (sk, pk) = newRecipient()
+            val kem = if (r.vaultKey2.isNotEmpty()) newKem() else null
             try {
-                val res = withKey { key, ok -> unseal(r, key, null, pk, ok) }
+                val res = withKey { key, ok -> unseal(r, key, null, pk, ok, recipient2 = kem?.publicRaw) }
                 val sealed = try { Base64.getDecoder().decode(res.value) } catch (e: IllegalArgumentException) { ByteArray(0) }
-                val plain = openVault(sealed, sk, pk, r.id, r.nonce) ?: throw BridgeError("The value couldn't be opened on this phone.")
+                val plain = openAnswer(res, sealed, sk, pk, kem, r) ?: throw BridgeError("The value couldn't be opened on this phone.")
                 value = String(plain, Charsets.UTF_8)
                 plain.fill(0)
             } finally {
@@ -335,16 +342,22 @@ class VaultController(
      * unseal for it. A setup carries no key, only the one-time [recipient] the new key comes back sealed to.
      * Returns the result, or throws [BridgeError] with the bridge's own fixed words.
      */
-    private suspend fun unseal(r: PendingSecret, key: ByteArray?, value: ByteArray?, recipient: ByteArray?, approved: OneSignature? = null, input: Pair<PendingSecret, ByteArray>? = null, sealTo: ByteArray? = null): Msg.VaultResult {
+    private suspend fun unseal(r: PendingSecret, key: ByteArray?, value: ByteArray?, recipient: ByteArray?, approved: OneSignature? = null, input: Pair<PendingSecret, ByteArray>? = null, sealTo: ByteArray? = null, recipient2: ByteArray? = null): Msg.VaultResult {
         if (r.lapsed(now())) throw BridgeError("That request has lapsed.")
         val device = devices.deviceId(bridgeId) ?: throw BridgeError("Pair this phone first: Settings → Secrets.")
         // An enroll seals to the browser's own key (`sealTo`), not the bridge's `vaultKey`.
         val vaultKey = sealTo ?: rawRequesterKey(r.vaultKey) ?: throw BridgeError("This request has no usable key to seal to.")
         val enc = Base64.getEncoder()
-        val sealedKey = key?.let { sealVault(it, vaultKey, r.id, r.nonce) }
-        val sealedValue = value?.let { sealVault(it, vaultKey, r.id, r.nonce) }
+        // Hybrid (`grove-vault-v2`) only where the request offered a second key: the bridge's `vaultKey2`, or for an enroll the browser's `recipient2`.
+        val offered2 = if (sealTo != null) r.recipient2 else r.vaultKey2
+        val vaultKey2 = if (offered2.isEmpty()) null else rawKemKey(offered2) ?: throw BridgeError("This request's post-quantum key isn't usable: nothing was sent.")
+        val sealVal: (ByteArray) -> ByteArray = { v -> if (vaultKey2 != null) sealVaultV2(v, vaultKey, vaultKey2, r.id, r.nonce) else sealVault(v, vaultKey, r.id, r.nonce) }
+        // A second key of the right length can still be invalid: that is a refusal with nothing sent, not a crash.
+        val sealedKey = try { key?.let(sealVal) } catch (e: Exception) { throw BridgeError("This phone couldn't seal the key: nothing was sent.") }
+        val sealedValue = try { value?.let(sealVal) } catch (e: Exception) { throw BridgeError("This phone couldn't seal the value: nothing was sent.") }
         val recipientText = recipient?.let { enc.encodeToString(it) }.orEmpty()
-        val vaultPart = vaultText(r, sealedKey, sealedValue, recipientText)
+        val recipient2Text = if (recipient != null) recipient2?.let { enc.encodeToString(it) }.orEmpty() else ""
+        val vaultPart = vaultText(r, sealedKey, sealedValue, recipientText, if (vaultKey2 != null) VAULT_VERSION_V2 else VAULT_VERSION, recipient2Text)
         // With an input request the one signature covers both texts, each built as it is alone.
         val text = input?.let { (ir, ct) -> togetherText(vaultPart, inputText(ir, ct)) } ?: vaultPart
         val signature = try { (approved ?: signer.approveVault()).sign(text) } catch (e: SignerError) { throw BridgeError(e.message ?: "Not approved.") }
@@ -352,12 +365,21 @@ class VaultController(
         sealedKey?.let { f.put("key", enc.encodeToString(it)) }
         sealedValue?.let { f.put("value", enc.encodeToString(it)) }
         if (recipient != null) f.put("recipient", recipientText)
-        input?.let { (ir, ct) -> f.put("input", JSONObject().put("request", ir.id).put("ciphertext", enc.encodeToString(ct))) }
+        if (recipient2Text.isNotEmpty()) f.put("recipient2", recipient2Text)
+        // `seal` also picks the v2 signed text, so it goes with every request that offered a second key, even one that seals nothing (a setup).
+        if (vaultKey2 != null) f.put("seal", VAULT_VERSION_V2)
+        input?.let { (ir, ct) -> f.put("input", JSONObject().put("request", ir.id).put("ciphertext", enc.encodeToString(ct)).also { if (ir.pubkey2.isNotEmpty()) it.put("seal", INPUT_VERSION_V2) }) }
         // A second or two on a Pi, and the bridge stops the vault itself after 30 s: wait a little longer than that.
         val res = link.ask("vault.unseal", f, 45_000) as? Msg.VaultResult ?: throw BridgeError("The bridge answered something unexpected.")
         if (!res.ok) throw BridgeError(res.error.ifEmpty { "The vault didn't do that." })
         return res
     }
+
+    /** Opens what the bridge sealed to this phone's one-time keys: the hybrid box when its answer says `seal`, else the X25519 one. */
+    private fun openAnswer(res: Msg.VaultResult, sealed: ByteArray, sk: ByteArray, pk: ByteArray, kem: KemPair?, r: PendingSecret): ByteArray? =
+        if (res.seal == VAULT_VERSION_V2 && kem != null) openHybrid(VAULT_VERSION_V2, sealed, sk, pk, kem.privateKey, kem.publicRaw, r.id, r.nonce)
+        else if (res.seal.isEmpty()) openVault(sealed, sk, pk, r.id, r.nonce)
+        else null
 
     private suspend fun guarded(block: suspend () -> Boolean): Boolean {
         update { copy(busy = true, message = null) }

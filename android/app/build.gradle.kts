@@ -129,6 +129,8 @@ dependencies {
     implementation("androidx.camera:camera-lifecycle:1.4.0")
     implementation("androidx.camera:camera-view:1.4.0")
     implementation("com.google.zxing:core:3.5.3")
+    // ML-KEM-768 (FIPS 203) for grove-input-v2 / grove-vault-v2: a vetted library, no hand-rolled crypto. Lightweight API only, no provider.
+    implementation("org.bouncycastle:bcprov-jdk18on:1.80")
     // Firebase Cloud Messaging: wakes the app with a data message, no foreground service.
     implementation(platform("com.google.firebase:firebase-bom:33.7.0"))
     implementation("com.google.firebase:firebase-messaging")
