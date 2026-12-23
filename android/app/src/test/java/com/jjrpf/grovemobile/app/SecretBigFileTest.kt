@@ -193,7 +193,7 @@ class SecretBigFileTest {
 
     // ---- sealing, byte for byte ----
 
-    @Test fun `grove's shared vector: the same ciphertext, the same signed text, a signature that verifies`() {
+    @Test fun `grove's shared vector gives the same ciphertext, the same signed text, a signature that verifies`() {
         val v = vector()
         val dec = Base64.getDecoder()
         val file = dec.decode(v.getString("fileBase64"))
@@ -290,7 +290,7 @@ class SecretBigFileTest {
         assertEquals(1, bridge.sent.size)
     }
 
-    @Test fun `files alone: a file up to 64 KiB goes as a file, one byte more is refused`() = runBlocking {
+    @Test fun `files alone, a file up to 64 KiB goes as a file, one byte more is refused`() = runBlocking {
         val c = controller(true, null)
         val r = fileRequest()
         c.onPending(listOf(r))
