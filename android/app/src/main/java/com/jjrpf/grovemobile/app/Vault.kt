@@ -352,8 +352,9 @@ class VaultController(
         val offered2 = if (sealTo != null) r.recipient2 else r.vaultKey2
         val vaultKey2 = if (offered2.isEmpty()) null else rawKemKey(offered2) ?: throw BridgeError("This request's post-quantum key isn't usable: nothing was sent.")
         val sealVal: (ByteArray) -> ByteArray = { v -> if (vaultKey2 != null) sealVaultV2(v, vaultKey, vaultKey2, r.id, r.nonce) else sealVault(v, vaultKey, r.id, r.nonce) }
-        val sealedKey = key?.let(sealVal)
-        val sealedValue = value?.let(sealVal)
+        // A second key of the right length can still be invalid: that is a refusal with nothing sent, not a crash.
+        val sealedKey = try { key?.let(sealVal) } catch (e: Exception) { throw BridgeError("This phone couldn't seal the key: nothing was sent.") }
+        val sealedValue = try { value?.let(sealVal) } catch (e: Exception) { throw BridgeError("This phone couldn't seal the value: nothing was sent.") }
         val recipientText = recipient?.let { enc.encodeToString(it) }.orEmpty()
         val recipient2Text = if (recipient != null) recipient2?.let { enc.encodeToString(it) }.orEmpty() else ""
         val vaultPart = vaultText(r, sealedKey, sealedValue, recipientText, if (vaultKey2 != null) VAULT_VERSION_V2 else VAULT_VERSION, recipient2Text)
@@ -365,7 +366,8 @@ class VaultController(
         sealedValue?.let { f.put("value", enc.encodeToString(it)) }
         if (recipient != null) f.put("recipient", recipientText)
         if (recipient2Text.isNotEmpty()) f.put("recipient2", recipient2Text)
-        if (vaultKey2 != null && (sealedKey != null || sealedValue != null)) f.put("seal", VAULT_VERSION_V2)
+        // `seal` also picks the v2 signed text, so it goes with every request that offered a second key, even one that seals nothing (a setup).
+        if (vaultKey2 != null) f.put("seal", VAULT_VERSION_V2)
         input?.let { (ir, ct) -> f.put("input", JSONObject().put("request", ir.id).put("ciphertext", enc.encodeToString(ct)).also { if (ir.pubkey2.isNotEmpty()) it.put("seal", INPUT_VERSION_V2) }) }
         // A second or two on a Pi, and the bridge stops the vault itself after 30 s: wait a little longer than that.
         val res = link.ask("vault.unseal", f, 45_000) as? Msg.VaultResult ?: throw BridgeError("The bridge answered something unexpected.")
