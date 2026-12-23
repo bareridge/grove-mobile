@@ -68,9 +68,11 @@ data class UploadJob(
     val id: String = "",
     /** The person cancelled; the bridge hasn't confirmed it yet. */
     val cancelRequested: Boolean = false,
+    /** Where the bridge put the file, once it is done; kept until the message that uses it is sent. */
+    val path: String = "",
 ) {
     fun toJson(): JSONObject = JSONObject().put("key", key).put("bridge", bridge).put("pane", pane).put("uri", uri).put("name", name)
-        .put("preview", preview).put("size", size).put("sha256", sha256).put("id", id).put("cancel", cancelRequested)
+        .put("preview", preview).put("size", size).put("sha256", sha256).put("id", id).put("cancel", cancelRequested).put("path", path)
 
     companion object {
         fun fromJson(o: JSONObject): UploadJob? {
@@ -78,7 +80,7 @@ data class UploadJob(
             val bridge = o.optString("bridge")
             if (key.isEmpty() || bridge.isEmpty()) return null
             return UploadJob(key, bridge, o.optString("pane"), o.optString("uri"), o.optString("name"), o.optString("preview"), o.optLong("size"),
-                o.optString("sha256"), o.optString("id"), o.optBoolean("cancel", false))
+                o.optString("sha256"), o.optString("id"), o.optBoolean("cancel", false), o.optString("path"))
         }
     }
 }
@@ -201,10 +203,12 @@ class BigUploadApi(private val base: String, private val http: OkHttpClient) {
 }
 
 enum class UploadPhase {
-    Hashing, Starting, Sending, Finishing, Waiting, Paused, AskMobile, Cancelling, CancelPending, Interrupted, Done, Failed, Cancelled;
+    Hashing, Starting, Sending, Finishing, Waiting, Paused, AskMobile, Cancelling, CancelPending, Interrupted, Unreadable, Done, Failed, Cancelled;
 
     /** Work is going on, so the foreground service has to run. */
     val active: Boolean get() = when (this) { Hashing, Starting, Sending, Finishing, Waiting, Cancelling -> true; else -> false }
+    /** The person has to wait for it before sending the message that uses it; the other phases are held up, and don't stop a message. */
+    val blocksSend: Boolean get() = when (this) { Hashing, Starting, Sending, Finishing -> true; else -> false }
     /** Nothing more will happen to it. */
     val ended: Boolean get() = this == Done || this == Failed || this == Cancelled
 }
@@ -227,10 +231,28 @@ data class UploadView(
     val needsFile: Boolean = false,
 )
 
-/** One big upload, from hashing the file to the bridge's `finish`. [run] works until it is done, paused, stopped by a refusal or cancelled. */
+/**
+ * One big upload. **Every change to it goes through the seven commands below**, each taken under one lock, and at most one
+ * [run] works on it at a time (the way the bridge's own upload has one place for every change): nothing else starts, stops
+ * or reads the file's state, so two overlapping taps, a reconnect and a re-picked file can't make two runs share one stream.
+ *
+ * What each command does, by phase (`-`: nothing, it doesn't apply there):
+ *
+ * | phase                        | start | resume              | pause    | cancel         | allowMobile | repick        | bridgeBack |
+ * |------------------------------|-------|---------------------|----------|----------------|-------------|---------------|------------|
+ * | a run is going (not ending)  | -     | after a pause: again | stops it | stops it, then asks the bridge | flag only | - | - |
+ * | Paused, Interrupted, Failed  | runs  | runs (if it has the file) | -  | asks the bridge | -          | runs, checked | -          |
+ * | AskMobile                    | runs  | -                   | -        | asks the bridge | runs        | runs, checked | -          |
+ * | Unreadable                   | runs  | -                   | -        | asks the bridge | -          | runs, checked | -          |
+ * | CancelPending                | runs  | runs (asks again)   | -        | asks again     | -           | -             | asks again |
+ * | Done, Cancelled              | -     | -                   | -        | -              | -           | -             | -          |
+ *
+ * "Checked": the file is read again and compared with the hash taken when it was picked; a different file is refused, is
+ * never sent, and the upload stays "Unreadable" (pick it again) until the right one comes.
+ */
 class BigUpload(
     initial: UploadJob,
-    @Volatile var source: UploadSource?,
+    file: UploadSource?,
     private val api: BigUploadApi,
     private val store: UploadStore,
     private val net: NetworkGate,
@@ -241,16 +263,28 @@ class BigUpload(
     private val onChange: (UploadView) -> Unit,
 ) {
     private enum class Stop { None, Pause, Cancel }
-    private enum class Kind { Pause, Cancel, Mobile, Fail, Restart }
-    private class Halt(val kind: Kind, val text: String = "") : RuntimeException(text)
+    private enum class Kind { Pause, Cancel, Mobile, Fail, Unreadable, Restart }
+    private class Halt(val kind: Kind, val text: String = "", val rehash: Boolean = false) : RuntimeException(text)
+
+    private val lock = Any()
+    // Guarded by [lock]: whether a run exists, and a resume that came while a pause was being carried out.
+    private var running = false
+    private var again = false
 
     @Volatile var job: UploadJob = initial
         private set
     /** The person allowed this upload on mobile data. */
     @Volatile var mobileOk = false
+        private set
     @Volatile private var stop = Stop.None
     @Volatile var phase = UploadPhase.Interrupted
         private set
+    /** The picked file; null when it can't be read now (after a kill, or after the wrong one was refused). */
+    @Volatile private var file: UploadSource? = file
+    /** The file must be read again and compared with the hash before anything more is sent. Stays set until that has happened. */
+    @Volatile private var recheck = false
+    /** The comparison must find the same file (a re-picked one): a different file is refused rather than sent from the start. */
+    @Volatile private var sameOnly = false
     private var sent = 0L
     private var rate = 0L
     private var note = ""
@@ -264,13 +298,109 @@ class BigUpload(
     private var sampleAt = 0L
     private var sampleBytes = 0L
 
-    fun view() = UploadView(job.key, job.bridge, job.pane, job.name, job.preview, phase, sent, job.size, rate, note, error, path, source == null)
+    fun view() = UploadView(job.key, job.bridge, job.pane, job.name, job.preview, phase, sent, job.size, rate, note, error, path, file == null)
 
     /** Shows the upload as just begun, before its first step runs. */
     fun queued() { sent = 0; set(UploadPhase.Hashing) }
 
-    /** Shows the upload as it stands without doing anything (a job read back after a kill). */
-    fun interrupted() { sent = 0; set(UploadPhase.Interrupted) }
+    /** Shows an upload read back from the store after a kill: stopped, or done (its path kept until the message is sent). */
+    fun restored() {
+        synchronized(lock) {
+            recheck = true
+            if (job.path.isNotEmpty()) { path = job.path; sent = job.size; set(UploadPhase.Done) } else { sent = 0; set(UploadPhase.Interrupted) }
+        }
+    }
+
+    // ---- the commands -------------------------------------------------------------------------------------------
+
+    /** Begins a new upload. */
+    fun start() { synchronized(lock) { launchLocked() } }
+
+    /** Carries on a paused, interrupted or failed upload, or asks again for a cancel that wasn't confirmed. */
+    fun resume() {
+        synchronized(lock) {
+            if (running) { if (stop == Stop.Pause) again = true; return }
+            when (phase) {
+                UploadPhase.Paused, UploadPhase.Interrupted, UploadPhase.Failed, UploadPhase.CancelPending -> if (file != null || job.cancelRequested) launchLocked()
+                else -> {}
+            }
+        }
+    }
+
+    /** Pause: the bridge keeps what it has. A finish under way, or a cancel, isn't interrupted. */
+    fun pause() {
+        synchronized(lock) {
+            if (!running || stop != Stop.None || phase == UploadPhase.Finishing || phase == UploadPhase.Cancelling) return
+            stop = Stop.Pause
+            api.abort()
+        }
+    }
+
+    /** Cancel: stops what is under way and asks the bridge to remove the bytes. It shows as cancelled only when the bridge says so. */
+    fun cancel() {
+        synchronized(lock) {
+            if (phase == UploadPhase.Done || phase == UploadPhase.Cancelled || (running && stop == Stop.Cancel)) return
+            job = job.copy(cancelRequested = true)
+            save()
+            if (running) {
+                stop = Stop.Cancel
+                again = false
+                val id = job.id
+                if (phase == UploadPhase.Finishing && id.isNotEmpty()) {
+                    // The bridge stops a finish between hashing and placing the file; ask it now, the finish call answers either way.
+                    scope.launch(io) { try { api.delete(id) } catch (e: IOException) { /* the cancel flow asks again */ } }
+                } else api.abort()
+            } else launchLocked()
+        }
+    }
+
+    /** The person allows this upload on mobile data. */
+    fun allowMobile() {
+        synchronized(lock) {
+            mobileOk = true
+            if (!running && phase == UploadPhase.AskMobile) launchLocked()
+        }
+    }
+
+    /** The file was picked again (after a kill, or after the wrong one): it will be checked against the hash before a byte goes out. */
+    fun repick(src: UploadSource) {
+        synchronized(lock) {
+            if (running || job.cancelRequested || phase == UploadPhase.Done || phase == UploadPhase.Cancelled) return
+            file = src
+            recheck = true
+            sameOnly = true
+            launchLocked()
+        }
+    }
+
+    /** The bridge is reachable again: a cancel it never confirmed is asked once more. */
+    fun bridgeBack() {
+        synchronized(lock) { if (!running && phase == UploadPhase.CancelPending) launchLocked() }
+    }
+
+    /** Starts the one run. [lock] is held. */
+    private fun launchLocked() {
+        if (running) return
+        running = true
+        again = false
+        stop = if (job.cancelRequested) Stop.Cancel else Stop.None
+        scope.launch { drive() }
+    }
+
+    private suspend fun drive() {
+        try {
+            run()
+        } finally {
+            synchronized(lock) {
+                running = false
+                val go = (again && phase == UploadPhase.Paused) || (phase == UploadPhase.AskMobile && mobileOk)
+                again = false
+                if (go) launchLocked()
+            }
+        }
+    }
+
+    // ---- the run ------------------------------------------------------------------------------------------------
 
     private fun push(force: Boolean) {
         val now = clock()
@@ -281,25 +411,6 @@ class BigUpload(
 
     private fun set(p: UploadPhase) { phase = p; push(true) }
     private fun save() = store.save(job)
-
-    /** Pause: the bridge keeps what it has. A finish under way is not interrupted. */
-    fun pause() {
-        if (phase == UploadPhase.Finishing || stop == Stop.Cancel) return
-        stop = Stop.Pause
-        api.abort()
-    }
-
-    /** Cancel: stops what is under way and asks the bridge to remove the bytes. It is cancelled only when the bridge says so. */
-    fun cancel() {
-        stop = Stop.Cancel
-        job = job.copy(cancelRequested = true)
-        save()
-        val id = job.id
-        if (phase == UploadPhase.Finishing && id.isNotEmpty()) {
-            // The bridge stops a finish between hashing and placing the file; ask it now, the finish call answers either way.
-            scope.launch(io) { try { api.delete(id) } catch (e: IOException) { /* the cancel flow asks again */ } }
-        } else api.abort()
-    }
 
     private fun gate(finishing: Boolean = false) {
         when (stop) {
@@ -342,20 +453,17 @@ class BigUpload(
         }
     }
 
-    /** Carries on from where it is: [verify] checks the file is the one that was picked (after a kill); [same] refuses another file outright. */
-    suspend fun run(verify: Boolean = false, same: Boolean = false) {
-        stop = if (job.cancelRequested) Stop.Cancel else Stop.None
+    /** Works until the upload is done, paused, refused, cancelled or needs the person. Only [drive] calls it. */
+    private suspend fun run() {
         error = ""
         try {
             try {
                 if (stop == Stop.Cancel) throw Halt(Kind.Cancel)
-                if (source == null) throw Halt(Kind.Fail, "That file can't be read any more. Pick it again to carry on.")
+                if (file == null) throw Halt(Kind.Unreadable, "That file can't be read any more. Pick it again to carry on.")
                 var restarts = 0
-                var check = verify
                 while (true) {
                     try {
-                        prepare(check, same)
-                        check = false
+                        prepare()
                         begin()
                         var again = 0
                         while (true) {
@@ -367,7 +475,8 @@ class BigUpload(
                         if (h.kind != Kind.Restart || ++restarts > 3) throw h
                         note = h.text
                         dropStream()
-                        job = job.copy(id = "")
+                        // A file that changed under the upload has to be read again: the old hash is of bytes that are gone.
+                        job = job.copy(id = "", sha256 = if (h.rehash) "" else job.sha256)
                         save()
                     }
                 }
@@ -376,17 +485,18 @@ class BigUpload(
                     Kind.Pause -> { rate = 0; set(UploadPhase.Paused) }
                     Kind.Mobile -> { rate = 0; set(UploadPhase.AskMobile) }
                     Kind.Cancel -> cancelFlow()
+                    Kind.Unreadable -> lose(h.text)
                     Kind.Fail, Kind.Restart -> fail(h.text)
                 }
             }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: SourceUnreadable) {
-            fail(if (job.id.isEmpty()) "Couldn't read that file." else "Couldn't read that file. Pick it again to carry on.")
+            lose("Couldn't read that file. Pick it again to carry on.")
         } catch (e: SecurityException) {
-            fail("Couldn't read that file. Pick it again to carry on.")
+            lose("Couldn't read that file. Pick it again to carry on.")
         } catch (e: IOException) {
-            fail("Couldn't read that file.")
+            lose("Couldn't read that file. Pick it again to carry on.")
         } catch (e: Exception) {
             fail(e.message ?: "The upload failed.")
         } finally {
@@ -421,9 +531,10 @@ class BigUpload(
         return hex(md.digest()) to n
     }
 
-    private suspend fun prepare(verify: Boolean, same: Boolean) {
-        if (job.sha256.isNotEmpty() && !verify) return
-        val src = source ?: throw Halt(Kind.Fail, "That file can't be read any more. Pick it again to carry on.")
+    /** Makes sure the file's hash is known, and (after a kill or a re-pick) that it is still the file that was picked. */
+    private suspend fun prepare() {
+        if (job.sha256.isNotEmpty() && !recheck) return
+        val src = file ?: throw Halt(Kind.Unreadable, "That file can't be read any more. Pick it again to carry on.")
         sent = 0
         set(UploadPhase.Hashing)
         val (sha, bytes) = withContext(io) { hashOf(src) }
@@ -432,13 +543,19 @@ class BigUpload(
             job = job.copy(sha256 = sha, size = bytes)
             save()
         } else if (sha != job.sha256 || bytes != job.size) {
-            if (same) throw Halt(Kind.Fail, "That isn't the same file.")
+            if (sameOnly) {
+                // The wrong file: forget it, so nothing of it is ever sent, and keep requiring the check.
+                synchronized(lock) { file = null; recheck = true }
+                throw Halt(Kind.Unreadable, "That isn't the same file.")
+            }
             note = "The file changed since it was picked, so it is being sent again from the start."
             val old = job.id
             if (old.isNotEmpty()) withContext(io) { try { api.delete(old) } catch (e: IOException) { /* the bridge removes it in a day */ } }
             job = job.copy(sha256 = sha, size = bytes, id = "")
             save()
         }
+        recheck = false
+        sameOnly = false
     }
 
     private fun applyState(r: Reply) {
@@ -470,8 +587,9 @@ class BigUpload(
         val s = stream
         if (s != null && streamAt == at) return s
         dropStream()
-        val src = source ?: throw SourceUnreadable("That file can't be read any more.")
-        val n = src.open(at)
+        val src = file ?: throw SourceUnreadable("That file can't be read any more.")
+        // A file that can't be opened is not a dropped connection: it must not be waited out and retried.
+        val n = try { src.open(at) } catch (e: IOException) { throw SourceUnreadable(e.message) }
         stream = n
         streamAt = at
         return n
@@ -551,13 +669,16 @@ class BigUpload(
                 if (p.isEmpty()) throw Halt(Kind.Fail, "The bridge didn't say where it saved the file.")
                 if (stop == Stop.Cancel) note = "It was already in place when you cancelled, so the file was kept."
                 path = p
-                store.remove(job.key)
+                // The path is kept (in the store too) until the message that uses it is sent: a kill in between doesn't lose it.
+                job = job.copy(path = p)
+                save()
                 set(UploadPhase.Done)
                 return true
             }
             stop == Stop.Cancel -> throw Halt(Kind.Cancel)
             r.status == 409 -> { applyState(r); return false }
-            r.status == 422 -> throw Halt(Kind.Restart, "The file changed while it was being sent, so it is being sent again from the start.")
+            // The bytes sent are not the bytes that were hashed: the file changed while it was being sent. Read it again.
+            r.status == 422 -> throw Halt(Kind.Restart, "The file changed while it was being sent, so it is being sent again from the start.", rehash = true)
             r.status == 404 -> throw Halt(Kind.Restart, "The bridge no longer had that upload, so it is being sent again from the start.")
             else -> throw Halt(Kind.Fail, r.error)
         }
@@ -569,6 +690,15 @@ class BigUpload(
         // With an upload on the bridge the person can try again or cancel it; without one there is nothing to keep.
         if (job.id.isEmpty()) store.remove(job.key) else save()
         set(UploadPhase.Failed)
+    }
+
+    /** The file can't be (or isn't) read: its own state, not a connection problem. Nothing more is sent until it is picked again and checked. */
+    private fun lose(why: String) {
+        synchronized(lock) { file = null; recheck = true }
+        error = why
+        rate = 0
+        if (job.id.isEmpty()) store.remove(job.key) else save()
+        set(UploadPhase.Unreadable)
     }
 
     /** Asks the bridge to remove the bytes, and says "cancelled" only once it has. */
@@ -593,7 +723,7 @@ class BigUpload(
     }
 }
 
-/** The uploads of this app: they outlive the chat that started them, and are what the foreground service keeps alive. */
+/** The uploads of this app: they outlive the chat that started them, and are what the foreground service keeps alive. Every change to one goes through its [BigUpload] commands. */
 class UploadManager(
     private val store: UploadStore,
     private val scope: CoroutineScope,
@@ -608,8 +738,6 @@ class UploadManager(
 ) {
     private val apis = HashMap<String, BigUploadApi>()
     private val ups = LinkedHashMap<String, BigUpload>()
-    private val runs = HashMap<String, kotlinx.coroutines.Job>()
-    private val verify = HashSet<String>()
     private val flow = kotlinx.coroutines.flow.MutableStateFlow<Map<String, UploadView>>(emptyMap())
     private var active = false
 
@@ -623,26 +751,19 @@ class UploadManager(
         if (now != was) onActive(now)
     }
 
-    /** A bridge's calls. Uploads of an earlier run of the app that belong to it come back, as [UploadPhase.Interrupted]. */
+    private fun make(job: UploadJob, source: UploadSource?, api: BigUploadApi) = BigUpload(job, source, api, store, net, scope, io, clock, nap, ::changed)
+
+    private fun up(key: String): BigUpload? = synchronized(this) { ups[key] }
+
+    /** A bridge's calls. Uploads of an earlier run of the app that belong to it come back: stopped (with a Resume), or done (with their path). */
     fun register(bridge: String, api: BigUploadApi) {
         val mine = synchronized(this) { apis[bridge] = api; store.all().filter { it.bridge == bridge && !ups.containsKey(it.key) } }
         for (job in mine) {
-            val u = make(job, sources(job), api)
-            synchronized(this) { ups[job.key] = u; verify.add(job.key) }
-            u.interrupted()
+            val u = make(job, if (job.path.isEmpty()) sources(job) else null, api)
+            synchronized(this) { ups[job.key] = u }
+            u.restored()
             // A cancel that was never confirmed is asked again now.
-            if (job.cancelRequested) launch(job.key, false)
-        }
-    }
-
-    private fun make(job: UploadJob, source: UploadSource?, api: BigUploadApi) = BigUpload(job, source, api, store, net, scope, io, clock, nap, ::changed)
-
-    private fun launch(key: String, same: Boolean) {
-        synchronized(this) {
-            val u = ups[key] ?: return
-            if (runs[key]?.isActive == true) return
-            val check = verify.remove(key)
-            runs[key] = scope.launch { u.run(check, same) }
+            if (job.cancelRequested) u.resume()
         }
     }
 
@@ -650,11 +771,11 @@ class UploadManager(
     fun add(job: UploadJob, source: UploadSource, mobileOk: Boolean = false) {
         val api = synchronized(this) { apis[job.bridge] } ?: return
         val u = make(job, source, api)
-        u.mobileOk = mobileOk
+        if (mobileOk) u.allowMobile()
         synchronized(this) { ups[job.key] = u }
         store.save(job)
         u.queued()
-        launch(job.key, false)
+        u.start()
     }
 
     fun get(key: String): UploadView? = flow.value[key]
@@ -662,37 +783,21 @@ class UploadManager(
     /** The uploads of one chat that are still of interest (not cancelled). */
     fun forPane(bridge: String, pane: String): List<UploadView> = flow.value.values.filter { it.bridge == bridge && it.pane == pane && it.phase != UploadPhase.Cancelled }
 
-    fun pause(key: String) { synchronized(this) { ups[key] }?.pause() }
+    fun pause(key: String) { up(key)?.pause() }
+    fun pauseAll() { synchronized(this) { ups.values.toList() }.forEach { it.pause() } }
+    fun resume(key: String) { up(key)?.resume() }
+    fun allowMobile(key: String) { up(key)?.allowMobile() }
+    fun repick(key: String, source: UploadSource) { up(key)?.repick(source) }
+    fun cancel(key: String) { up(key)?.cancel() }
 
-    fun pauseAll() { synchronized(this) { ups.values.toList() }.forEach { if (it.phase.active) it.pause() } }
+    /** [bridge] is connected again: cancels it never confirmed are asked once more. */
+    fun bridgeBack(bridge: String) { synchronized(this) { ups.values.filter { it.job.bridge == bridge } }.forEach { it.bridgeBack() } }
 
-    /** Carries on a paused, interrupted or failed upload. */
-    fun resume(key: String) { launch(key, false) }
-
-    /** The person allows the upload on mobile data, and it goes on. */
-    fun allowMobile(key: String) { synchronized(this) { ups[key] }?.mobileOk = true; launch(key, false) }
-
-    /** The file was picked again after a kill: it must be the same one. */
-    fun repick(key: String, source: UploadSource) {
-        val u = synchronized(this) { ups[key] } ?: return
-        u.source = source
-        synchronized(this) { verify.remove(key) }
-        scope.launch { u.run(verify = true, same = true) }
-    }
-
-    /** Cancels; the upload shows as cancelled only when the bridge has said so. */
-    fun cancel(key: String) {
-        val u = synchronized(this) { ups[key] } ?: return
-        val running = synchronized(this) { runs[key]?.isActive == true }
-        u.cancel()
-        if (!running) launch(key, false)
-    }
-
-    /** Takes a finished, failed-without-a-trace or cancelled upload off the list. */
+    /** Takes a finished, failed-without-a-trace or cancelled upload off the list (and out of the store). */
     fun forget(key: String) {
         val v = flow.value[key] ?: return
         if (!v.phase.ended) return
-        synchronized(this) { ups.remove(key); runs.remove(key); verify.remove(key) }
+        synchronized(this) { ups.remove(key) }
         if (v.phase != UploadPhase.Failed) store.remove(key)
         flow.update { it - key }
     }
@@ -720,6 +825,7 @@ object UploadText {
         UploadPhase.Cancelling -> "Cancelling… waiting for the bridge to confirm"
         UploadPhase.CancelPending -> "Not cancelled yet: the bridge can't be reached. It asks again when it is back."
         UploadPhase.Interrupted -> "Stopped when the app closed. Resume?"
+        UploadPhase.Unreadable -> v.error.ifEmpty { "That file can't be read any more." }
         UploadPhase.Done -> "Sent"
         UploadPhase.Failed -> v.error.ifEmpty { "Failed" }
         UploadPhase.Cancelled -> "Cancelled"

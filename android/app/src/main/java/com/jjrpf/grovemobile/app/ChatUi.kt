@@ -332,13 +332,14 @@ private fun UploadCard(a: Attachment, v: UploadView, onPause: () -> Unit, onResu
             Text(v.name, color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.bodyMedium, maxLines = 1, modifier = Modifier.weight(1f))
             if (v.phase != UploadPhase.Cancelling) TextButton(onCancel, Modifier.heightIn(min = 48.dp)) { Text(if (v.phase == UploadPhase.Done) "Remove" else "Cancel", color = Quiet) }
         }
-        if (v.phase == UploadPhase.Sending || v.phase == UploadPhase.Hashing || v.phase == UploadPhase.Paused || v.phase == UploadPhase.Waiting || v.phase == UploadPhase.AskMobile || v.phase == UploadPhase.Interrupted)
+        if (v.phase == UploadPhase.Sending || v.phase == UploadPhase.Hashing || v.phase == UploadPhase.Paused || v.phase == UploadPhase.Unreadable || v.phase == UploadPhase.Waiting || v.phase == UploadPhase.AskMobile || v.phase == UploadPhase.Interrupted)
             LinearProgressIndicator(progress = { UploadText.percent(v) / 100f }, Modifier.fillMaxWidth(), color = Accent)
         else if (v.phase == UploadPhase.Starting || v.phase == UploadPhase.Finishing || v.phase == UploadPhase.Cancelling) LinearProgressIndicator(Modifier.fillMaxWidth(), color = Accent)
         Text(UploadText.line(v), color = if (bad) Bad else Quiet, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             when (v.phase) {
                 UploadPhase.Hashing, UploadPhase.Starting, UploadPhase.Sending, UploadPhase.Waiting -> TextButton(onPause, Modifier.heightIn(min = 48.dp)) { Text("Pause", color = Accent) }
+                UploadPhase.Unreadable -> TextButton(onPick, Modifier.heightIn(min = 48.dp)) { Text("Pick the file again", color = Accent) }
                 UploadPhase.AskMobile -> TextButton(onMobile, Modifier.heightIn(min = 48.dp)) { Text("Send on mobile data", color = Accent) }
                 UploadPhase.Paused, UploadPhase.Interrupted, UploadPhase.Failed, UploadPhase.CancelPending ->
                     if (v.needsFile && v.phase != UploadPhase.CancelPending) TextButton(onPick, Modifier.heightIn(min = 48.dp)) { Text("Pick the file again", color = Accent) }

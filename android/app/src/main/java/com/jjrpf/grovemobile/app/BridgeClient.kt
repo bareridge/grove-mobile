@@ -146,6 +146,7 @@ class BridgeClient(val bridge: Bridge, private val http: OkHttpClient, private v
                         webSocket.send(noticesWatch(sub))
                         webSocket.send("""{"t":"secrets.watch"}""") // a bridge without the secrets extension answers "unknown message", which is ignored
                         chat.connected()
+                        uploads?.bridgeBack(bridge.id) // a cancel the bridge never confirmed is asked again
                     }
 
                     override fun onMessage(webSocket: WebSocket, text: String) {

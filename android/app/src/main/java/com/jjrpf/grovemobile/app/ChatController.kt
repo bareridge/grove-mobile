@@ -18,12 +18,13 @@ import java.net.URLEncoder
 
 /** A photo or file on its way to the bridge's machine, where the agent can read it. */
 data class Attachment(val id: Int, val name: String, val state: State, val path: String = "", val error: String = "", val preview: String = "", val upload: UploadView? = null) {
-    enum class State { Uploading, Done, Failed }
+    /** [Held]: a big upload that is waiting for the person (paused, asking about mobile data, to be picked again) or for the bridge: it doesn't stop a message from being sent. */
+    enum class State { Uploading, Done, Failed, Held }
 
     /** This attachment as a big upload's [v] has it now: the upload's own phase says how it is going. */
     fun viewed(v: UploadView) = copy(
         upload = v, path = v.path, error = v.error,
-        state = when (v.phase) { UploadPhase.Done -> State.Done; UploadPhase.Failed -> State.Failed; else -> State.Uploading },
+        state = when { v.phase == UploadPhase.Done -> State.Done; v.phase == UploadPhase.Failed -> State.Failed; v.phase.blocksSend -> State.Uploading; else -> State.Held },
     )
 }
 
@@ -182,10 +183,10 @@ class ChatController(
             noticeFlow.value = ""
             outbox.add(pane, text, ChatSend.clears(text, agent), info?.workspace.orEmpty())
         } else if (!deliver(ChatSend.message(ChatSend.ID_PREFIX + nextId++, pane, text, agent))) return false
-        // What was sent is forgotten; a big upload that didn't make it is let go (cancelled on the bridge) rather than left behind.
+        // What was sent is forgotten. A big upload that isn't done stays in the list for the next message: it is not cancelled by sending.
         val sentOut = attachFlow.value
-        attachFlow.value = emptyList()
-        sentOut.forEach { a -> a.upload?.let { if (a.state == Attachment.State.Done) uploads?.forget(it.key) else uploads?.cancel(it.key) } }
+        attachFlow.value = sentOut.filter { it.upload != null && it.state != Attachment.State.Done }
+        sentOut.forEach { a -> a.upload?.let { if (a.state == Attachment.State.Done) uploads?.forget(it.key) } }
         return true
     }
 
