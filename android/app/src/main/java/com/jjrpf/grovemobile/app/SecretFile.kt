@@ -168,18 +168,18 @@ internal fun readPickedFile(context: Context, uri: Uri, limit: Int = 0): FileRea
 internal fun ChooseFileButton(onRead: (FileRead) -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, limit: Int = 0) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
-    var reading by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    val reading = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) {
-            reading = true
+            reading.value = true
             scope.launch {
                 val res = withContext(Dispatchers.IO) { readPickedFile(context, uri, limit) }
-                reading = false
+                reading.value = false
                 onRead(res)
             }
         }
     }
-    PillButton(if (reading) "Reading…" else "Choose file", { pick.launch(arrayOf("*/*")) }, modifier, enabled = enabled && !reading)
+    PillButton(if (reading.value) "Reading…" else "Choose file", { pick.launch(arrayOf("*/*")) }, modifier, enabled = enabled && !reading.value)
 }
 
 /** A file being sealed and sent: what is happening, how far, and a Cancel while that still stops it. Shared by the secret card and the vault's add form. */
