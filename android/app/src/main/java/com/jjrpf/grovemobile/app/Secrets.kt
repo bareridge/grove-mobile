@@ -48,8 +48,12 @@ data class PendingSecret(
     val pubkey2: String = "",
     val vaultKey2: String = "",
     val recipient2: String = "",
+    /** `input` only: `file` when the asker wants a file (a hint, never a requirement: text may still be sent). */
+    val want: String = "",
 ) {
     val isInput get() = kind == "input"
+    /** The asker wants a file, so the card leads with the file picker and typing comes second. */
+    val wantsFile get() = isInput && want == "file"
     val isVault get() = kind == "vault"
     /** A desktop browser asks to keep a copy of the vault's key behind one of its passkeys. */
     val isEnroll get() = isVault && op == "enroll"
@@ -92,7 +96,7 @@ fun parsePendingSecret(o: JSONObject): PendingSecret? {
     if (o.isNull("expires")) return null
     return PendingSecret(id, o.s("ref"), o.s("reason"), o.s("nonce"), o.optLong("expires", 0L), o.s("machine"), o.s("worktree"), o.s("agent"), o.s("command"),
         o.s("kind").ifEmpty { "read" }, o.s("name"), o.s("label"), o.s("pubkey"), o.s("fingerprint"), o.s("op"), o.s("vaultKey"), o.s("what"), o.s("detail"), o.s("recipient"),
-        pubkey2 = o.s("pubkey2"), vaultKey2 = o.s("vaultKey2"), recipient2 = o.s("recipient2"))
+        pubkey2 = o.s("pubkey2"), vaultKey2 = o.s("vaultKey2"), recipient2 = o.s("recipient2"), want = o.s("want"))
 }
 
 /**

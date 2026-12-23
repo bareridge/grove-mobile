@@ -166,15 +166,24 @@ private fun SecretCard(controller: SecretsController, r: PendingSecret, ui: Secr
                 if (chosen != null) {
                     PickedFileRow(chosen) { chosen.wipe(); file = null; typed = "" }
                 } else {
-                    SecureField(typed, { typed = it }, shown)
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    val onFile: (FileRead) -> Unit = { res ->
+                        when (res) {
+                            is FileRead.Ok -> { file = res.file; typed = res.file.text; fileProblem = null }
+                            is FileRead.Refused -> fileProblem = res.why
+                        }
+                    }
+                    if (r.wantsFile) {
+                        // The asker wants a file: the picker leads, and typing is the second choice.
+                        ChooseFileButton(onFile, Modifier.fillMaxWidth(), enabled = !ui.busy, limit = ui.fileLimit, label = "Choose a file", primary = true)
+                        Text("Or type it instead", color = Quiet, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp))
+                        SecureField(typed, { typed = it }, shown)
                         LinkButton(if (shown) "Hide" else "Show") { shown = !shown }
-                        ChooseFileButton({ res ->
-                            when (res) {
-                                is FileRead.Ok -> { file = res.file; typed = res.file.text; fileProblem = null }
-                                is FileRead.Refused -> fileProblem = res.why
-                            }
-                        }, enabled = !ui.busy, limit = ui.fileLimit)
+                    } else {
+                        SecureField(typed, { typed = it }, shown)
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            LinkButton(if (shown) "Hide" else "Show") { shown = !shown }
+                            ChooseFileButton(onFile, enabled = !ui.busy, limit = ui.fileLimit)
+                        }
                     }
                 }
                 fileProblem?.let { Text(it, color = Bad, style = MaterialTheme.typography.bodySmall) }

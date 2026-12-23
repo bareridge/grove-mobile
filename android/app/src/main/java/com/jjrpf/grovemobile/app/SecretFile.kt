@@ -165,7 +165,7 @@ internal fun readPickedFile(context: Context, uri: Uri, limit: Int = 0): FileRea
  * alive (the button says "Reading…" meanwhile); [limit] is [FileLimits.of] for the bridge being sent to.
  */
 @Composable
-internal fun ChooseFileButton(onRead: (FileRead) -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, limit: Int = 0) {
+internal fun ChooseFileButton(onRead: (FileRead) -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, limit: Int = 0, label: String = "Choose file", primary: Boolean = false) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val reading = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
@@ -179,7 +179,7 @@ internal fun ChooseFileButton(onRead: (FileRead) -> Unit, modifier: Modifier = M
             }
         }
     }
-    PillButton(if (reading.value) "Reading…" else "Choose file", { pick.launch(arrayOf("*/*")) }, modifier, enabled = enabled && !reading.value)
+    PillButton(if (reading.value) "Reading…" else label, { pick.launch(arrayOf("*/*")) }, modifier, primary = primary, enabled = enabled && !reading.value)
 }
 
 /** A file being sealed and sent: what is happening, how far, and a Cancel while that still stops it. Shared by the secret card and the vault's add form. */

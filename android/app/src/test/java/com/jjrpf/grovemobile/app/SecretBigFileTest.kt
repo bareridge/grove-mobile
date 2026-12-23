@@ -369,4 +369,24 @@ class SecretBigFileTest {
         assertTrue(bridge.sent.isEmpty())
         assertNotNull(c.ui.value.message)
     }
+
+    // ---- what the asker wants ----
+
+    @Test fun `an asker that wants a file is read as one, and it stays a hint`() = runBlocking {
+        val m = JSONObject("""{"t":"secrets.pending","requests":[
+            {"id":"$ASKER_ID","kind":"input","want":"file","name":"APP_KEY","pubkey":"$ASKER_PUB","fingerprint":"$ASKER_PRINT","nonce":"$ASKER_NONCE","expires":2000000},
+            {"id":"b","kind":"input","name":"TOKEN","nonce":"n","expires":5},
+            {"id":"c","kind":"read","want":"file","ref":"op://x/y","nonce":"n","expires":5}]}""")
+        val (wants, plain, read) = parsePendingSecrets(m)
+        assertTrue(wants.wantsFile)
+        assertFalse(plain.wantsFile)
+        // `want` means something only for a typed-input request.
+        assertFalse(read.wantsFile)
+        // A hint, never a requirement: text still goes through, as a text value.
+        val c = controller(true, 5_242_880)
+        assertTrue(c.provide(wants, "typed instead"))
+        val sent = bridge.sent.single().second
+        assertFalse(sent.has("kind"))
+        assertEquals("typed instead", String(openFile(Base64.getDecoder().decode(sent.getString("ciphertext"))), Charsets.UTF_8))
+    }
 }

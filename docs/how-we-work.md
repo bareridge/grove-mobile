@@ -289,7 +289,8 @@ Typing into an agent mid-turn interrupts it, so a prompt written while a pane's 
 - **A picked file is bytes, and bounded twice.** The picker's own size is checked before reading, and the read stops one byte past the limit, so a lying picker can't make the phone hold more. The read is off the main thread, the bytes are wiped when the file is sent, removed or denied, and nothing logs, saves or copies them (`PickedSecretFile.toString` still hides them).
 - **The signed text names the file.** A file adds `file` and its name to what is signed (the input text, and the vault text between the recipient and a second recipient key), so a relay can't turn text into a file or rename one. grove's shared vector (`secret-file.json`) is copied into the Android tests and checked: the same ciphertext, the same signed text, a signature that verifies. `test/protocol.test.ts` fails when a copy differs from the pinned bridge's.
 - **Sealing never blocks the screen.** A file is sealed in 64 KiB pieces on a background dispatcher, with a progress bar; the pieces are what let Cancel take effect between them. Cancel stops it until the ciphertext is handed to the connection: after that the call finishes, so the answer is never lost and the card never says "cancelled" for something the bridge already has. The biometric prompt has its own cancel.
-- **Not yet:** leading with the picker when an asker wants a file (`want: "file"`), and showing a stored file back (the vault's `reveal` of one).
+- **An asker that wants a file gets the picker first.** `want: "file"` on a typed-input request puts **Choose a file** above the field, which stays as the second choice: the bridge calls it a hint, so text is still accepted.
+- **Not yet:** showing a stored file back (the vault's `reveal` of one): its own change, below.
 
 ## Keep it generic
 
