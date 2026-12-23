@@ -1,0 +1,16 @@
+{
+  "name": "grove-push-relay",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Stateless Cloudflare Worker that turns a Grove Bridge's wake-up into an FCM push.",
+  "type": "module",
+  "license": "Apache-2.0",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "limit": "bun scripts/token-limit.ts"
+  },
+  "devDependencies": {
+    "wrangler": "4.20.0"
+  }
+}

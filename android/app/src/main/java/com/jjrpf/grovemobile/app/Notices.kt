@@ -101,8 +101,11 @@ data class NoticePrefs(
 /** This device's subscription on a bridge. The bridge never sends the target back. */
 data class Subscription(val id: String, val delivery: String, val label: String, val prefs: NoticePrefs)
 
-/** What `notify.get` (and the other `notify.*` answers) tell a client. [fcmProject] is null when the bridge can't deliver by Firebase. */
-data class NotifyInfo(val kinds: List<String>, val fcmProject: String?, val subscription: Subscription?)
+/**
+ * What `notify.get` (and the other `notify.*` answers) tell a client. [fcmProject] is null when the bridge can't deliver by Firebase;
+ * [unifiedPush] is true when it lists a `unifiedpush` delivery (a bridge from before that doesn't, and the app then doesn't offer it).
+ */
+data class NotifyInfo(val kinds: List<String>, val fcmProject: String?, val subscription: Subscription?, val unifiedPush: Boolean = false)
 
 private fun JSONObject.s(k: String): String = if (isNull(k)) "" else optString(k, "")
 private fun JSONObject.sOrNull(k: String): String? = if (isNull(k)) null else optString(k, "").ifEmpty { null }
@@ -123,7 +126,8 @@ fun parseNotifyInfo(m: JSONObject): NotifyInfo? {
     if (!m.has("deliveries") && !m.has("subscription")) return null
     val kinds = m.optJSONArray("kinds")?.let { a -> (0 until a.length()).map { a.optString(it) } } ?: NOTICE_KINDS
     val fcm = m.optJSONObject("deliveries")?.optJSONObject("fcm")
-    return NotifyInfo(kinds, fcm?.let { it.s("project").ifEmpty { "firebase" } }, parseSubscription(m.optJSONObject("subscription")))
+    val unified = m.optJSONObject("deliveries")?.has("unifiedpush") == true
+    return NotifyInfo(kinds, fcm?.let { it.s("project").ifEmpty { "firebase" } }, parseSubscription(m.optJSONObject("subscription")), unified)
 }
 
 // ---- what is shown ----------------------------------------------------------------------
@@ -309,6 +313,12 @@ data class PushData(val count: Int, val tag: String, val open: String?, val kind
     val pane: String? get() = open?.substringAfter("pane=", "")?.substringBefore('&')?.ifEmpty { null }
 
     companion object {
+        /** A UnifiedPush message is the same data as a JSON body (what the bridge POSTs to the endpoint). Anything unreadable is still a wake-up. */
+        fun parseBody(body: ByteArray): PushData {
+            val o = try { JSONObject(String(body, Charsets.UTF_8)) } catch (_: Exception) { return PushData(1, "", null) }
+            return parse(listOf("count", "tag", "open", "kind", "priority").mapNotNull { k -> if (o.isNull(k)) null else k to o.opt(k).toString() }.toMap())
+        }
+
         fun parse(data: Map<String, String>) = PushData(data["count"]?.toIntOrNull()?.coerceAtLeast(1) ?: 1, data["tag"].orEmpty(), data["open"]?.takeIf { it.startsWith("/") }, data["kind"].orEmpty(), data["priority"].orEmpty())
     }
 }

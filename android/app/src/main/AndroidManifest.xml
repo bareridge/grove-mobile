@@ -65,6 +65,15 @@
             </intent-filter>
         </service>
 
+        <!-- A UnifiedPush distributor's events (GH-72): the endpoint it made, a wake-up, a registration it ended. -->
+        <service
+            android:name=".app.GroveUnifiedPushService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="org.unifiedpush.android.connector.PUSH_EVENT" />
+            </intent-filter>
+        </service>
+
         <!-- The home-screen widget (#76): agents needing you, working and done, per machine. Shown only if the person adds it. -->
         <receiver
             android:name=".app.OngoingWidget"

@@ -238,6 +238,6 @@ fun notifyStatus(ui: NotifyUi?, haveBridge: Boolean): String = when {
     ui == null || ui.loading -> "Checking…"
     !ui.supported -> "Not available in this build"
     ui.subscription != null -> "On with the app closed"
-    !ui.bridgeCanPush -> "This bridge can't push to the app yet"
+    !ui.bridgeCanPush -> if (ui.method == PushMethod.UNIFIED) "This bridge doesn't offer UnifiedPush yet" else "This bridge can't push to the app yet"
     else -> "Off with the app closed"
 }

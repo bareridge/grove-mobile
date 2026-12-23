@@ -90,7 +90,7 @@ sealed class Msg {
     /** `vault.requested`: the request a phone opened (null when the bridge's one didn't hold what is needed to answer it). */
     data class VaultRequested(val id: Int?, val request: PendingSecret?) : Msg()
     /** `vault.result`: how an unseal ended. A plain value never comes here; a `setup` brings the new key and a `reveal` the [value], each sealed to the phone's one-time key. */
-    data class VaultResult(val id: Int?, val request: String, val op: String, val ok: Boolean, val name: String, val names: List<String>, val key: String, val error: String, val provided: Boolean = false, val value: String = "") : Msg()
+    data class VaultResult(val id: Int?, val request: String, val op: String, val ok: Boolean, val name: String, val names: List<String>, val key: String, val error: String, val provided: Boolean = false, val value: String = "", val seal: String = "") : Msg()
     /** `bridge`: which extensions it runs; null from a bridge that doesn't say. */
     data class BridgeInfo(val extensions: List<String>?) : Msg()
 }
@@ -159,7 +159,7 @@ fun parseMessage(text: String): Msg? {
         "vault.status" -> Msg.VaultStatus(callId(m), m.bool("installed"), m.bool("setup"), m.bool("together"), m.bool("reveal"))
         "vault.requested" -> Msg.VaultRequested(callId(m), m.obj("request")?.let(::parsePendingSecret))
         "vault.result" -> Msg.VaultResult(callId(m), m.str("request"), m.str("op"), m.bool("ok"), m.str("name"),
-            m.optJSONArray("names")?.let { a -> (0 until a.length()).map { a.optString(it) }.filter { it.isNotEmpty() } } ?: emptyList(), m.str("key"), m.str("error"), m.bool("provided"), m.str("value"))
+            m.optJSONArray("names")?.let { a -> (0 until a.length()).map { a.optString(it) }.filter { it.isNotEmpty() } } ?: emptyList(), m.str("key"), m.str("error"), m.bool("provided"), m.str("value"), m.str("seal"))
         "bridge" -> Msg.BridgeInfo(m.obj("bridge")?.optJSONArray("extensions")?.let { a -> (0 until a.length()).map { a.optString(it) } })
         "version" -> m.str("version").takeIf { it.isNotEmpty() }?.let { Msg.Version(it) }
         else -> null

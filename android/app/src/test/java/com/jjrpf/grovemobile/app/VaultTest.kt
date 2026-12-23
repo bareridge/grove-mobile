@@ -42,6 +42,11 @@ private class FakeVaultBridge : Link {
     var wrongKey = false
     var clock = 1_000_000L
     var tamperFingerprint = false
+    /** Offer the hybrid seal: each request gets a second (ML-KEM) key, as a bridge with grove-vault-v2 does. */
+    var hybrid = false
+    /** What the second key is made of, to play a bridge that offers one that is the wrong length or not a key. */
+    var kemOffer: ((KemPair) -> String)? = null
+    val kems = HashMap<String, KemPair>()
     var counter = 0
     val requests = HashMap<String, Triple<PendingSecret, ByteArray, ByteArray>>()
 
@@ -49,7 +54,12 @@ private class FakeVaultBridge : Link {
         val (sk, pk) = newX25519()
         val id = "req-${++counter}"
         val fp = if (tamperFingerprint) "0000-0000-0000-0000" else inputFingerprint(pk)
-        val r = PendingSecret(id, "", "", "nonce-$id", clock + 300_000, "build-box", "", "", "", "vault", name, "", "", fp, op, b64e.encodeToString(pk))
+        var r = PendingSecret(id, "", "", "nonce-$id", clock + 300_000, "build-box", "", "", "", "vault", name, "", "", fp, op, b64e.encodeToString(pk))
+        if (hybrid) {
+            val kem = newKem768()
+            kems[id] = kem
+            r = r.copy(vaultKey2 = kemOffer?.invoke(kem) ?: b64e.encodeToString(kem.publicRaw))
+        }
         requests[id] = Triple(r, sk, pk)
         return r
     }
@@ -59,7 +69,12 @@ private class FakeVaultBridge : Link {
         val (sk, pk) = newX25519()
         val id = "req-${++counter}"
         val (_, bridgeKey) = newX25519()
-        val r = PendingSecret(id, "", "", "nonce-$id", clock + 300_000, "build-box", "", "", "", "vault", "", "", "", inputFingerprint(bridgeKey), "enroll", b64e.encodeToString(bridgeKey), detail = detail, recipient = b64e.encodeToString(pk))
+        var r = PendingSecret(id, "", "", "nonce-$id", clock + 300_000, "build-box", "", "", "", "vault", "", "", "", inputFingerprint(bridgeKey), "enroll", b64e.encodeToString(bridgeKey), detail = detail, recipient = b64e.encodeToString(pk))
+        if (hybrid) {
+            val kem = newKem768()
+            kems[id] = kem
+            r = r.copy(recipient2 = kemOffer?.invoke(kem) ?: b64e.encodeToString(kem.publicRaw))
+        }
         requests[id] = Triple(r, sk, pk)
         return r to pk
     }
@@ -86,32 +101,46 @@ private class FakeVaultBridge : Link {
         val key = if (f.has("key")) b64d.decode(f.getString("key")) else null
         val value = if (f.has("value")) b64d.decode(f.getString("value")) else null
         val recipient = f.optString("recipient", "")
+        val recipient2 = f.optString("recipient2", "")
+        // As the bridge: `seal` picks the v2 text and boxes, and only a request that offered a second key may name it.
+        val v2 = f.has("seal")
+        if (v2 && (f.getString("seal") != VAULT_VERSION_V2 || (if (r.op == "enroll") r.recipient2 else r.vaultKey2).isEmpty())) throw BridgeError("That request didn't offer that seal.")
+        if (recipient2.isNotEmpty() && recipient.isEmpty()) throw BridgeError("recipient2 is given with a recipient.")
+        if (r.op == "enroll" && (recipient != r.recipient || recipient2 != r.recipient2)) throw BridgeError("The recipient isn't the key this request was made for.")
         // The signature text is what the bridge would rebuild from the request itself.
-        val expected = vaultText(r, key, value, recipient)
+        val expected = vaultText(r, key, value, recipient, if (v2) VAULT_VERSION_V2 else VAULT_VERSION, recipient2)
         lastSigned = expected
+        lastFields = f
         if (!signatureOk) throw BridgeError("The signature doesn't match this request.")
-        openedKey = key?.let { openVault(it, sk, pk, r.id, r.nonce)?.toString(Charsets.UTF_8) }
-        openedValue = value?.let { openVault(it, sk, pk, r.id, r.nonce)?.toString(Charsets.UTF_8) }
+        val kem = kems[r.id]
+        fun open(box: ByteArray) = (if (v2) openHybrid(VAULT_VERSION_V2, box, sk, pk, kem!!.privateKey, kem.publicRaw, r.id, r.nonce) else openVault(box, sk, pk, r.id, r.nonce))?.toString(Charsets.UTF_8)
+        openedKey = key?.let { open(it) }
+        openedValue = value?.let { open(it) }
         if (key != null && openedKey == null) throw BridgeError("The key couldn't be opened.")
         if (r.op == "reveal" && (key == null || recipient.isEmpty())) throw BridgeError("A reveal takes key, recipient.")
         val input = f.optJSONObject("input")
         if (input != null && !together) throw BridgeError("unknown field input")
         if (input != null) provided = input
+        // What goes back to the phone's one-time keys is hybrid only when the phone gave `recipient2` (and says `seal` so).
+        fun toPhone(plain: ByteArray): Pair<String, String> =
+            if (recipient2.isNotEmpty()) b64e.encodeToString(sealVaultV2(plain, b64d.decode(recipient), b64d.decode(recipient2), r.id, r.nonce)) to VAULT_VERSION_V2
+            else b64e.encodeToString(sealVault(plain, b64d.decode(recipient), r.id, r.nonce)) to ""
         if (wrongKey) return Msg.VaultResult(3, r.id, r.op, false, "", emptyList(), "", "The vault wouldn't unseal with that key.")
         return when (r.op) {
-            "setup" -> Msg.VaultResult(3, r.id, r.op, true, "", emptyList(), b64e.encodeToString(sealVault(FAKE_UNSEAL_KEY.toByteArray(), b64d.decode(recipient), r.id, r.nonce)), "")
+            "setup" -> toPhone(FAKE_UNSEAL_KEY.toByteArray()).let { (box, seal) -> Msg.VaultResult(3, r.id, r.op, true, "", emptyList(), box, "", seal = seal) }
             "list" -> Msg.VaultResult(3, r.id, r.op, true, "", names.toList(), "", "")
             "reveal" -> {
                 val v = values[r.name] ?: return Msg.VaultResult(3, r.id, r.op, false, "", emptyList(), "", "The vault has no secret called ${r.name}.")
-                Msg.VaultResult(3, r.id, r.op, true, r.name, emptyList(), "", "", value = b64e.encodeToString(sealVault(v.toByteArray(), b64d.decode(recipient), r.id, r.nonce)))
+                toPhone(v.toByteArray()).let { (box, seal) -> Msg.VaultResult(3, r.id, r.op, true, r.name, emptyList(), "", "", value = box, seal = seal) }
             }
-            "store" -> { names.add(r.name); values[r.name] = value?.let { openVault(it, sk, pk, r.id, r.nonce)?.toString(Charsets.UTF_8) }.orEmpty(); Msg.VaultResult(3, r.id, r.op, true, r.name, emptyList(), "", "", provided = input != null && !noProvided) }
+            "store" -> { names.add(r.name); values[r.name] = openedValue.orEmpty(); Msg.VaultResult(3, r.id, r.op, true, r.name, emptyList(), "", "", provided = input != null && !noProvided) }
             "forget" -> { names.remove(r.name); Msg.VaultResult(3, r.id, r.op, true, r.name, emptyList(), "", "") }
             else -> Msg.VaultResult(3, r.id, r.op, true, r.name, emptyList(), "", "")
         }
     }
 
     var lastSigned: String = ""
+    var lastFields: JSONObject? = null
 }
 
 private class VaultFakeSigner : SecretSigner {
@@ -919,5 +948,140 @@ class VaultTest {
         assertEquals(ClipWipe.Retry, clipWipe(null, "Grove vault value"))
         assertEquals(ClipWipe.Drop, clipWipe("Something else", "Grove vault value"))
         assertTrue(VAULT_CLIP_RETRY_SECONDS < VAULT_CLIP_GIVE_UP_SECONDS)
+    }
+
+    // ---- the hybrid seal (grove-vault-v2, grove-input-v2): offered by the request, answered in kind ----
+
+    private fun unsealSent() = bridge.sent.filter { it.first == "vault.unseal" }
+
+    @Test fun `hybrid setup hands the bridge a second key, signs the v2 text, and opens the hybrid key it gets back`() = runBlocking {
+        bridge.hybrid = true
+        bridge.setup = false
+        val v = ready()
+        v.setUp()
+        assertEquals(FAKE_UNSEAL_KEY, v.ui.value.backup)
+        assertEquals(FAKE_UNSEAL_KEY, holder.kept?.toString(Charsets.US_ASCII))
+        val f = unsealSent().single().second
+        // `seal` goes with a setup too, though it seals nothing: the bridge takes the text's version from it.
+        assertEquals(VAULT_VERSION_V2, f.getString("seal"))
+        assertEquals(KEM_PUBLIC_BYTES, b64d.decode(f.getString("recipient2")).size)
+        assertFalse(f.has("key"))
+        assertTrue(signer.signed.single().startsWith("grove-vault-v2\nreq-1\nsetup\n"))
+        assertTrue(signer.signed.single().endsWith("\nrecipient2\n" + f.getString("recipient2")))
+        assertEquals(bridge.lastSigned, signer.signed.single())
+    }
+
+    @Test fun `hybrid reveal seals the unseal key to both keys and opens the hybrid value`() = runBlocking {
+        withKey()
+        bridge.hybrid = true
+        bridge.reveal = true
+        val v = ready()
+        assertEquals("made-up-value-1", v.reveal("API_TOKEN"))
+        val f = unsealSent().single().second
+        assertEquals(VAULT_VERSION_V2, f.getString("seal"))
+        assertTrue(f.has("recipient2"))
+        assertEquals(FAKE_UNSEAL_KEY, bridge.openedKey)
+        assertEquals(bridge.lastSigned, signer.signed.last())
+        assertTrue(signer.signed.last().startsWith("grove-vault-v2\n"))
+    }
+
+    @Test fun `hybrid store and list seal under v2 and carry no recipient`() = runBlocking {
+        withKey()
+        bridge.hybrid = true
+        val v = ready()
+        assertTrue(v.save("NEW_TOKEN", "made-up-value-2"))
+        val f = unsealSent().single().second
+        assertEquals(VAULT_VERSION_V2, f.getString("seal"))
+        assertFalse(f.has("recipient2"))
+        assertEquals("made-up-value-2", bridge.openedValue)
+        assertEquals(FAKE_UNSEAL_KEY, bridge.openedKey)
+        // The value box is long enough to hold the second key's ciphertext.
+        assertTrue(b64d.decode(f.getString("value")).size >= 32 + KEM_CIPHERTEXT_BYTES + 12 + 16)
+        assertEquals(bridge.lastSigned, signer.signed.single())
+    }
+
+    @Test fun `a bridge that doesn't offer a second key is asked as ever, with no seal and no recipient2`() = runBlocking {
+        withKey()
+        bridge.reveal = true
+        val v = ready()
+        assertEquals("made-up-value-1", v.reveal("API_TOKEN"))
+        val f = unsealSent().single().second
+        assertFalse(f.has("seal"))
+        assertFalse(f.has("recipient2"))
+        assertTrue(signer.signed.last().startsWith("grove-vault-v1\n"))
+    }
+
+    @Test fun `hybrid enroll seals to the browser's two keys, repeats its recipient2 and signs it`() = runBlocking {
+        withKey()
+        bridge.hybrid = true
+        val c = secrets(ready())
+        val (r, pk) = bridge.newEnroll()
+        c.onPending(listOf(r))
+        c.approve(r, SecretScope.Worktree)
+        val f = unsealSent().single().second
+        assertEquals(VAULT_VERSION_V2, f.getString("seal"))
+        assertEquals(r.recipient2, f.getString("recipient2"))
+        assertEquals(b64e.encodeToString(pk), f.getString("recipient"))
+        assertEquals(FAKE_UNSEAL_KEY, bridge.openedKey)
+        assertTrue(signer.signed.last().endsWith("\n" + b64e.encodeToString(pk) + "\nrecipient2\n" + r.recipient2))
+        assertEquals(bridge.lastSigned, signer.signed.last())
+        assertEquals("approved", c.ui.value.history.single().outcome)
+    }
+
+    @Test fun `together with a typed value that offered pubkey2 carries the v2 input and signs one together text`() = runBlocking {
+        withKey()
+        bridge.together = true
+        bridge.hybrid = true
+        val c = secrets(ready())
+        val kem = newKem768()
+        val r = input().copy(pubkey2 = b64e.encodeToString(kem.publicRaw))
+        c.onPending(listOf(r))
+        assertTrue(c.provide(r, "s3cret-fake-value", remember = true))
+        assertEquals(0, bridge.sent.count { it.first == "secrets.provide" })
+        val unseal = unsealSent().single().second
+        val input = unseal.getJSONObject("input")
+        assertEquals(INPUT_VERSION_V2, input.getString("seal"))
+        val ct = b64d.decode(input.getString("ciphertext"))
+        assertEquals("s3cret-fake-value", String(openHybrid(INPUT_VERSION_V2, ct, vsk, vpk, kem.privateKey, kem.publicRaw, "in1", "n1")!!, Charsets.UTF_8))
+        val vt = bridge.requests[unseal.getString("request")]!!.first
+        val vaultPart = vaultText(vt, b64d.decode(unseal.getString("key")), b64d.decode(unseal.getString("value")), "", VAULT_VERSION_V2, "")
+        assertEquals(togetherText(vaultPart, inputText(r, ct)), signer.signed.single())
+        assertTrue(signer.signed.single().startsWith("grove-together-v1\ngrove-vault-v2\n"))
+        assertTrue(signer.signed.single().contains("\ngrove-input-v2\nin1\nAPI_TOKEN\n"))
+        assertEquals(VAULT_VERSION_V2, unseal.getString("seal"))
+        assertEquals("s3cret-fake-value", bridge.openedValue)
+    }
+
+    @Test fun `a second key of the wrong length is refused and nothing is sent`() = runBlocking {
+        withKey()
+        bridge.hybrid = true
+        bridge.kemOffer = { "AAAA" }
+        val v = ready()
+        assertFalse(v.save("NEW_TOKEN", "made-up-value-2"))
+        assertTrue(unsealSent().isEmpty())
+        assertTrue(signer.signed.isEmpty())
+        assertNotNull(v.ui.value.message)
+    }
+
+    @Test fun `a second key of the right length that isn't a key is refused, not thrown, and nothing is sent`() = runBlocking {
+        withKey()
+        bridge.hybrid = true
+        bridge.kemOffer = { b64e.encodeToString(ByteArray(KEM_PUBLIC_BYTES) { 0xFF.toByte() }) }
+        val v = ready()
+        assertFalse(v.save("NEW_TOKEN", "made-up-value-2"))
+        assertTrue(unsealSent().isEmpty())
+        assertNotNull(v.ui.value.message)
+    }
+
+    @Test fun `an enroll whose second key is malformed is refused and nothing is sent`() = runBlocking {
+        withKey()
+        bridge.hybrid = true
+        bridge.kemOffer = { "AAAA" }
+        val c = secrets(ready())
+        val (r, _) = bridge.newEnroll()
+        c.onPending(listOf(r))
+        c.approve(r, SecretScope.Worktree)
+        assertTrue(unsealSent().isEmpty())
+        assertTrue(signer.signed.isEmpty())
     }
 }

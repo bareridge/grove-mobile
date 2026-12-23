@@ -11,11 +11,11 @@
     "pair": "bun node_modules/grove-bridge/bridge/mobile/pair.ts",
     "dev": "GM_ALLOW_LOCAL=1 GM_WEB_ROOT=web bun --watch node_modules/grove-bridge/bridge/main.ts",
     "test": "bun test",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p relay",
     "e2e": "bun test/e2e/run.ts"
   },
   "dependencies": {
-    "grove-bridge": "git+https://github.com/bareridge/grove.git#v1.2.3-edge.81"
+    "grove-bridge": "git+https://github.com/bareridge/grove.git#v1.2.3"
   },
   "devDependencies": {
     "@types/bun": "1.2.17",

@@ -211,4 +211,36 @@ class SecretInputTest {
         assertFalse(f.has("ciphertext"))
         assertEquals("denied", c.ui.value.history.single().outcome)
     }
+
+    @Test fun `an asker that offers an ML-KEM key gets the hybrid seal, signed under grove-input-v2`() = runBlocking {
+        val kem = newKem768()
+        val r = inputRequest().copy(pubkey2 = Base64.getEncoder().encodeToString(kem.publicRaw))
+        val c = controller()
+        c.onPending(listOf(r))
+        assertTrue(c.provide(r, "hunter2 ✓"))
+        val (_, f) = bridge.sent.single()
+        assertEquals("grove-input-v2", f.getString("seal"))
+        val sealed = Base64.getDecoder().decode(f.getString("ciphertext"))
+        val plain = openHybrid(INPUT_VERSION_V2, sealed, ASKER_SK, Base64.getDecoder().decode(ASKER_PUB), kem.privateKey, kem.publicRaw, ID, NONCE)
+        assertEquals("hunter2 ✓", String(plain!!, Charsets.UTF_8))
+        assertTrue(signer.signed.single().startsWith("grove-input-v2\n"))
+        assertEquals(inputText(r, sealed), signer.signed.single())
+    }
+
+    @Test fun `a malformed ML-KEM key is refused, never quietly sent as v1`() = runBlocking {
+        val r = inputRequest().copy(pubkey2 = "AAAA")
+        val c = controller()
+        assertFalse(c.provide(r, "v"))
+        assertTrue(bridge.sent.isEmpty())
+        assertTrue(signer.signed.isEmpty())
+    }
+
+    @Test fun `a request without a second key is sent exactly as before`() = runBlocking {
+        val r = inputRequest()
+        val c = controller()
+        assertTrue(c.provide(r, "v"))
+        val (_, f) = bridge.sent.single()
+        assertFalse(f.has("seal"))
+        assertTrue(signer.signed.single().startsWith("grove-input-v1\n"))
+    }
 }

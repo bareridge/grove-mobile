@@ -11,7 +11,7 @@ The bridge's WebSocket and HTTP protocol, the contract any app is built against:
 
 It is three small pieces:
 
-- **grove-bridge** (the Grove Bridge, in [`bareridge/grove`'s bridge](https://github.com/bareridge/grove/tree/v1.2.3-edge.81/bridge), pinned at `v1.2.3-edge.81` in `package.json`): a Bun server on your machine. It talks to herdr's socket API and streams panes with `herdr terminal session observe`.
+- **grove-bridge** (the Grove Bridge, in [`bareridge/grove`'s bridge](https://github.com/bareridge/grove/tree/v1.2.3/bridge), pinned at `v1.2.3` in `package.json`): a Bun server on your machine. It talks to herdr's socket API and streams panes with `herdr terminal session observe`.
 - **android/**: the app, a native Android app (Kotlin, Jetpack Compose). Its download is `grove-mobile-<version>.apk` on Releases.
 - **web/**: the legacy web app (PWA). It is off unless a bridge is told to serve it (`bun run start:web`, or `GM_WEB_ROOT`), and is kept only as a fallback: the Android app's **Add a bridge** dialog can open a bridge as the web app (**Open as web app (legacy)**). It will be removed.
 
@@ -58,7 +58,9 @@ origins in `GM_TRUSTED_ORIGINS` get in ([More than one bridge](#more-than-one-br
 | `GM_GROVES` | unset: one grove, `GM_GROVE` | The groves this bridge serves, as JSON: see [More than one grove](#more-than-one-grove) |
 | `GM_WEB_ROOT` | unset: the API only | The legacy web app's folder (this repo's `web/`) to serve at `/`. `bun run start:web` sets it; `bun start` doesn't |
 | `GM_SERVE_WEB` | on | With `GM_WEB_ROOT` set, `0` still makes it the API only (`/ws`, `/upload`, `/healthz`; anything else is a 404), for a bridge only the native app uses |
-| `GM_FCM_KEY_FILE` | unset: no Android push | Path to a Firebase service-account key (JSON) on this machine, so notices also wake the native Android app with it closed. See [Notifications](#notifications) |
+| `GM_FCM_KEY_FILE` | unset: the hosted push relay | Path to a Firebase service-account key (JSON) on this machine, to send to Firebase yourself instead of through the hosted relay. With it unset, notices still wake the official Android app through the relay. See [Notifications](#notifications) |
+| `GM_FCM_RELAY_URL` | unset: the hosted relay | The push relay the bridge posts to, for a relay of your own ([docs/push-relay.md](docs/push-relay.md)) |
+| `GM_UNIFIEDPUSH` | off on a stable bridge | `on` makes the bridge offer the UnifiedPush delivery (below); an edge bridge offers it already |
 | `GM_NOTIFY_DIR` | `~/.cache/grove-mobile/notify` | Where [notifications](#notifications) keep the bridge's push keys, the subscribed devices and what was last seen |
 | `GM_NOTIFY_FULL_MINUTES` | `5` | While a device is subscribed and no phone has the app open, a full grove read (PRs, review requests) this often |
 | `GM_NOTIFY_LOCAL_SECONDS` | `60` | The same, a quick read for a grove whose herdr the bridge doesn't show (`herdr: false`), the only way to see its agents; `0` never |
@@ -406,13 +408,15 @@ Both are drawn from the panes the app already receives: live while the app is op
 | The web app installed from Chrome or Edge (Android, desktop) | Yes, with the app closed (Web Push) |
 | The web app on iPhone, added to the Home Screen (iOS 16.4 or newer) | Yes, with the app closed (Web Push). Not in Safari's tabs |
 | The Android shell in `android/` (a WebView) | No: a WebView doesn't get Web Push. Install the web app from Chrome alongside it |
-| The native Android app in `android/` | Yes, with the app closed, through Firebase Cloud Messaging once the bridge has `GM_FCM_KEY_FILE` (below) |
+| The native Android app in `android/` | Yes, with the app closed, through Firebase Cloud Messaging, by the hosted relay or your own key (`GM_FCM_KEY_FILE`), or through UnifiedPush (below) |
 
 **How it works.** The bridge decides what to tell; devices only show it.
 - **Only while someone listens.** With no device subscribed (or every one on Quiet) the bridge reads nothing extra. With one, it keeps reading while no phone has the app open: herdr's events for the agents of every herdr it shows, its own and a WSL grove's (free: it watches them anyway), a full `grove board --json` every `GM_NOTIFY_FULL_MINUTES` for PRs and review requests, and, only for a grove whose herdr it doesn't show (`herdr: false`), a quick `--local` read every `GM_NOTIFY_LOCAL_SECONDS` for its agents. While a phone has the app open, its reads serve both.
 - **What changed** is one read of grove's JSON compared with the last read of the same field: an agent's state, `my_prs[].review` and `failing`, a worktree's `pr.state`, `review_requests[].url`. No workflow rule is worked out here.
 - **The first read announces nothing**; it's only remembered. **One notice per change**: what was seen is kept in `GM_NOTIFY_DIR/memory.json`, so a bridge restart neither repeats old news nor loses what changed while it was down. A grove that can't be read, a herdr that can't be reached, or a read that didn't get the review requests or my PRs, changes nothing, so nothing is told twice when it comes back. The same PR change seen by two groves (one GitHub account) is told once. Remembered state older than a day, or from before notifications were last switched off everywhere, isn't trusted: the next read is a first read again.
 - **Web Push** needs no account with Google, Apple or Mozilla. The bridge makes its own key pair (VAPID) the first time a device asks, in `GM_NOTIFY_DIR/vapid.json`, readable only by you, and encrypts each message for the one device it's for (RFC 8291), so the push service can't read it. Devices are kept in `GM_NOTIFY_DIR/subscriptions.json`. Delete the folder and devices just subscribe again. A device the push service says is gone is dropped.
+
+**Official APK: the push relay.** The official APK has Bare Ridge's `google-services.json` compiled in, and bridges reach Firebase through a small stateless Cloudflare Worker (`relay/`) that holds the one service-account key, so you set up no Firebase project and the bridge needs no key file: with no `GM_FCM_KEY_FILE` set, a bridge from grove v1.2.3 on uses the hosted relay by itself. `GM_FCM_RELAY_URL` is only for a relay of your own. The relay sees only the opaque token and the same wordless count/kind/route as below, and rate-limits per token. How it is deployed, and how to give a token a higher or unlimited limit: [docs/push-relay.md](docs/push-relay.md). Everything below is the self-hosted way (your own Firebase project and `GM_FCM_KEY_FILE`, or your own relay), which keeps working.
 
 **Android push (Firebase Cloud Messaging).** A second delivery beside Web Push, for the native app. It takes two things from one Firebase project, both yours and neither ever in the repo: **`google-services.json`**, compiled into the app (without it the APK has no push at all, and the bridge's page says so), and a **service-account key**, kept on each bridge's machine (without it the bridge can't send). Set it up once:
 
@@ -429,6 +433,15 @@ Both are drawn from the panes the app already receives: live while the app is op
 7. **On the phone**, install an APK built with the file, open the bridge's page and turn on **With the app closed** (Android 13 or newer asks to allow notifications first), then **Send a test**. If the page says *This build of the app has no push compiled in*, the APK was built without `google-services.json`: set step 4 up and take the next build. The bridge's key and the app's file must come from the same Firebase project, or the test fails with Firebase's error.
 
 What the app does with a push: Firebase wakes it with no service of ours running; it connects to every bridge it was turned on for at once, asks for what it hasn't seen and its switches let through (`notices.watch` with `since` and `sub`), shows one notification per thing (a newer one replaces an older one about the same agent or PR), grouped, and hangs up, all within Firebase's ten seconds. If no bridge can be reached it says only that something happened (not while the app is on screen, and not when a bridge answered that there was nothing new: it was already seen in the app). A tap on a PR opens it in the browser; a tap on an agent opens its pane. Firebase rotating the token re-subscribes every bridge by itself.
+
+**Android push without Google (UnifiedPush).** The second way to wake the app, for phones without Google services or people who'd rather not use Firebase. It needs no `google-services.json` and no key in the app; the APK works as built. Two things are needed:
+
+1. **A distributor app on the phone**, such as [ntfy](https://ntfy.sh) or Sunup (see [unifiedpush.org](https://unifiedpush.org/users/distributors/)). It holds the one connection to its push server and hands wake-ups to apps. Install it and finish its own setup first. With none installed, the bridge's page says so, and turning on or switching to it is refused until there is one.
+2. **A bridge that offers it.** `notify.get` lists a `unifiedpush` delivery on a grove bridge new enough to have one (bareridge/grove#174; it needs no secrets on the bridge, only outbound HTTPS to the distributor's push server). A stable bridge leaves it off unless it is started with `GM_UNIFIEDPUSH=on`; an edge bridge offers it already. Where the bridge doesn't offer it, the app doesn't draw the Firebase / UnifiedPush choice at all (unless UnifiedPush was already chosen for that bridge, so it can be switched back), and a build without Firebase says the bridge doesn't offer it.
+
+**On the phone**, open the bridge's page, under **Notifications** choose **UnifiedPush** next to *Delivered by* (a build with no Firebase compiled in has only this, with nothing to choose), pick the distributor if several are installed (one is used as it is), turn on **With the app closed** and **Send a test**. The choice is per bridge, so one bridge can use Firebase and another UnifiedPush. Switching withdraws the subscription made the old way and makes it again the new way with the same switches; if the new way can't work (no distributor, none chosen, a bridge that doesn't offer it, no endpoint) it says why and the old way stays.
+
+A UnifiedPush message is only a wake-up, as with Firebase: the app connects to that bridge over the tailnet, asks what it missed and shows it. The distributor can't read more than a count, a kind and the pane to open. If the distributor gives a new endpoint (it was reinstalled, or another was chosen) the app tells that bridge, which replaces the old one; if the distributor is removed the subscription ends. The app keeps no foreground service of its own: the distributor's connection is the one that stays up. Set Grove and **Tailscale** to not optimised for battery as for Firebase, so a woken app can reach the bridge.
 
 An agent waiting on you comes on the **Waiting on you** channel, which pops up; finished agents, PRs and review requests come on **Grove updates**, quietly. Each can be changed in the phone's settings.
 
@@ -449,6 +462,8 @@ An agent that needs an API key or password asks the bridge's `secrets` extension
 #### Typing a secret on the phone
 
 An agent can also ask for a value **you type or paste** (`grove secret run --env NAME -- <command>`), for example from your password manager's app on the same phone. Its card says **Secret needed**, with the variable, the agent's reason and the request's **fingerprint**: send only if it matches the one the agent printed in its terminal. Type or paste into the field (hidden, no suggestions, the keyboard told not to learn from it, the screen kept out of screenshots and recents while it shows; **Show** reveals it) and tap **Send**: the phone asks for your fingerprint (or screen lock), seals the value to that one process's key (X25519, HKDF-SHA256, AES-256-GCM: `grove-input-v1`, in grove-bridge's protocol), signs the request with the same Keystore key as an approval, clears the field and sends **ciphertext only**. The bridge relays it without being able to read it; nothing stores the value, and "Recent requests" shows the variable's name and "sent", never the value. **Deny** needs no fingerprint. It needs a bridge with typed input (grove-bridge `v1.2.0-edge.2` or newer, the pinned release; `secrets.pending` kind `input`); an older bridge only sends 1Password requests. What it does not protect against: a process of the same user on the bridge's machine, which could read the command's environment. The value does pass through the phone's memory as text while you type (a JVM string can't be wiped); it is dropped on Send, Deny or leaving the card, and never saved in the app's state.
+
+**Choose file.** Next to the field (and on the vault's **Add a secret**), **Choose file** opens the system document picker, for a secret that is a file (a `.pem` key, a service-account JSON). The file is read into memory only: nothing is copied, cached or logged, and the screen shows its name and size, never its contents (**Remove** goes back to typing). Today's bridges take only a text value, so a UTF-8 text file of at most 4096 bytes is sent exactly as if you had pasted it, through the same seal and approval. A binary or bigger file is refused with a message that the bridge needs updating. Sending a file's raw bytes (up to 64 KiB) waits for the bridge side, [bareridge/grove#113](https://github.com/bareridge/grove/issues/113).
 
 #### The Grove vault (remember a secret)
 
@@ -607,7 +622,7 @@ A change is tried on a real phone before it reaches a stable release. The flow i
 - **Get a change onto edge.** Merge its PR (an integration branch, or a single change) into `edge` instead of `main`. The tests run on PRs into `edge` and on every push to it, as for `main`.
 - **Promote.** When edge has been tried on a phone and is good, open a PR from `edge` into `main` and merge it, then release as above (**Android release**, a version like `0.4.1`). A fix that went straight to `main` is merged back into `edge` so edge never falls behind.
 - **Build an edge APK yourself:** the same as a release with `GM_CHANNEL=edge` set (`GM_CHANNEL=edge gradle -p android assembleRelease`). With your own `google-services.json` for push, it must list the app `com.jjrpf.grovemobile.edge` too ([Android push](#notifications), step 2), or the build stops and says so.
-- **Try the release logic without publishing:** `bun scripts/edge-release.ts version 12` prints the version an edge run would get, and `bun scripts/edge-release.ts prune --dry-run` lists the edge pre-releases it would delete (with `gh` logged in). In the Actions tab, **Edge release → Run workflow** with "dry run" builds the APK and prints what it would publish.
+- **Try the release logic without publishing:** `bun scripts/edge-release.ts version` prints the version an edge run would get, and `bun scripts/edge-release.ts prune --dry-run` lists the edge pre-releases it would delete (with `gh` logged in). In the Actions tab, **Edge release → Run workflow** with "dry run" builds the APK and prints what it would publish.
 
 ## Status
 
@@ -699,12 +714,12 @@ again first so it never answers a dialog that has changed.
 ## Develop
 
 ```sh
-bun install           # installs the pinned grove-bridge (v1.2.0-edge.3) and test tools
+bun install           # installs the pinned grove-bridge (v1.2.3) and test tools
 bun test              # web client, protocol contract and tooling tests
 bun run dev           # local mode with reload
 ```
 
-The bridge daemon lives in [`bareridge/grove`'s bridge](https://github.com/bareridge/grove/tree/v1.2.3-edge.81/bridge) (pinned at `v1.2.3-edge.81` in `package.json`), and the web app loads xterm.js 5.5.0 from jsDelivr.
+The bridge daemon lives in [`bareridge/grove`'s bridge](https://github.com/bareridge/grove/tree/v1.2.3/bridge) (pinned at `v1.2.3` in `package.json`), and the web app loads xterm.js 5.5.0 from jsDelivr.
 
 ```
 web/
@@ -714,6 +729,7 @@ android/           Android: the native app (Kotlin, Jetpack Compose, app/) and t
 .github/workflows/
   android-release.yml   builds the APK and publishes it as a release
   test.yml              runs the tests on every PR and push to main
+relay/             Cloudflare Worker push relay (docs/push-relay.md)
 scripts/
   latency.ts       keystroke-to-frame timing on a real pane
   statusline.ts    Claude Code status line helper (plan limits, context window)
@@ -722,6 +738,7 @@ test/
   fake-herdr.ts    stand-in herdr socket and CLI
   fake-herdr-cli.ts  the stand-in observe CLI, compiled with bun build --compile
   fake-relay.ts    stand-in WSL relay for multi-herdr e2e tests
+  relay/test/      the push relay's tests (fake Google and KV)
   bridges.test.ts  the app's connection layer against fake bridges
   cdp.test.ts      headless Chromium launcher checks
   edge-release.test.ts  edge release naming and retention checks
