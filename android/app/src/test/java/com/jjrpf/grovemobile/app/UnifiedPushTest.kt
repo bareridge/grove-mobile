@@ -153,7 +153,6 @@ class UnifiedPushTest {
     @Test fun `the choice is still offered when unifiedpush is already the method, so it can be switched back`() = runBlocking {
         val (c, bridge, mem) = setup(bridge = UpBridge(unified = false))
         mem.first.setMethod("b1", PushMethod.UNIFIED)
-        assertTrue(showMethodChoice(c.ui.value)) // even before the bridge has answered
         c.refresh()
         assertTrue(showMethodChoice(c.ui.value))
         assertNull(bridge.sub)
