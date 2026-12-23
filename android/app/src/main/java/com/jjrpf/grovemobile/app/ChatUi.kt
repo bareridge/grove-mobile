@@ -133,7 +133,17 @@ fun ChatScreen(client: BridgeClient, pane: Pane, onTerminal: () -> Unit, draft: 
     } catch (_: Exception) { null }
     fun stamp() = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US).format(java.util.Date())
     fun attachUri(u: Uri, name: String) {
-        chat.attach(name, preview = if (AttachNames.isImage(name)) u.toString() else "") { context.contentResolver.openInputStream(u)?.use { it.readBytes() } }
+        // A big file is read again after a kill when the picker allows keeping the permission; if not, the app asks for the file once more.
+        if (AndroidSource.sizeOf(context, u) > BigUploads.SMALL_MAX) {
+            try { context.contentResolver.takePersistableUriPermission(u, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) {}
+        }
+        chat.attachPicked(name, if (AttachNames.isImage(name)) u.toString() else "", u.toString(), AndroidSource(context, u))
+    }
+    // After a kill, an upload's file may have to be picked again; it must be the same one.
+    var repicking by remember { mutableStateOf(-1) }
+    val repick = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { u: Uri? ->
+        val id = repicking; repicking = -1
+        if (u != null && id >= 0) chat.repickAttachment(id, AndroidSource(context, u))
     }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris: List<Uri> ->
         for (u in uris) attachUri(u, nameOf(u) ?: "file")
@@ -207,8 +217,15 @@ fun ChatScreen(client: BridgeClient, pane: Pane, onTerminal: () -> Unit, draft: 
             // A request waiting behind the closed sheet: one tap brings it back.
             if (mySecrets.isNotEmpty() && !secretsOpen) PillButton("Secret request", { secretsOpen = true }, Modifier.fillMaxWidth(), primary = true)
             if (attachments.isNotEmpty()) {
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for (a in attachments) AttachmentChip(a) { chat.removeAttachment(a.id) }
+                if (attachments.any { it.upload == null }) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (a in attachments) if (a.upload == null) AttachmentChip(a) { chat.removeAttachment(a.id) }
+                }
+                for (a in attachments) a.upload?.let { v ->
+                    UploadCard(
+                        a, v,
+                        onPause = { chat.pauseAttachment(a.id) }, onResume = { chat.resumeAttachment(a.id) }, onMobile = { chat.allowMobile(a.id) },
+                        onPick = { repicking = a.id; repick.launch("*/*") }, onCancel = { chat.removeAttachment(a.id) },
+                    )
                 }
             }
             st.meta?.let { m -> if (m.model.isNotEmpty() || m.context > 0) ChatStrip(modelName(m.model), contextPercent(m), onModel = { sheet = "model" }, onUsage = { sheet = "usage" }, modelBusy = working) }
@@ -303,6 +320,32 @@ private fun AttachmentChip(a: Attachment, onRemove: () -> Unit) {
         if (a.state == Attachment.State.Uploading) { CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 2.dp, color = Accent); Spacer(Modifier.width(6.dp)) }
         Text(if (failed) "${a.name}: ${a.error}" else a.name, color = if (failed) Bad else MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.bodySmall, maxLines = 1, modifier = Modifier.widthIn(max = 180.dp))
         Box(Modifier.size(28.dp).clip(androidx.compose.foundation.shape.CircleShape).clickable(onClick = onRemove), contentAlignment = Alignment.Center) { Text("✕", color = Quiet) }
+    }
+}
+
+/** A big upload: how far it is, how fast, and what can be done with it. A cancel shows as one only once the bridge has said so. */
+@Composable
+private fun UploadCard(a: Attachment, v: UploadView, onPause: () -> Unit, onResume: () -> Unit, onMobile: () -> Unit, onPick: () -> Unit, onCancel: () -> Unit) {
+    val bad = v.phase == UploadPhase.Failed || v.phase == UploadPhase.CancelPending
+    Column(Modifier.fillMaxWidth().border(1.dp, OnBg.copy(alpha = 0.14f), RoundedCornerShape(18.dp)).padding(horizontal = 12.dp, vertical = 8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(v.name, color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.bodyMedium, maxLines = 1, modifier = Modifier.weight(1f))
+            if (v.phase != UploadPhase.Cancelling) TextButton(onCancel, Modifier.heightIn(min = 48.dp)) { Text(if (v.phase == UploadPhase.Done) "Remove" else "Cancel", color = Quiet) }
+        }
+        if (v.phase == UploadPhase.Sending || v.phase == UploadPhase.Hashing || v.phase == UploadPhase.Paused || v.phase == UploadPhase.Waiting || v.phase == UploadPhase.AskMobile || v.phase == UploadPhase.Interrupted)
+            LinearProgressIndicator(progress = { UploadText.percent(v) / 100f }, Modifier.fillMaxWidth(), color = Accent)
+        else if (v.phase == UploadPhase.Starting || v.phase == UploadPhase.Finishing || v.phase == UploadPhase.Cancelling) LinearProgressIndicator(Modifier.fillMaxWidth(), color = Accent)
+        Text(UploadText.line(v), color = if (bad) Bad else Quiet, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            when (v.phase) {
+                UploadPhase.Hashing, UploadPhase.Starting, UploadPhase.Sending, UploadPhase.Waiting -> TextButton(onPause, Modifier.heightIn(min = 48.dp)) { Text("Pause", color = Accent) }
+                UploadPhase.AskMobile -> TextButton(onMobile, Modifier.heightIn(min = 48.dp)) { Text("Send on mobile data", color = Accent) }
+                UploadPhase.Paused, UploadPhase.Interrupted, UploadPhase.Failed, UploadPhase.CancelPending ->
+                    if (v.needsFile && v.phase != UploadPhase.CancelPending) TextButton(onPick, Modifier.heightIn(min = 48.dp)) { Text("Pick the file again", color = Accent) }
+                    else TextButton(onResume, Modifier.heightIn(min = 48.dp)) { Text(if (v.phase == UploadPhase.Failed || v.phase == UploadPhase.CancelPending) "Try again" else "Resume", color = Accent) }
+                else -> {}
+            }
+        }
     }
 }
 

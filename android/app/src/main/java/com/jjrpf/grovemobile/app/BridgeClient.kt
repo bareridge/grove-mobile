@@ -32,7 +32,7 @@ sealed class Conn {
  * Who you are is Tailscale's business (the phone must be on the tailnet); the bridge answers
  * 401 or 403 when it can't tell or won't allow, and that is what [Conn.Offline] says.
  */
-class BridgeClient(val bridge: Bridge, private val http: OkHttpClient, private val scope: CoroutineScope, private val cache: ChatCache? = null) : Link {
+class BridgeClient(val bridge: Bridge, private val http: OkHttpClient, private val scope: CoroutineScope, private val cache: ChatCache? = null, private val uploads: UploadManager? = null) : Link {
     private val connFlow = MutableStateFlow<Conn>(Conn.Connecting)
     private val sessionFlow = MutableStateFlow<SessionView?>(null)
     private val groveFlow = MutableStateFlow<GroveState?>(null)
@@ -67,7 +67,14 @@ class BridgeClient(val bridge: Bridge, private val http: OkHttpClient, private v
         scope.launch(kotlinx.coroutines.Dispatchers.IO) { savedFlow.value = c.recent(bridge.id) }
     }
 
-    init { chat.onSaved = ::refreshSaved }
+    init {
+        chat.onSaved = ::refreshSaved
+        // Big uploads (GH-82) outlive the chat; the ones a kill interrupted come back once this bridge is known (read off the main thread).
+        uploads?.let { u ->
+            chat.uploads = u
+            scope.launch(kotlinx.coroutines.Dispatchers.IO) { u.register(bridge.id, BigUploadApi(bridge.url, http)) }
+        }
+    }
 
     private val calls = Calls()
     private val secretsFlow = MutableStateFlow<List<PendingSecret>>(emptyList())
@@ -144,6 +151,7 @@ class BridgeClient(val bridge: Bridge, private val http: OkHttpClient, private v
                     override fun onMessage(webSocket: WebSocket, text: String) {
                         incomingFlow.tryEmit(text)
                         Share.extensionsOf(text)?.let { extensionsFlow.value = it }
+                        BigUploads.limitsOf(text)?.let { chat.bigLimits = it.limits }
                         Share.linksOf(text)?.let { shareFlow.value = it; return }
                         Usage.answerOf(text, usageId)?.let { usageId = ""; usageFlow.value = it; return }
                         Preview.answerOf(text, previewId)?.let { onPreview(it); return }

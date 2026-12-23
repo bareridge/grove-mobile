@@ -79,7 +79,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     )
 
     fun client(b: Bridge): BridgeClient = clients.getOrPut(b.id) {
-        BridgeClient(b, http, viewModelScope, chatCache).also {
+        BridgeClient(b, http, viewModelScope, chatCache, UploadHub.get(getApplication<Application>())).also {
             // What was shown while the app is open is not shown again when a push wakes it later.
             it.subscription = { pushStore.subId(b.id) }
             it.onNotices = { got ->
