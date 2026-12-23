@@ -16,7 +16,8 @@ internal suspend fun askOver(calls: Calls, socket: () -> WebSocket?, type: Strin
     try {
         if (!ws.send(JSONObject(fields.toString()).put("t", type).put("id", id).toString())) throw BridgeError("Not connected to the bridge.")
         return when (val m = withTimeout(timeoutMs) { answer.await() }) {
-            is Msg.Error -> throw BridgeError(m.message)
+            // The connection ended after the message was handed over: the bridge may have it, and never said.
+            is Msg.Error -> throw if (m.lost) BridgeTimeout(m.message) else BridgeError(m.message)
             else -> m
         }
     } catch (e: TimeoutCancellationException) {

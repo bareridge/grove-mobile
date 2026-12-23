@@ -471,10 +471,108 @@ class SecretBigFileTest {
         bridge.onAsk = {}
         assertFalse(c.provide(r, "", false, pickedFile(10)))
         assertTrue(bridge.sent.isEmpty())
-        // The bridge answers late by taking the request off its list: it settles as sent, not "answered elsewhere".
+        // The request leaves the list: it stays "may have arrived", never "sent" (the bridge also drops what expired or was answered elsewhere).
         c.onPending(emptyList())
-        assertEquals("sent", c.ui.value.history.first().outcome)
+        assertEquals("may have arrived", c.ui.value.history.first().outcome)
         assertTrue(c.ui.value.unsure.isEmpty())
+    }
+
+    @Test fun `an unknown send that then expires is still may have arrived, not sent and not expired`() = runBlocking {
+        var clock = 1_000_000L
+        val c = SecretsController("b1", bridge, signer, FileStore(), now = { clock }).also { it.setFileLimit(FileLimits.of(true, null)) }
+        val r = fileRequest()
+        c.onPending(listOf(r))
+        bridge.onAsk = { throw BridgeTimeout() }
+        assertFalse(c.provide(r, "", false, pickedFile(100)))
+        clock = 3_000_000L
+        c.onPending(emptyList())
+        assertEquals("may have arrived", c.ui.value.history.first().outcome)
+    }
+
+    @Test fun `a typed value handed over with no answer is unknown too, and is not offered again`() = runBlocking {
+        val c = controller(false, null)
+        val r = fileRequest()
+        c.onPending(listOf(r))
+        val flaky = object : Link {
+            override suspend fun call(type: String, fields: JSONObject): Msg.Ok = throw BridgeTimeout()
+        }
+        val c2 = SecretsController("b1", flaky, signer, FileStore(), now = { 1_000_000L })
+        c2.onPending(listOf(r))
+        assertFalse(c2.provide(r, "a-made-up-value"))
+        assertEquals(MAYBE_ARRIVED_VALUE, c2.ui.value.message)
+        assertTrue(r.id in c2.ui.value.unsure)
+        assertFalse(c2.provide(r, "a-made-up-value"))
+        assertTrue(c2.ui.value.message!!.contains("already sent"))
+        c2.onPending(emptyList())
+        assertEquals("may have arrived", c2.ui.value.history.first().outcome)
+    }
+
+    @Test fun `the other ends are kept apart, and a send that failed before it left is not unknown`() = runBlocking {
+        assertEquals(SendEnd.Unknown, SendEnd.gone(true, true))
+        assertEquals(SendEnd.Unknown, SendEnd.gone(true, false))
+        assertEquals(SendEnd.Expired, SendEnd.gone(false, true))
+        assertEquals(SendEnd.Elsewhere, SendEnd.gone(false, false))
+        assertEquals("sent", SendEnd.Sent.word)
+        // A bridge that answers with an error got the message and refused it: not sent, and retry is open.
+        val refusing = object : Link {
+            override suspend fun call(type: String, fields: JSONObject): Msg.Ok = throw BridgeError("The bridge said no.")
+        }
+        val c = SecretsController("b1", refusing, signer, FileStore(), now = { 1_000_000L })
+        val r = fileRequest()
+        c.onPending(listOf(r))
+        assertFalse(c.provide(r, "v"))
+        assertTrue(c.ui.value.unsure.isEmpty())
+        assertEquals("The bridge said no.", c.ui.value.message)
+        // An answer the request's list drops without a send: expired or answered elsewhere, from the clock.
+        c.onPending(emptyList())
+        assertEquals("answered elsewhere", c.ui.value.history.first().outcome)
+    }
+
+    // ---- what a connection says about a message already handed over ----
+
+    private class FakeSocket(val accept: Boolean = true) : okhttp3.WebSocket {
+        override fun request() = okhttp3.Request.Builder().url("http://localhost/").build()
+        override fun queueSize() = 0L
+        override fun send(text: String) = accept
+        override fun send(bytes: okio.ByteString) = accept
+        override fun close(code: Int, reason: String?) = true
+        override fun cancel() {}
+    }
+
+    @Test fun `a connection that drops after the message was handed over is unknown, a refusal is an error, and a send that never left is neither`() = runBlocking {
+        val calls = Calls()
+        // Dropped after the send: the fate is unknown.
+        val dropped = async(Dispatchers.Default) { try { askOver(calls, { FakeSocket() }, "secrets.provide", JSONObject()); "answered" } catch (e: BridgeTimeout) { "unknown" } catch (e: BridgeError) { "error" } }
+        while (calls.waiting() == 0) kotlinx.coroutines.delay(5)
+        calls.failAll("The connection to the bridge closed.")
+        assertEquals("unknown", dropped.await())
+        // The bridge answered with an error: it got the message and said no.
+        val refused = async(Dispatchers.Default) { try { askOver(calls, { FakeSocket() }, "secrets.provide", JSONObject()); "answered" } catch (e: BridgeTimeout) { "unknown" } catch (e: BridgeError) { "error" } }
+        while (calls.waiting() == 0) kotlinx.coroutines.delay(5)
+        calls.offer(Msg.Error(calls.lastId(), "That request isn't waiting."))
+        assertEquals("error", refused.await())
+        // Never handed to the connection: plainly not sent.
+        val notSent = try { askOver(calls, { FakeSocket(accept = false) }, "secrets.provide", JSONObject()); "answered" } catch (e: BridgeTimeout) { "unknown" } catch (e: BridgeError) { "error" }
+        assertEquals("error", notSent)
+        // And a timeout after the send is unknown.
+        val late = try { askOver(calls, { FakeSocket() }, "secrets.provide", JSONObject(), timeoutMs = 50); "answered" } catch (e: BridgeTimeout) { "unknown" } catch (e: BridgeError) { "error" }
+        assertEquals("unknown", late)
+    }
+
+    @Test fun `dropping a file cancels the send and wipes it at once, with no card left to wait on`() = runBlocking {
+        val f = pickedFile(100)
+        val held = f.claim()!!
+        val job = kotlinx.coroutines.Job()
+        dropFile(job, f)
+        assertTrue(job.isCancelled)
+        // The send still holds it: nothing is zeroed under it, and it goes the moment the send lets go.
+        assertTrue(held.any { it != 0.toByte() })
+        f.release()
+        assertFalse(f.isFile)
+        // Nothing sending: gone at once.
+        val g = pickedFile(100)
+        dropFile(null, g)
+        assertFalse(g.isFile)
     }
 
     // ---- what the asker wants ----

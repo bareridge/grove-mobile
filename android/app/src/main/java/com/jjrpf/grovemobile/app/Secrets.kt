@@ -4,10 +4,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
@@ -203,25 +200,11 @@ interface SecretStore {
     fun setHistory(bridge: String, list: List<SecretEntry>)
 }
 
-/** How often a big upload's progress is read from the connection. */
-internal const val UPLOAD_POLL_MS = 150L
-
-/** While [block] sends a big message on [link], tells [say] how much of it has gone (0 to 1): the connection's queue draining. */
-internal suspend fun <T> uploadingOver(link: Link, say: (Float) -> Unit, block: suspend () -> T): T = coroutineScope {
-    val watch = launch {
-        var peak = 0L
-        while (true) {
-            delay(UPLOAD_POLL_MS)
-            val queued = link.queuedBytes()
-            if (queued > peak) peak = queued
-            if (queued >= 0 && peak > 0) say((1f - queued.toFloat() / peak).coerceIn(0f, 1f))
-        }
-    }
-    try { block() } finally { watch.cancel() }
-}
-
-/** What a card says when a file went and no answer came in time: it may well have arrived. */
+/** What a card says when a file was handed over and no answer came: it may well have arrived. */
 internal const val MAYBE_ARRIVED = "No answer yet. The file may have arrived: check the agent's terminal before sending it again. This card settles by itself if the bridge answers."
+
+/** The same for a typed value. */
+internal const val MAYBE_ARRIVED_VALUE = "No answer yet. The value may have arrived: check the agent's terminal before sending it again. This card settles by itself if the bridge answers."
 
 /** What is said when the bytes are not what was read (nothing is sent). */
 internal const val FILE_CHANGED = "That file changed while it was being sent: nothing was sent. Choose it again."
@@ -288,9 +271,9 @@ class SecretsController(
         val before = state.value.pending
         val gone = before.filter { b -> list.none { it.id == b.id } && state.value.history.none { it.id == b.id } }
         var history = state.value.history
-        // A file that went without an answer in time, and whose request the bridge has now dropped, did arrive: the card settles as sent.
+        // A send that was handed over without an answer stays "may have arrived" when its request leaves the list: the bridge also drops expired and answered ones.
         val unsure = state.value.unsure
-        gone.forEach { history = SecretHistory.add(history, entry(it, if (it.id in unsure) "sent" else if (it.lapsed(now())) "expired" else "answered elsewhere", "")) }
+        gone.forEach { history = SecretHistory.add(history, entry(it, SendEnd.gone(it.id in unsure, it.lapsed(now())).word, "")) }
         if (history !== state.value.history) store.setHistory(bridgeId, history)
         update { copy(pending = list, history = history, unsure = unsure.filter { id -> list.any { it.id == id } }.toSet()) }
     }
@@ -362,7 +345,7 @@ class SecretsController(
                 guarded {
                     if (!r.isInput) throw BridgeError("That request isn't asking for a typed value.")
                     if (r.lapsed(now())) throw BridgeError("That request has lapsed.")
-                    if (r.id in state.value.unsure) throw BridgeError("That file was already sent and the bridge hasn't answered yet: it may have arrived.")
+                    if (r.id in state.value.unsure) throw BridgeError("That was already sent and the bridge hasn't answered yet: it may have arrived.")
                     val device = store.deviceId(bridgeId) ?: throw BridgeError("Pair this phone first: Settings → Secrets.")
                     val limit = if (raw != null) state.value.fileLimit else MAX_INPUT_BYTES
                     if (raw != null && limit <= 0) throw BridgeError("This bridge doesn't take files.")
@@ -398,13 +381,14 @@ class SecretsController(
                             if (v.ui.value.together) {
                                 // One fingerprint, one signature, one message: the bridge remembers it and hands it over, or does neither.
                                 v.storeAndProvide(r.name, value, r, sealed, file)
-                                finish(r, "sent", "vault")
+                                finish(r, SendEnd.Sent.word, "vault")
                                 sent = true
                                 return@guarded
                             }
                             v.store(r.name, value, file)
-                        } catch (e: BridgeTimeout) {
-                            // Only the one message that also hands the file over may have delivered it; a store alone sent nothing to the asker.
+                        } catch (e: SendUnknown) {
+                            // Only the one message that also hands the value over may have delivered it; a store alone sent nothing to the asker.
+                            // (A timeout in the vault's first, small request never comes here: nothing was handed over then, and it is retried.)
                             if (v.ui.value.together) update { copy(unsure = unsure + r.id) }
                             throw BridgeError(e.message.orEmpty())
                         } catch (e: BridgeError) {
@@ -422,7 +406,7 @@ class SecretsController(
                             val f = JSONObject().put("request", r.id).put("device", device)
                                 .put("ciphertext", Base64.getEncoder().encodeToString(sealed)).put("signature", Base64.getEncoder().encodeToString(signature))
                             if (key2 != null) f.put("seal", INPUT_VERSION_V2)
-                            link.call("secrets.provide", f)
+                            try { link.call("secrets.provide", f) } catch (e: BridgeTimeout) { update { copy(unsure = unsure + r.id) }; throw BridgeError(MAYBE_ARRIVED_VALUE) }
                         } else {
                             withContext(work) {
                                 // The last guard: the bytes are still what was read (they were sealed a moment ago, and nothing may have touched them since).
@@ -433,7 +417,8 @@ class SecretsController(
                                 if (key2 != null) f.put("seal", INPUT_VERSION_V2)
                                 val wire = sealed.size * 4L / 3 + 1024
                                 try {
-                                    uploadingOver(link, { setProgress("Sending $fileName", it, false) }) { link.ask("secrets.provide", f, FileLimits.answerTimeoutMs(wire)) as? Msg.Ok ?: throw BridgeError("The bridge answered something unexpected.") }
+                                    // The connection says nothing about how much of a message has gone, so this bar is indeterminate, never a made-up percentage.
+                                    link.ask("secrets.provide", f, FileLimits.answerTimeoutMs(wire)) as? Msg.Ok ?: throw BridgeError("The bridge answered something unexpected.")
                                 } catch (e: BridgeTimeout) {
                                     update { copy(unsure = unsure + r.id) }
                                     throw BridgeError(MAYBE_ARRIVED)
@@ -441,7 +426,7 @@ class SecretsController(
                             }
                         }
                     }
-                    finish(r, "sent", if (remember) "vault" else "")
+                    finish(r, SendEnd.Sent.word, if (remember) "vault" else "")
                     sent = true
                 }
             } catch (e: CancellationException) {

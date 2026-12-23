@@ -87,7 +87,6 @@ class BridgeClient(val bridge: Bridge, private val http: OkHttpClient, private v
     @Volatile var filtered = false
         private set
 
-    override fun queuedBytes(): Long = socket?.queueSize() ?: -1
     override suspend fun call(type: String, fields: JSONObject): Msg.Ok = callOver(calls, { socket }, type, fields)
     override suspend fun ask(type: String, fields: JSONObject, timeoutMs: Long): Msg = askOver(calls, { socket }, type, fields, timeoutMs)
 

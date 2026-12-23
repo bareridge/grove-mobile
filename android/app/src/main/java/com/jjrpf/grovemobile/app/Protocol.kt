@@ -75,7 +75,8 @@ sealed class Msg {
     data class Session(val view: SessionView, val version: String) : Msg()
     data class Grove(val state: GroveState) : Msg()
     data class Event(val event: AppEvent) : Msg()
-    data class Error(val id: Int?, val message: String) : Msg()
+    /** [lost]: not the bridge's answer but the connection's end, so a request already handed over has an unknown fate. */
+    data class Error(val id: Int?, val message: String, val lost: Boolean = false) : Msg()
     data class Ok(val id: Int?, val push: Boolean, val notify: NotifyInfo? = null, val notices: List<Notice> = emptyList()) : Msg()
     data class Notices(val notices: List<Notice>) : Msg()
     data class Epic(val epic: String, val grove: String, val plan: EpicPlan?, val error: String) : Msg()

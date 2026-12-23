@@ -17,10 +17,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.nio.ByteBuffer
@@ -229,10 +227,11 @@ internal fun SendProgressRow(progress: SendProgress, onCancel: () -> Unit) {
 }
 
 /**
- * Lets go of a chosen [file] while a send ([job]) may be using it: the send is cancelled and waited for until it has stopped, and only then are the bytes wiped.
- * ([PickedSecretFile.wipe] also waits for any send that still holds the bytes, so one that cannot be cancelled never has them zeroed under it.)
+ * Lets go of a chosen [file] while a send ([job]) may be using it: the send is cancelled and the bytes are wiped right away, even if the card is gone.
+ * The wipe itself waits for any send that still holds the bytes ([PickedSecretFile.wipe]), so the array being sealed is never zeroed under it:
+ * it happens the moment the send has stopped, with nothing left to cancel a waiting coroutine.
  */
-internal fun CoroutineScope.dropFile(job: Job?, file: PickedSecretFile) { launch { job?.cancelAndJoin(); file.wipe() } }
+internal fun dropFile(job: Job?, file: PickedSecretFile) { job?.cancel(); file.wipe() }
 
 /** What stands where the secure field was once a file is chosen: its name and size, and a way back. */
 @Composable

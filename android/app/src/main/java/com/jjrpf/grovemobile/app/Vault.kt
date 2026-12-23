@@ -96,6 +96,9 @@ data class VaultUi(
 /** What is said when a stored file went and no answer came in time: it may well be there. */
 internal const val MAYBE_STORED = "No answer yet. The file may have been remembered: check the vault's list before saving it again."
 
+/** The same for a typed value. */
+internal const val MAYBE_STORED_VALUE = "No answer yet. The value may have been remembered: check the vault's list before saving it again."
+
 /** An empty vault, for a controller built without one. */
 internal val NO_VAULT: StateFlow<VaultUi> = MutableStateFlow(VaultUi())
 
@@ -436,14 +439,14 @@ class VaultController(
                 input?.let { (ir, ct) -> f.put("input", JSONObject().put("request", ir.id).put("ciphertext", enc.encodeToString(ct)).also { if (ir.pubkey2.isNotEmpty()) it.put("seal", INPUT_VERSION_V2); if (filename != null) it.put("kind", "file").put("filename", filename) }) }
                 if (!big) {
                     // A second or two on a Pi, and the bridge stops the vault itself after 30 s: wait a little longer than that.
-                    link.ask("vault.unseal", f, 45_000)
+                    try { link.ask("vault.unseal", f, 45_000) } catch (e: BridgeTimeout) { throw SendUnknown(if (input != null) MAYBE_ARRIVED_VALUE else MAYBE_STORED_VALUE) }
                 } else {
                     // A big message gets time to upload, and says how far it is; no answer in time means it may have arrived.
                     val wire = (sealedValue?.size ?: 0) * 4L / 3 + (input?.second?.size ?: 0) * 4L / 3 + 2048
                     try {
-                        uploadingOver(link, { setProgress("Sending $filename", it, false) }) { link.ask("vault.unseal", f, FileLimits.answerTimeoutMs(wire, 45_000)) }
+                        link.ask("vault.unseal", f, FileLimits.answerTimeoutMs(wire, 45_000))
                     } catch (e: BridgeTimeout) {
-                        throw BridgeTimeout(if (input != null) MAYBE_ARRIVED else MAYBE_STORED)
+                        throw SendUnknown(if (input != null) MAYBE_ARRIVED else MAYBE_STORED)
                     }
                 }
             }

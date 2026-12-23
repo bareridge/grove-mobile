@@ -35,6 +35,8 @@ private class FakeVaultBridge : Link {
     /** What the last `vault.unseal` was given to wait for it, and what to do when asked (play a bridge that does not answer in time). */
     var lastTimeout = 0L
     var onUnseal: suspend () -> Unit = {}
+    /** The same for the vault's first, small request: a timeout there means nothing was handed over. */
+    var onRequest: suspend () -> Unit = {}
     /** A stored name that holds a file, for a reveal. */
     var fileNames = mutableMapOf<String, String>()
     /** What each stored name holds, for a reveal (made-up values). */
@@ -99,7 +101,7 @@ private class FakeVaultBridge : Link {
         if (noVault) throw BridgeError("unknown message vault.status")
         return when (type) {
             "vault.status" -> Msg.VaultStatus(1, installed, setup, together, reveal, files, fileMax)
-            "vault.request" -> Msg.VaultRequested(2, newRequest(fields.getString("op"), fields.optString("name", "")))
+            "vault.request" -> { onRequest(); Msg.VaultRequested(2, newRequest(fields.getString("op"), fields.optString("name", ""))) }
             "vault.unseal" -> unseal(fields)
             else -> throw BridgeError("unknown message $type")
         }
@@ -724,6 +726,65 @@ class VaultTest {
         assertFalse(c.provide(r, "", remember = true, file = PickedSecretFile("big.bin", 6_000_000, "", ByteArray(6_000_000) { 1 })))
         assertTrue(c.ui.value.message!!.contains("too big"))
         assertEquals(0, bridge.sent.count { it.first == "vault.unseal" || it.first == "secrets.provide" })
+    }
+
+    @Test fun `a timeout in the vault's first request, with together, sent nothing: no unknown, and a retry works`() = runBlocking {
+        withKey()
+        bridge.files = true
+        bridge.together = true
+        val c = secrets(ready())
+        val r = input()
+        c.onPending(listOf(r))
+        c.setFileLimit(FileLimits.of(true, null))
+        bridge.onRequest = { throw BridgeTimeout() }
+        assertFalse(c.provide(r, "", remember = true, file = pickedVaultFile(1_000)))
+        assertTrue(c.ui.value.message!!.startsWith("Nothing was sent"))
+        assertTrue(c.ui.value.unsure.isEmpty())
+        assertEquals(0, bridge.sent.count { it.first == "vault.unseal" })
+        // Retry with the request answering again: it goes.
+        bridge.onRequest = {}
+        assertTrue(c.provide(r, "", remember = true, file = pickedVaultFile(1_000)))
+        assertEquals("sent", c.ui.value.history.first().outcome)
+        // The same for a typed value.
+        val r2 = input().copy(id = "in2")
+        c.onPending(listOf(r2))
+        bridge.onRequest = { throw BridgeTimeout() }
+        assertFalse(c.provide(r2, "a-made-up-value", remember = true))
+        assertTrue(c.ui.value.unsure.isEmpty())
+        bridge.onRequest = {}
+        assertTrue(c.provide(r2, "a-made-up-value", remember = true))
+    }
+
+    @Test fun `together with a typed value and no answer is unknown, and stays may have arrived`() = runBlocking {
+        withKey()
+        bridge.together = true
+        val c = secrets(ready())
+        val r = input()
+        c.onPending(listOf(r))
+        bridge.onUnseal = { throw BridgeTimeout() }
+        assertFalse(c.provide(r, "a-made-up-value", remember = true))
+        assertEquals(MAYBE_ARRIVED_VALUE, c.ui.value.message)
+        assertTrue(r.id in c.ui.value.unsure)
+        bridge.clock += 400_000
+        c.onPending(emptyList())
+        assertEquals("may have arrived", c.ui.value.history.first().outcome)
+    }
+
+    @Test fun `a vault store with no answer says it may have been remembered, for a value as for a file, and offers no resend to the asker`() = runBlocking {
+        withKey()
+        bridge.files = true
+        val c = secrets(ready())
+        val r = input()
+        c.onPending(listOf(r))
+        c.setFileLimit(FileLimits.of(true, null))
+        bridge.onUnseal = { throw BridgeTimeout() }
+        // Not together: the store alone may have happened, and nothing was handed to the asker.
+        assertFalse(c.provide(r, "a-made-up-value", remember = true))
+        assertEquals(MAYBE_STORED_VALUE, c.ui.value.message)
+        assertTrue(c.ui.value.unsure.isEmpty())
+        assertFalse(c.provide(r, "", remember = true, file = pickedVaultFile(100)))
+        assertEquals(MAYBE_STORED, c.ui.value.message)
+        assertEquals(0, bridge.sent.count { it.first == "secrets.provide" })
     }
 
     @Test fun `a stored file's reveal says it is a file, never garbage`() = runBlocking {

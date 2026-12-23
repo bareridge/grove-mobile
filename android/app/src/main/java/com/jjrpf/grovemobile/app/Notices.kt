@@ -327,8 +327,26 @@ data class PushData(val count: Int, val tag: String, val open: String?, val kind
 
 open class BridgeError(message: String) : Exception(message)
 
-/** The bridge did not answer in time. What was sent may still have arrived: a caller that sent something big says so, rather than "failed". */
+/** A request was handed to the connection and no answer came: it timed out, or the connection dropped after that point. What it carried may still have arrived. */
 class BridgeTimeout(message: String = "The bridge didn't answer.") : BridgeError(message)
+
+/**
+ * How a secret's send ended, the one type that requests, the vault and `together` share, for files and typed values alike:
+ * [NotSent] nothing left the phone (it failed, or was cancelled, before the message was handed to the connection): retry is offered;
+ * [Unknown] it was handed over and no answer came (a timeout, or the connection dropped): it may have arrived, and is never later called sent;
+ * [Sent] the bridge said ok; [Expired] and [Elsewhere] come from the bridge or the clock. [word] is what history records.
+ */
+enum class SendEnd(val word: String) {
+    NotSent("not sent"), Unknown("may have arrived"), Sent("sent"), Expired("expired"), Elsewhere("answered elsewhere");
+
+    companion object {
+        /** How a request that left the bridge's list ended: a send of unknown fate stays unknown; otherwise the clock decides between expired and answered elsewhere. */
+        fun gone(unknown: Boolean, lapsed: Boolean): SendEnd = if (unknown) Unknown else if (lapsed) Expired else Elsewhere
+    }
+}
+
+/** What a send that was handed over and not answered raises: the fate of what it carried is [SendEnd.Unknown]. */
+class SendUnknown(message: String) : BridgeError(message)
 
 /** Numbers the requests sent on one connection and hands each answer (`ok` or `error`, by `id`) to whoever asked. */
 class Calls {
@@ -339,6 +357,10 @@ class Calls {
         val id = ids.getAndIncrement()
         return id to CompletableDeferred<Msg>().also { pending[id] = it }
     }
+
+    /** How many requests wait for an answer, and the id of the newest (for tests of what a connection does to them). */
+    internal fun waiting(): Int = pending.size
+    internal fun lastId(): Int = ids.get() - 1
 
     fun forget(id: Int) {
         pending.remove(id)
@@ -360,7 +382,7 @@ class Calls {
     }
 
     fun failAll(why: String) {
-        pending.keys.toList().forEach { id -> pending.remove(id)?.complete(Msg.Error(id, why)) }
+        pending.keys.toList().forEach { id -> pending.remove(id)?.complete(Msg.Error(id, why, lost = true)) }
     }
 }
 
@@ -371,6 +393,4 @@ interface Link {
     /** Like [call], for a request the bridge answers with a message of its own (the vault's), which is handed back as it is. */
     suspend fun ask(type: String, fields: JSONObject = JSONObject(), timeoutMs: Long = 15_000): Msg = call(type, fields)
 
-    /** Bytes handed to the connection and not yet uploaded, for a progress bar while a big message goes; -1 when this link cannot tell. */
-    fun queuedBytes(): Long = -1
 }
