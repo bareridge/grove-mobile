@@ -648,6 +648,8 @@ class BigUploadTest {
         return c
     }
 
+    private fun diag(r: BigRig, c: ChatController) = "phases=${r.views.map { it.phase }} attachments=${c.attachments.value.map { it.state }} calls=${r.bridge.calls} deleted=${r.bridge.deleted.size}"
+
     private class Huge(override val size: Long) : UploadSource {
         override fun open(offset: Long): InputStream = throw AssertionError("a file this size is never read whole")
     }
@@ -682,14 +684,14 @@ class BigUploadTest {
         r.scope.testScheduler.runCurrent()
         r.idle()
         val a = c.attachments.value.single()
-        assertEquals(Attachment.State.Held, a.state)
-        assertTrue(c.submit("a plain message", "claude"))
-        assertTrue(frames.any { it.contains("a plain message") })
-        assertEquals(1, c.attachments.value.size) // still there, to be resumed or cancelled
+        assertEquals(diag(r, c), Attachment.State.Held, a.state)
+        assertTrue(diag(r, c), c.submit("a plain message", "claude"))
+        assertTrue(diag(r, c) + frames, frames.any { it.contains("a plain message") })
+        assertEquals(diag(r, c), 1, c.attachments.value.size) // still there, to be resumed or cancelled
         c.removeAttachment(c.attachments.value.single().id) // cancel: it goes once the bridge has confirmed
         r.idle()
-        assertTrue(c.attachments.value.isEmpty())
-        assertEquals(1, r.bridge.deleted.size)
+        assertTrue(diag(r, c), c.attachments.value.isEmpty())
+        assertEquals(diag(r, c), 1, r.bridge.deleted.size)
     }
 
     @Test fun `only an upload that is hashing or sending holds a message back, the others wait for the person or the bridge`() {
@@ -718,14 +720,14 @@ class BigUploadTest {
         c.attachPicked("big.bin", "", "content://picked/1", FillSource(30L shl 20))
         r.scope.testScheduler.runCurrent()
         r.idle()
-        assertEquals(UploadPhase.CancelPending, c.attachments.value.single().upload?.phase)
-        assertTrue(c.submit("still works", "claude"))
-        assertEquals(1, c.attachments.value.size)
+        assertEquals(diag(r, c), UploadPhase.CancelPending, c.attachments.value.single().upload?.phase)
+        assertTrue(diag(r, c), c.submit("still works", "claude"))
+        assertEquals(diag(r, c), 1, c.attachments.value.size)
         reachable = true
         m.bridgeBack("b1") // the connection came back
         r.idle()
-        assertTrue(c.attachments.value.isEmpty())
-        assertEquals(1, r.bridge.deleted.size)
+        assertTrue(diag(r, c), c.attachments.value.isEmpty())
+        assertEquals(diag(r, c), 1, r.bridge.deleted.size)
     }
 
     @Test fun `an upload that went on while the chat was closed, or was interrupted, is back in the list when it is opened`() = runTest {
