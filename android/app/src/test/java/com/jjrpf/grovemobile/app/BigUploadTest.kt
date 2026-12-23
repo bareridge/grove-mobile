@@ -692,7 +692,7 @@ class BigUploadTest {
         assertEquals(1, r.bridge.deleted.size)
     }
 
-    @Test fun `only an upload that is hashing or sending holds a message back; the others wait for the person or the bridge`() {
+    @Test fun `only an upload that is hashing or sending holds a message back, the others wait for the person or the bridge`() {
         val base = Attachment(1, "big.bin", Attachment.State.Uploading)
         fun state(p: UploadPhase) = base.viewed(UploadView("k", "b", "w1:p1", "big.bin", "", p, 0, 10)).state
         for (p in listOf(UploadPhase.Hashing, UploadPhase.Starting, UploadPhase.Sending, UploadPhase.Finishing)) assertEquals(p.name, Attachment.State.Uploading, state(p))
