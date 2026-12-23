@@ -184,7 +184,7 @@ One person can have several groves: a work PC, WSL on that same PC, a home machi
 - **Zero-knowledge by shape.** The relay accepts a closed set of five short, constrained fields (`count`, `priority`, `/` or `/?pane=<id>`, and short lowercase slug `tag`/`kind`) and rejects the rest (`400`), so no title, agent word, URL or Tailscale address can be said through it, and it stores no token, only a hash for rate limiting. [docs/push-relay.md](../docs/push-relay.md) has the shape and the status codes (`410` makes the bridge drop a dead token, `429` doesn't).
 - **Rate limits per token, with overrides in KV.** A default per window, and `limit:<hash>` keys that raise, lower or remove it for one token (`unlimited` or a number), managed by `relay/scripts/token-limit.ts`. KV isn't atomic, so the limit is approximate by design: it stops a runaway bridge, it isn't a meter.
 - **The app needed almost nothing.** It already counts a bridge as able to push when `notify.get` lists `fcm`, with or without a `project` (a test now holds that); only the "can't push yet" hint changed to name the relay.
-- **Not run for real:** the relay is tested with fakes for Google and KV; deploying it, the bridge's `GM_FCM_RELAY_URL` (grove#173) and a push on a phone are still to be tried.
+- **Run for real:** a push through the deployed relay has been confirmed on a phone. The relay's own tests still use fakes for Google and KV.
 
 The other way, not taken: keep the bridge's WebSocket open from a foreground service and listen to `notices`. Nothing outside the tailnet is involved, but Android insists on a permanent "running" notification, the connection uses battery, and the OS can still kill it.
 

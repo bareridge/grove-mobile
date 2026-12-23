@@ -128,6 +128,47 @@ class UnifiedPushTest {
         assertEquals("This bridge doesn't offer UnifiedPush yet", notifyStatus(c.ui.value, true))
     }
 
+    @Test fun `the choice is not offered on a bridge without unifiedpush, and a Firebase subscription is untouched`() = runBlocking {
+        val (c, bridge, _) = setup(bridge = UpBridge(unified = false))
+        assertFalse(showMethodChoice(c.ui.value)) // still loading
+        c.refresh()
+        assertFalse(showMethodChoice(c.ui.value))
+        c.turnOn()
+        assertFalse(showMethodChoice(c.ui.value))
+        assertEquals("fcm", bridge.sub!!.delivery)
+        assertEquals(PushMethod.FCM, c.method())
+    }
+
+    @Test fun `the choice is offered when the bridge lists unifiedpush, and a Firebase subscription is untouched`() = runBlocking {
+        val (c, bridge, _) = setup()
+        assertFalse(showMethodChoice(c.ui.value)) // not while loading
+        c.refresh()
+        assertTrue(showMethodChoice(c.ui.value))
+        c.turnOn()
+        assertTrue(showMethodChoice(c.ui.value))
+        assertEquals("fcm", bridge.sub!!.delivery)
+        assertEquals(PushMethod.FCM, c.method())
+    }
+
+    @Test fun `the choice is still offered when unifiedpush is already the method, so it can be switched back`() = runBlocking {
+        val (c, bridge, mem) = setup(bridge = UpBridge(unified = false))
+        mem.first.setMethod("b1", PushMethod.UNIFIED)
+        assertTrue(showMethodChoice(c.ui.value)) // even before the bridge has answered
+        c.refresh()
+        assertTrue(showMethodChoice(c.ui.value))
+        assertNull(bridge.sub)
+        c.chooseMethod(PushMethod.FCM)
+        assertEquals(PushMethod.FCM, c.method())
+        assertFalse(showMethodChoice(c.ui.value))
+    }
+
+    @Test fun `a build without firebase draws no choice, and says plainly what a stable bridge lacks`() = runBlocking {
+        val (c, _, _) = setup(firebase = false, bridge = UpBridge(unified = false))
+        c.refresh()
+        assertFalse(showMethodChoice(c.ui.value))
+        assertTrue(bridgeCannotPush(PushMethod.UNIFIED).contains("GM_UNIFIEDPUSH=on"))
+    }
+
     @Test fun `no distributor installed says so and subscribes nothing`() = runBlocking {
         val (c, bridge, mem) = setup(installed = emptyList(), firebase = false)
         c.refresh()
