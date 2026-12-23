@@ -728,7 +728,7 @@ class VaultTest {
         assertEquals(0, bridge.sent.count { it.first == "vault.unseal" || it.first == "secrets.provide" })
     }
 
-    @Test fun `a timeout in the vault's first request, with together, sent nothing: no unknown, and a retry works`() = runBlocking {
+    @Test fun `a timeout in the vault's first request, with together, sent nothing so it is no unknown and a retry works`() = runBlocking {
         withKey()
         bridge.files = true
         bridge.together = true
