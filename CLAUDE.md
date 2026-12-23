@@ -1,6 +1,6 @@
 # CLAUDE.md — grove-mobile
 
-A phone app for herdr sessions and grove: `web/` (the app), `android/` (a shell around it), consuming the Grove Bridge daemon (in [`bareridge/grove`'s bridge](https://github.com/bareridge/grove/tree/v1.2.3-edge.81/bridge)) (pinned in `package.json`). The README says how to run it; `docs/how-we-work.md` says why it's shaped this way and how we work on it. Read both before a change.
+A phone app for herdr sessions and grove: `web/` (the app), `android/` (a shell around it), consuming the Grove Bridge daemon (in [`bareridge/grove`'s bridge](https://github.com/bareridge/grove/tree/v1.2.3-edge.88/bridge)) (pinned in `package.json`). The README says how to run it; `docs/how-we-work.md` says why it's shaped this way and how we work on it. Read both before a change.
 
 ## Principles
 - **grove decides, the app draws.** Workflow rules live in grove and reach the bridge as `grove ... --json`; actions run `grove` commands, whose checks and refusals are shown as they are. Never re-derive a grove rule in the bridge or the app. A feature that needs workflow data grove doesn't give yet needs a grove change first.
