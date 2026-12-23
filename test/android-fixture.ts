@@ -89,7 +89,7 @@ export function fakeMachine(over: { env?: Record<string, string>; hasDevice?: (p
         if (a[0] === "stats") return ok("1.2GB / 4.295GB\n");
         if (a[0] === "rm") return (f.running = false), ok();
         if (a[0] === "run" && a.includes("cvd")) {
-          const dir = a[a.indexOf("-v") + 1].split(":")[0];
+          const dir = a[a.indexOf("-v") + 1].replace(/:\/cvd.*$/, ""); // not split(":"): a Windows path has one
           mkdirSync(dir, { recursive: true });
           writeFileSync(join(dir, "boot.img"), "x");
           return ok();
