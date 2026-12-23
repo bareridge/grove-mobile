@@ -518,6 +518,10 @@ The bridge works out the diff (`diff.get` and `diff`, from its `diff` extension:
 
 ## Android app
 
+### Trying the app on a virtual phone
+
+`bun scripts/android/emu.ts` runs the app on a virtual Android phone (Cuttlefish in rootless podman, on a Linux machine with KVM) that an agent can look at and tap, paired only with a throwaway bridge of made-up data. See [docs/android-emulator.md](docs/android-emulator.md).
+
 ### Servers and previews (native app)
 
 **Serve** on a worktree's sheet (its **Preview** page) lists the ports that worktree's processes listen on (`preview.list`: the process's name and script, like `node vite`, never its arguments). Tap one, then **Open here** to see the page in the app's own browser (hot reload works) or **In browser** for the system's. With exactly one server listening, the page opens it straight away. The page is the dev server's own, shown through the bridge's preview listener behind your Tailscale login; one preview at a time per browser, opening another replaces it.

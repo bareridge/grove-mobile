@@ -240,7 +240,7 @@ The other way, not taken: keep the bridge's WebSocket open from a foreground ser
 - **Finishing is not a grove action.** It types `/finish-ticket` into the worktree's agent pane (`send`), as the web app does, so there is no result to wait for.
 - **A slow action stays on screen.** `ActionLog` keeps what was sent until its `grove.result` arrives. If the connection drops first, the run says grove may still be working instead of claiming it failed, and a late answer still lands on it.
 - **Nothing new in the bridge.** Everything needed was already in the protocol, so `docs/bridge-protocol.md` is unchanged.
-- **Not run on a device.** This machine has no emulator: the message building, parsing, action rules and run log are JVM-tested; the Compose screens are only compiled.
+- **Not run on a device in CI.** CI has no emulator (a person or an agent can try a build on the virtual phone, `docs/android-emulator.md`, GH-80): the message building, parsing, action rules and run log are JVM-tested; the Compose screens are only compiled.
 
 ## The native app looks like the web app (#42)
 
@@ -390,3 +390,7 @@ Code says *what* the program does. It rarely says *why*, what we tried that didn
 - **Approving is the usual unseal,** with the key sealed to `recipient` instead of the bridge's `vaultKey`, one fingerprint, the usual signed text (which holds the box's hash and `recipient`). Deny is a normal `secrets.decide`.
 - **The pin is unchanged** (edge.53): #97 is on `edge` but no tag has it yet; it moves to the first edge tag that does.
 - **Not run on a device:** JVM tests only; the card is compiled in CI.
+
+## Trying the app on a virtual phone (GH-80)
+
+`scripts/android/emu.ts` runs the app on a virtual phone so an agent can see what CI only compiles. The decisions, so they aren't undone: **the phone only pairs with a throwaway bridge** (made-up data, its own home, no login), because a phone paired with a real bridge could approve its own requests; **the app is not changed to be testable** (the throwaway CA goes into the phone's certificate store, which a userdebug phone allows), so what is tested is what ships; **settling is by screenshot**, because reading the elements costs 2 s and a screenshot 0.25 s; **text the tool can't read is said, not guessed** (Compose doesn't expose every label); and **every limit is built in** (its own adb server and serial, one phone, 4 GB, idle shutdown, pinned images, the download's size said first). Direction: the app's text fields should expose their labels to accessibility, which helps real users and this tool alike.
