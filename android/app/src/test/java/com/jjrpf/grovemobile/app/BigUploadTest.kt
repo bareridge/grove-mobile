@@ -129,7 +129,7 @@ private class BigRig(scope: TestScope, val data: ByteArray = bigBytes(300_000), 
     val napped = ArrayList<Long>()
     val scope = scope
     var onView: (UploadView) -> Unit = {}
-    fun idle() = scope.testScheduler.advanceUntilIdle()
+    fun idle() { scope.testScheduler.advanceUntilIdle(); scope.testScheduler.runCurrent(); scope.testScheduler.advanceUntilIdle() }
     fun job(key: String = "k1") = UploadJob(key, "b1", "w1:p1", "content://picked/1", "big.bin", "", data.size.toLong())
     fun upload(job: UploadJob = job(), source: UploadSource? = BigBytes(data)): BigUpload =
         BigUpload(job, source, api, store, { metered }, scope, EmptyCoroutineContext, nap = { napped.add(it) }, onChange = { views.add(it); onView(it) })
