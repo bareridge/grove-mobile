@@ -96,6 +96,34 @@ data class VaultUi(
 /** What is said when a stored file went and no answer came in time: it may well be there. */
 internal const val MAYBE_STORED = "No answer yet. The file may have been remembered: check the vault's list before saving it again."
 
+/** What the vault can be asked to do through one `vault.unseal`: each has its own words when no answer comes (see [noAnswerWords]). */
+enum class VaultOp(val wire: String) {
+    Setup("setup"), Store("store"), Read("read"), Enroll("enroll"), List("list"), Reveal("reveal"), Forget("forget"),
+    /** Gets the key back from the backup: asks the vault to list its names with it (the wire op is `list`, so it is named, never derived). */
+    Restore("list");
+
+    companion object {
+        /** The operation a request's wire `op` names (a `list` is a list: restore says so itself). */
+        fun of(op: String): VaultOp = values().firstOrNull { it.wire == op && it != Restore } ?: List
+    }
+}
+
+/**
+ * What to say when [op] was handed to the bridge and no answer came (a timeout, or the connection dropped): the one place these words are made,
+ * with no default branch, so a new operation can't get another one's words. Only a store speaks of a value that "may have been remembered";
+ * [file] and [together] (the same message also hands the value to the asker) only matter to it.
+ */
+fun noAnswerWords(op: VaultOp, file: Boolean = false, together: Boolean = false): String = when (op) {
+    VaultOp.Store -> if (together) (if (file) MAYBE_ARRIVED else MAYBE_ARRIVED_VALUE) else (if (file) MAYBE_STORED else MAYBE_STORED_VALUE)
+    VaultOp.Setup -> "No answer yet. The vault may have been set up: check Settings → Vault before setting it up again."
+    VaultOp.Read -> "No answer yet. The read may have been approved: check the agent's terminal before approving it again."
+    VaultOp.Enroll -> "No answer yet. The browser may have been given the key: check Settings → Vault before approving it again."
+    VaultOp.List -> "No answer yet. The list didn't load: try again."
+    VaultOp.Reveal -> "No answer yet. Nothing was shown: try again."
+    VaultOp.Forget -> "No answer yet: it may have been deleted. Check the list."
+    VaultOp.Restore -> "No answer yet, so the key wasn't kept: try again."
+}
+
 /** The same for a typed value. */
 internal const val MAYBE_STORED_VALUE = "No answer yet. The value may have been remembered: check the vault's list before saving it again."
 
@@ -192,14 +220,14 @@ class VaultController(
      * under one fingerprint and one signature, for a bridge that said `together`. Throws [BridgeError] when it can't; then
      * nothing was handed over (the bridge checks everything before it stores, and hands over only after it stored).
      */
-    suspend fun storeAndProvide(name: String, value: String, input: PendingSecret, sealed: ByteArray, file: PickedSecretFile? = null) {
+    suspend fun storeAndProvide(name: String, value: String, input: PendingSecret, sealed: ByteArray, file: PickedSecretFile? = null, onSend: (() -> Unit)? = null) {
         val raw = file?.claim()
         try {
             val bytes = if (raw != null) storableFile(name, raw, true) else storable(name, value)
             try {
                 requireKey()
                 val r = open("store", name)
-                val res = withKey { key, ok -> unseal(r, key, bytes, null, ok, input to sealed, file = if (raw != null) file else null) }
+                val res = withKey { key, ok -> unseal(r, key, bytes, null, ok, input to sealed, file = if (raw != null) file else null, onSend = onSend) }
                 if (!res.provided) throw BridgeError("The value was remembered, but the bridge didn't hand it over.")
             } finally {
                 if (raw == null) bytes.fill(0)
@@ -322,7 +350,7 @@ class VaultController(
             if (key.size < 16 || key.size > 200 || !text.trim().all { it.code in 33..126 }) throw BridgeError("That doesn't look like the vault's key: paste it as it is in 1Password.")
             if (!state.value.setup) throw BridgeError("The vault isn't set up yet.")
             val r = open("list", "")
-            val res = unseal(r, key, null, null)
+            val res = unseal(r, key, null, null, op = VaultOp.Restore)
             try { keys.save(key) } catch (e: SignerError) { throw BridgeError(e.message ?: "This phone couldn't keep the key.") }
             update { copy(hasKey = true, names = res.names.sorted(), message = "The vault key is back on this phone.", ok = true) }
         } finally {
@@ -388,7 +416,7 @@ class VaultController(
      * unseal for it. A setup carries no key, only the one-time [recipient] the new key comes back sealed to.
      * Returns the result, or throws [BridgeError] with the bridge's own fixed words.
      */
-    private suspend fun unseal(r: PendingSecret, key: ByteArray?, value: ByteArray?, recipient: ByteArray?, approved: OneSignature? = null, input: Pair<PendingSecret, ByteArray>? = null, sealTo: ByteArray? = null, recipient2: ByteArray? = null, file: PickedSecretFile? = null): Msg.VaultResult {
+    private suspend fun unseal(r: PendingSecret, key: ByteArray?, value: ByteArray?, recipient: ByteArray?, approved: OneSignature? = null, input: Pair<PendingSecret, ByteArray>? = null, sealTo: ByteArray? = null, recipient2: ByteArray? = null, file: PickedSecretFile? = null, op: VaultOp = VaultOp.of(r.op), onSend: (() -> Unit)? = null): Msg.VaultResult {
         if (r.lapsed(now())) throw BridgeError("That request has lapsed.")
         val device = devices.deviceId(bridgeId) ?: throw BridgeError("Pair this phone first: Settings → Secrets.")
         // An enroll seals to the browser's own key (`sealTo`), not the bridge's `vaultKey`.
@@ -439,14 +467,16 @@ class VaultController(
                 input?.let { (ir, ct) -> f.put("input", JSONObject().put("request", ir.id).put("ciphertext", enc.encodeToString(ct)).also { if (ir.pubkey2.isNotEmpty()) it.put("seal", INPUT_VERSION_V2); if (filename != null) it.put("kind", "file").put("filename", filename) }) }
                 if (!big) {
                     // A second or two on a Pi, and the bridge stops the vault itself after 30 s: wait a little longer than that.
-                    try { link.ask("vault.unseal", f, 45_000) } catch (e: BridgeTimeout) { throw SendUnknown(if (input != null) MAYBE_ARRIVED_VALUE else MAYBE_STORED_VALUE) }
+                    onSend?.invoke()
+                    try { link.ask("vault.unseal", f, 45_000) } catch (e: BridgeTimeout) { throw SendUnknown(noAnswerWords(op, file = false, together = input != null)) }
                 } else {
-                    // A big message gets time to upload, and says how far it is; no answer in time means it may have arrived.
+                    // A big message gets time to upload (its bar is indeterminate: the connection can't say how much has gone); no answer in time means it may have arrived.
                     val wire = (sealedValue?.size ?: 0) * 4L / 3 + (input?.second?.size ?: 0) * 4L / 3 + 2048
+                    onSend?.invoke()
                     try {
                         link.ask("vault.unseal", f, FileLimits.answerTimeoutMs(wire, 45_000))
                     } catch (e: BridgeTimeout) {
-                        throw SendUnknown(if (input != null) MAYBE_ARRIVED else MAYBE_STORED)
+                        throw SendUnknown(noAnswerWords(op, file = true, together = input != null))
                     }
                 }
             }

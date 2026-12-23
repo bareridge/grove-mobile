@@ -216,8 +216,10 @@ private fun SecretCard(controller: SecretsController, r: PendingSecret, ui: Secr
                     PillButton("Deny", { typed = ""; file?.let { dropFile(sending, it) }; file = null; scope.launch { controller.deny(r) } }, Modifier.weight(1f), danger = true, enabled = !ui.busy && ui.registered)
                     PillButton("Send", {
                         sending = scope.launch { if (controller.provide(r, typed, keep && canKeep, file)) { typed = ""; file = null } }
-                    }, Modifier.weight(1f), primary = true, enabled = !ui.busy && ui.registered && (typed.isNotEmpty() || file?.isFile == true))
+                    }, Modifier.weight(1f), primary = true, enabled = !ui.busy && ui.registered && r.id !in ui.unsure && (typed.isNotEmpty() || file?.isFile == true))
                 }
+                // Handed over and not answered, also after a reconnect: no second send until the bridge says what happened.
+                if (r.id in ui.unsure) Text("This may already have arrived: check the agent's terminal. It can't be sent again from here until the bridge answers.", color = Quiet, style = MaterialTheme.typography.bodySmall)
                 ui.progress?.let { SendProgressRow(it) { sending?.cancel() } }
             } else if (r.isVault && !lapsed) {
                 // An agent wants a secret the vault holds: approving unseals it for this one read, then it seals again.

@@ -138,7 +138,7 @@ fun parsePairDetail(detail: String): PairDetail? =
 fun approvalText(r: PendingSecret, decision: String, scope: SecretScope): String =
     listOf("grove-secret-v1", r.id, r.ref, r.nonce, r.expires.toString(), decision, scope.wire).joinToString("\n")
 
-/** One request this phone saw, and how it ended: "approved", "sent" (a typed value), "denied", "expired" or "answered elsewhere". */
+/** One request this phone saw, and how it ended ([SendEnd.word] for a send: "sent", "may have arrived", "expired", "answered elsewhere"), or "approved" or "denied". */
 data class SecretEntry(val id: String, val ref: String, val worktree: String, val agent: String, val machine: String, val outcome: String, val scope: String, val at: Long) {
     fun toJson(): JSONObject = JSONObject().put("id", id).put("ref", ref).put("worktree", worktree).put("agent", agent).put("machine", machine).put("outcome", outcome).put("scope", scope).put("at", at)
 
@@ -275,7 +275,8 @@ class SecretsController(
         val unsure = state.value.unsure
         gone.forEach { history = SecretHistory.add(history, entry(it, SendEnd.gone(it.id in unsure, it.lapsed(now())).word, "")) }
         if (history !== state.value.history) store.setHistory(bridgeId, history)
-        update { copy(pending = list, history = history, unsure = unsure.filter { id -> list.any { it.id == id } }.toSet()) }
+        // It stays unknown across a reconnect (which empties the list, and may list the request again), until the request is gone for good: lapsed.
+        update { copy(pending = list, history = history, unsure = unsure.filterNot { id -> gone.any { it.id == id && it.lapsed(now()) } }.toSet()) }
     }
 
     /** Pairs this phone: makes the key (if there is none) and registers its public half with the one-time [code] the bridge's machine printed. */
@@ -332,13 +333,18 @@ class SecretsController(
      * A file is **owned by this send** from the moment it starts to the moment it ends: it claims the bytes, and nothing else reads or wipes them
      * (a wipe asked for meanwhile waits for this to end). It is sealed off the main thread, in pieces, with [SecretsUi.progress]; cancelling the
      * coroutine stops it, until the ciphertext is on its way. Just before it goes, the bytes are checked against the hash taken when the file was read.
-     * Hashing, base64 and building the message happen off the main thread too. A message this big gets time to upload (and say how far it is); if no
-     * answer comes in time, the card says the file may have arrived, and settles by itself when the bridge takes the request off its list.
+     * Hashing, base64 and building the message happen off the main thread too. A message this big gets time to upload (its bar is indeterminate); the request is
+     * marked in flight just before the message is handed over, and if no answer comes (a timeout, or a dropped connection) it stays [SendEnd.Unknown]:
+     * the card says it may have arrived, offers no second send (also across a reconnect), and history says "may have arrived", never "sent".
      * With [remember] the value is first remembered in the Grove vault, the person's own choice for this one secret;
      * if that fails nothing is sent, so nothing happens that the person didn't tick.
      */
     suspend fun provide(r: PendingSecret, value: String, remember: Boolean = false, file: PickedSecretFile? = null): Boolean {
         var sent = false
+        // Marked just before the message is handed to the connection, so a list update that arrives ahead of the answer (or a lost answer) can't be mistaken for "answered elsewhere";
+        // cleared when the fate is known: the bridge answered (ok or an error), or the message never left.
+        val inFlight = { update { copy(unsure = unsure + r.id) } }
+        val settled = { update { copy(unsure = unsure - r.id) } }
         val raw = file?.claim()
         try {
             try {
@@ -380,18 +386,18 @@ class SecretsController(
                         try {
                             if (v.ui.value.together) {
                                 // One fingerprint, one signature, one message: the bridge remembers it and hands it over, or does neither.
-                                v.storeAndProvide(r.name, value, r, sealed, file)
+                                v.storeAndProvide(r.name, value, r, sealed, file, onSend = inFlight)
                                 finish(r, SendEnd.Sent.word, "vault")
                                 sent = true
                                 return@guarded
                             }
                             v.store(r.name, value, file)
                         } catch (e: SendUnknown) {
-                            // Only the one message that also hands the value over may have delivered it; a store alone sent nothing to the asker.
+                            // Stays marked in flight when it was the one message that also hands the value over (marked just before it went); a store alone sent nothing to the asker.
                             // (A timeout in the vault's first, small request never comes here: nothing was handed over then, and it is retried.)
-                            if (v.ui.value.together) update { copy(unsure = unsure + r.id) }
                             throw BridgeError(e.message.orEmpty())
                         } catch (e: BridgeError) {
+                            settled()
                             throw BridgeError("Nothing was sent: ${e.message} Untick \"Remember in Grove vault\" to send it without keeping it.")
                         }
                     }
@@ -406,7 +412,8 @@ class SecretsController(
                             val f = JSONObject().put("request", r.id).put("device", device)
                                 .put("ciphertext", Base64.getEncoder().encodeToString(sealed)).put("signature", Base64.getEncoder().encodeToString(signature))
                             if (key2 != null) f.put("seal", INPUT_VERSION_V2)
-                            try { link.call("secrets.provide", f) } catch (e: BridgeTimeout) { update { copy(unsure = unsure + r.id) }; throw BridgeError(MAYBE_ARRIVED_VALUE) }
+                            inFlight()
+                            try { link.call("secrets.provide", f) } catch (e: BridgeTimeout) { throw BridgeError(MAYBE_ARRIVED_VALUE) } catch (e: BridgeError) { settled(); throw e }
                         } else {
                             withContext(work) {
                                 // The last guard: the bytes are still what was read (they were sealed a moment ago, and nothing may have touched them since).
@@ -416,12 +423,15 @@ class SecretsController(
                                     .put("kind", "file").put("filename", filename)
                                 if (key2 != null) f.put("seal", INPUT_VERSION_V2)
                                 val wire = sealed.size * 4L / 3 + 1024
+                                inFlight()
                                 try {
                                     // The connection says nothing about how much of a message has gone, so this bar is indeterminate, never a made-up percentage.
                                     link.ask("secrets.provide", f, FileLimits.answerTimeoutMs(wire)) as? Msg.Ok ?: throw BridgeError("The bridge answered something unexpected.")
                                 } catch (e: BridgeTimeout) {
-                                    update { copy(unsure = unsure + r.id) }
                                     throw BridgeError(MAYBE_ARRIVED)
+                                } catch (e: BridgeError) {
+                                    settled()
+                                    throw e
                                 }
                             }
                         }
@@ -469,7 +479,7 @@ class SecretsController(
     private fun finish(r: PendingSecret, outcome: String, scope: String) {
         val history = SecretHistory.add(state.value.history, entry(r, outcome, scope))
         store.setHistory(bridgeId, history)
-        update { copy(pending = pending.filterNot { it.id == r.id }, history = history, message = null) }
+        update { copy(pending = pending.filterNot { it.id == r.id }, history = history, message = null, unsure = unsure - r.id) }
     }
 
     private suspend fun guarded(block: suspend () -> Unit) {

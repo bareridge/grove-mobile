@@ -474,7 +474,56 @@ class SecretBigFileTest {
         // The request leaves the list: it stays "may have arrived", never "sent" (the bridge also drops what expired or was answered elsewhere).
         c.onPending(emptyList())
         assertEquals("may have arrived", c.ui.value.history.first().outcome)
+    }
+
+    @Test fun `a reconnect that empties the list and lists the request again still offers no second send`() = runBlocking {
+        val c = controller(true, 5_242_880)
+        val r = fileRequest()
+        c.onPending(listOf(r))
+        bridge.onAsk = { throw BridgeTimeout() }
+        assertFalse(c.provide(r, "", false, pickedFile(100)))
+        c.onPending(emptyList())
+        c.onPending(listOf(r))
+        assertTrue(r.id in c.ui.value.unsure)
+        bridge.onAsk = {}
+        assertFalse(c.provide(r, "", false, pickedFile(100)))
+        assertTrue(c.ui.value.message!!.contains("already sent"))
+        assertTrue(bridge.sent.isEmpty())
+        // Only once the request is gone for good (it lapsed) is it forgotten.
+        val later = SecretsController("b1", bridge, signer, FileStore(), now = { 3_000_000L })
+        assertTrue(later.ui.value.unsure.isEmpty())
+    }
+
+    @Test fun `a list update that comes before the lost answer is still may have arrived, and one before the answer is sent`() = runBlocking {
+        var c = controller(true, 5_242_880)
+        val r = fileRequest()
+        c.onPending(listOf(r))
+        // The bridge shortened its list, then the answer was lost.
+        bridge.onAsk = { c.onPending(emptyList()); throw BridgeTimeout() }
+        assertFalse(c.provide(r, "", false, pickedFile(100)))
+        assertEquals("may have arrived", c.ui.value.history.first().outcome)
+        // The list shortened first and the ok then came: sent.
+        c = controller(true, 5_242_880)
+        c.onPending(listOf(r))
+        bridge.onAsk = { c.onPending(emptyList()) }
+        assertTrue(c.provide(r, "", false, pickedFile(100)))
+        assertEquals("sent", c.ui.value.history.first().outcome)
+        assertEquals(1, c.ui.value.history.count { it.id == r.id })
         assertTrue(c.ui.value.unsure.isEmpty())
+    }
+
+    @Test fun `a send refused after it was marked in flight is not unknown, and retry is open`() = runBlocking {
+        val refusing = object : Link {
+            var refuse = true
+            override suspend fun call(type: String, fields: JSONObject): Msg.Ok { if (refuse) throw BridgeError("Not connected to the bridge."); return Msg.Ok(1, false) }
+        }
+        val c = SecretsController("b1", refusing, signer, FileStore(), now = { 1_000_000L })
+        val r = fileRequest()
+        c.onPending(listOf(r))
+        assertFalse(c.provide(r, "v"))
+        assertTrue(c.ui.value.unsure.isEmpty())
+        refusing.refuse = false
+        assertTrue(c.provide(r, "v"))
     }
 
     @Test fun `an unknown send that then expires is still may have arrived, not sent and not expired`() = runBlocking {

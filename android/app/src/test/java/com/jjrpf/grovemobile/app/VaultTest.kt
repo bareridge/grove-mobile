@@ -787,6 +787,49 @@ class VaultTest {
         assertEquals(0, bridge.sent.count { it.first == "secrets.provide" })
     }
 
+    @Test fun `every vault operation has its own words when no answer comes, and only a store speaks of remembering`() {
+        val said = VaultOp.values().associateWith { noAnswerWords(it) }
+        assertEquals(VaultOp.values().size, said.values.toSet().size)
+        for ((op, words) in said) {
+            assertTrue("$op: $words", words.startsWith("No answer yet"))
+            if (op != VaultOp.Store) {
+                assertFalse("$op: $words", words.contains("remembered"))
+                assertFalse("$op: $words", words.contains("value"))
+            }
+        }
+        assertTrue(noAnswerWords(VaultOp.Forget).contains("deleted"))
+        assertEquals(MAYBE_STORED, noAnswerWords(VaultOp.Store, file = true))
+        assertEquals(MAYBE_STORED_VALUE, noAnswerWords(VaultOp.Store))
+        assertEquals(MAYBE_ARRIVED, noAnswerWords(VaultOp.Store, file = true, together = true))
+        assertEquals(MAYBE_ARRIVED_VALUE, noAnswerWords(VaultOp.Store, together = true))
+        // A wire op names its operation; a list is a list (restore says so itself).
+        assertEquals(VaultOp.Setup, VaultOp.of("setup"))
+        assertEquals(VaultOp.List, VaultOp.of("list"))
+        assertEquals(VaultOp.Forget, VaultOp.of("forget"))
+    }
+
+    @Test fun `no answer to a forget, a list, a setup, a read, a reveal or a restore never says remembered`() = runBlocking {
+        withKey()
+        bridge.reveal = true
+        bridge.onUnseal = { throw BridgeTimeout() }
+        val v = ready()
+        v.forget("API_TOKEN")
+        assertEquals(noAnswerWords(VaultOp.Forget), v.ui.value.message)
+        v.loadNames()
+        assertEquals(noAnswerWords(VaultOp.List), v.ui.value.message)
+        assertNull(v.reveal("API_TOKEN"))
+        assertEquals(noAnswerWords(VaultOp.Reveal), v.ui.value.message)
+        v.restore("a-made-up-vault-key-0123456789")
+        assertEquals(noAnswerWords(VaultOp.Restore), v.ui.value.message)
+        val read = bridge.newRequest("read", "API_TOKEN")
+        val e = try { v.approve(read); null } catch (e: BridgeError) { e.message }
+        assertEquals(noAnswerWords(VaultOp.Read), e)
+        bridge.setup = false
+        val fresh = ready()
+        fresh.setUp()
+        assertEquals(noAnswerWords(VaultOp.Setup), fresh.ui.value.message)
+    }
+
     @Test fun `a stored file's reveal says it is a file, never garbage`() = runBlocking {
         withKey()
         bridge.reveal = true

@@ -58,7 +58,7 @@ object FileLimits {
  *
  * Who owns the bytes: a send [claim]s them from the moment it starts and [release]s them when it ends, and only a send is ever reading them. A [wipe] asked for
  * while a send holds them (a tap on Remove, the card going away, the request lapsing) is not done then: it is done when the last send lets go, so the bytes
- * being sealed are never zeroed under it. The screen cancels the send, waits for it to stop, and then wipes.
+ * being sealed are never zeroed under it. The screen cancels the send and wipes: the wipe itself waits for the send to let go.
  */
 class PickedSecretFile(val name: String, val size: Int, val text: String, private var raw: ByteArray? = null) {
     /** SHA-256 of the bytes as they were read: what a send checks them against just before sending. */
