@@ -39,6 +39,15 @@ const val TOGETHER_VERSION = "grove-together-v1"
 /** The longest value (bytes) the bridge accepts. */
 const val MAX_INPUT_BYTES = 4096
 
+/** Seals a file in pieces of this many bytes, so progress can be shown and a cancel takes effect between them. */
+const val SEAL_CHUNK = 64 * 1024
+
+/**
+ * Told as sealing goes: [done] of [total] plaintext bytes are sealed. It may throw a CancellationException to stop the sealing
+ * (nothing is kept of a stopped one); it runs on the sealing thread, so it must not touch the screen.
+ */
+fun interface SealProgress { fun at(done: Int, total: Int) }
+
 private val SPKI_X25519 = byteArrayOf(0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x6e, 0x03, 0x21, 0x00)
 private val PKCS8_X25519 = byteArrayOf(0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x6e, 0x04, 0x22, 0x04, 0x20)
 private val BASE_POINT = ByteArray(32).also { it[0] = 9 }
@@ -96,14 +105,18 @@ fun sealInput(
     value: ByteArray, pubkey: ByteArray, requestId: String, nonce: String,
     ephemeral: ByteArray = randomBytes(32),
     iv: ByteArray = randomBytes(12),
-): ByteArray = sealWith(INPUT_VERSION, value, pubkey, requestId, nonce, ephemeral, iv)
+    maxBytes: Int = MAX_INPUT_BYTES,
+    progress: SealProgress? = null,
+): ByteArray = sealWith(INPUT_VERSION, value, pubkey, requestId, nonce, ephemeral, iv, maxBytes, progress)
 
 /** The same, for the vault ("grove-vault-v1"): the unseal key or a value to remember, sealed to the request's one-time [vaultKey]. */
 fun sealVault(
     value: ByteArray, vaultKey: ByteArray, requestId: String, nonce: String,
     ephemeral: ByteArray = randomBytes(32),
     iv: ByteArray = randomBytes(12),
-): ByteArray = sealWith(VAULT_VERSION, value, vaultKey, requestId, nonce, ephemeral, iv)
+    maxBytes: Int = MAX_INPUT_BYTES,
+    progress: SealProgress? = null,
+): ByteArray = sealWith(VAULT_VERSION, value, vaultKey, requestId, nonce, ephemeral, iv, maxBytes, progress)
 
 /**
  * Opens a vault seal made to the public key [publicRaw] whose private half is [privateRaw]: what the
@@ -149,8 +162,10 @@ fun sealHybrid(
     ephemeral: ByteArray = randomBytes(32),
     iv: ByteArray = randomBytes(12),
     kemRandom: SecureRandom = SecureRandom(),
+    maxBytes: Int = MAX_INPUT_BYTES,
+    progress: SealProgress? = null,
 ): ByteArray {
-    require(value.size <= MAX_INPUT_BYTES) { "That value is too long to send." }
+    require(value.size <= maxBytes) { "That value is too long to send." }
     val encapsulated = MLKEMGenerator(kemRandom).generateEncapsulated(MLKEMPublicKeyParameters(MLKEMParameters.ml_kem_768, pubkey2))
     val ct = encapsulated.encapsulation
     val ss2 = encapsulated.secret
@@ -159,14 +174,14 @@ fun sealHybrid(
     val cipher = Cipher.getInstance("AES/GCM/NoPadding")
     cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(128, iv))
     cipher.updateAAD("$requestId\n$nonce".toByteArray(Charsets.UTF_8))
-    return epk + ct + iv + cipher.doFinal(value)
+    return encryptAfter(cipher, epk + ct + iv, value, progress)
 }
 
-fun sealInputV2(value: ByteArray, pubkey: ByteArray, pubkey2: ByteArray, requestId: String, nonce: String): ByteArray =
-    sealHybrid(INPUT_VERSION_V2, value, pubkey, pubkey2, requestId, nonce)
+fun sealInputV2(value: ByteArray, pubkey: ByteArray, pubkey2: ByteArray, requestId: String, nonce: String, maxBytes: Int = MAX_INPUT_BYTES, progress: SealProgress? = null): ByteArray =
+    sealHybrid(INPUT_VERSION_V2, value, pubkey, pubkey2, requestId, nonce, maxBytes = maxBytes, progress = progress)
 
-fun sealVaultV2(value: ByteArray, vaultKey: ByteArray, vaultKey2: ByteArray, requestId: String, nonce: String): ByteArray =
-    sealHybrid(VAULT_VERSION_V2, value, vaultKey, vaultKey2, requestId, nonce)
+fun sealVaultV2(value: ByteArray, vaultKey: ByteArray, vaultKey2: ByteArray, requestId: String, nonce: String, maxBytes: Int = MAX_INPUT_BYTES, progress: SealProgress? = null): ByteArray =
+    sealHybrid(VAULT_VERSION_V2, value, vaultKey, vaultKey2, requestId, nonce, maxBytes = maxBytes, progress = progress)
 
 /**
  * Opens a hybrid box ([label]) made to the X25519 pair ([privateRaw], [publicRaw]) and the ML-KEM pair ([kemPrivate], [kemPublic]).
@@ -192,19 +207,40 @@ fun openHybrid(label: String, sealed: ByteArray, privateRaw: ByteArray, publicRa
 
 private fun randomBytes(n: Int): ByteArray = ByteArray(n).also { SecureRandom().nextBytes(it) }
 
-private fun sealWith(label: String, value: ByteArray, pubkey: ByteArray, requestId: String, nonce: String, ephemeral: ByteArray, iv: ByteArray): ByteArray {
-    require(value.size <= MAX_INPUT_BYTES) { "That value is too long to send." }
+private fun sealWith(label: String, value: ByteArray, pubkey: ByteArray, requestId: String, nonce: String, ephemeral: ByteArray, iv: ByteArray, maxBytes: Int, progress: SealProgress?): ByteArray {
+    require(value.size <= maxBytes) { "That value is too long to send." }
     val epk = x25519(ephemeral, BASE_POINT)
     val key = inputKey(x25519(ephemeral, pubkey), epk, pubkey, requestId, label)
     val cipher = Cipher.getInstance("AES/GCM/NoPadding")
     cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(128, iv))
     cipher.updateAAD("$requestId\n$nonce".toByteArray(Charsets.UTF_8))
-    return epk + iv + cipher.doFinal(value)
+    return encryptAfter(cipher, epk + iv, value, progress)
+}
+
+/**
+ * [prefix] followed by [value] encrypted with [cipher] (its tag at the end): the same bytes `prefix + cipher.doFinal(value)` gives, made in
+ * [SEAL_CHUNK] pieces so [progress] hears of each and may stop it. Only the sealed result is returned; the value is the caller's to wipe.
+ */
+private fun encryptAfter(cipher: Cipher, prefix: ByteArray, value: ByteArray, progress: SealProgress?): ByteArray {
+    val out = ByteArray(prefix.size + cipher.getOutputSize(value.size))
+    prefix.copyInto(out)
+    var at = prefix.size
+    var pos = 0
+    while (pos < value.size) {
+        progress?.at(pos, value.size)
+        val n = minOf(SEAL_CHUNK, value.size - pos)
+        at += cipher.update(value, pos, n, out, at)
+        pos += n
+    }
+    progress?.at(value.size, value.size)
+    at += cipher.doFinal(out, at)
+    return if (at == out.size) out else out.copyOf(at)
 }
 
 /** What a device signs to provide a value, byte for byte what the bridge checks: every field that makes it this request's, and a hash of the ciphertext. */
-fun inputText(r: PendingSecret, ciphertext: ByteArray, version: String = if (r.pubkey2.isEmpty()) INPUT_VERSION else INPUT_VERSION_V2): String =
-    listOf(version, r.id, r.name, r.nonce, r.expires.toString(), r.fingerprint, hex(sha256(ciphertext))).joinToString("\n")
+fun inputText(r: PendingSecret, ciphertext: ByteArray, version: String = if (r.pubkey2.isEmpty()) INPUT_VERSION else INPUT_VERSION_V2, filename: String? = null): String =
+    // A file adds its kind and name (`file`, then the name), so a relay can't turn a text into a file, or rename one; a text value's text is what it always was.
+    (listOf(version, r.id, r.name, r.nonce, r.expires.toString(), r.fingerprint, hex(sha256(ciphertext))) + (if (filename != null) listOf("file", filename) else emptyList())).joinToString("\n")
 
 /** What a device signs to remember a typed value and hand it to its asker in one go: the vault text and the input text, as each is built alone (the bridge's `togetherText`). */
 fun togetherText(vault: String, input: String): String = listOf(TOGETHER_VERSION, vault, input).joinToString("\n")

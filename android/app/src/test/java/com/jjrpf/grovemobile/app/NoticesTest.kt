@@ -100,6 +100,6 @@ class NoticesTest {
         assertFalse(calls.offer(Msg.Ok(99, false)))
         assertFalse(calls.offer(Msg.Notices(emptyList())))
         calls.failAll("gone")
-        assertEquals(Msg.Error(a, "gone"), first.getCompleted())
+        assertEquals(Msg.Error(a, "gone", lost = true), first.getCompleted())
     }
 }

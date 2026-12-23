@@ -71,6 +71,9 @@ class BridgeClient(val bridge: Bridge, private val http: OkHttpClient, private v
 
     private val calls = Calls()
     private val secretsFlow = MutableStateFlow<List<PendingSecret>>(emptyList())
+    private val secretFileLimitFlow = MutableStateFlow(0)
+    /** The most bytes of a file this bridge takes as a one-off secret (0: it takes none: a small text file goes as a typed value). See [FileLimits]. */
+    val secretFileLimit: StateFlow<Int> = secretFileLimitFlow
     /** Secret requests waiting for this phone's answer (`secrets.watch`); empty when the bridge has no secrets extension. */
     val secrets: StateFlow<List<PendingSecret>> = secretsFlow
     private val noticesFlow = MutableStateFlow<List<Notice>>(emptyList())
@@ -158,7 +161,7 @@ class BridgeClient(val bridge: Bridge, private val http: OkHttpClient, private v
                                 if (m.view.connected) outbox?.session(m.view.panes)
                             }
                             is Msg.Version -> versionFlow.value = m.version
-                            is Msg.SecretsPending -> secretsFlow.value = m.requests
+                            is Msg.SecretsPending -> { secretFileLimitFlow.value = FileLimits.of(m.files, m.fileMax); secretsFlow.value = m.requests }
                             is Msg.Update -> updateFlow.value = m.result
                             is Msg.Grove -> groveFlow.value = m.state
                             is Msg.Notices -> {
@@ -192,6 +195,7 @@ class BridgeClient(val bridge: Bridge, private val http: OkHttpClient, private v
                 if (previewFlow.value is PreviewState.Asking || previewId.isNotEmpty()) { previewId = ""; previewFlow.value = PreviewState.Missing("Offline: $why") }
                 if (usageFlow.value == UsageState.Asking) usageFlow.value = UsageState.Missing("Offline: $why")
                 secretsFlow.value = emptyList() // what was waiting can no longer be answered from here
+                secretFileLimitFlow.value = 0
                 outbox?.disconnected()
                 publish { log.connectionLost() }
                 delay(wait)

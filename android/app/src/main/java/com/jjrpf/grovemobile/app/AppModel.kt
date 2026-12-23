@@ -112,6 +112,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         val vault = VaultController(b.id, client(b), signer, KeystoreVaultKey(getApplication<Application>(), b.id), secretStore)
         SecretsController(b.id, client(b), signer, secretStore, label = deviceLabel(), vault = vault).also { c ->
             viewModelScope.launch { client(b).secrets.collect { c.onPending(it) } }
+            viewModelScope.launch { client(b).secretFileLimit.collect { c.setFileLimit(it) } }
         }
     }
 
