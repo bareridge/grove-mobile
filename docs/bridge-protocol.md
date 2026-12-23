@@ -4,8 +4,8 @@ The Bridge Protocol v1 specification, JSON Schema, and fixtures live with the br
 
 `grove-mobile` is currently pinned to **`grove-bridge` `v1.2.0-edge.3`** in [`package.json`](../package.json).
 
-- **Specification**: [`docs/bridge-protocol.md` at `v1.2.3-edge.88`](https://github.com/bareridge/grove/blob/v1.2.3-edge.88/docs/bridge-protocol.md) (also installed locally at `node_modules/grove-bridge/docs/bridge-protocol.md` after `bun install`)
-- **JSON Schema & fixtures**: [`protocol/v1/` at `v1.2.3-edge.88`](https://github.com/bareridge/grove/tree/v1.2.3-edge.88/protocol/v1) (`node_modules/grove-bridge/protocol/v1/`)
+- **Specification**: [`docs/bridge-protocol.md` at `v1.2.3`](https://github.com/bareridge/grove/blob/v1.2.3/docs/bridge-protocol.md) (also installed locally at `node_modules/grove-bridge/docs/bridge-protocol.md` after `bun install`)
+- **JSON Schema & fixtures**: [`protocol/v1/` at `v1.2.3`](https://github.com/bareridge/grove/tree/v1.2.3/protocol/v1) (`node_modules/grove-bridge/protocol/v1/`)
 
 ## Making protocol changes
 
