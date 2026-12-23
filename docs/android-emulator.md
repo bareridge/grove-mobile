@@ -42,16 +42,30 @@ The app can't be built on an ARM Linux machine (Android's `aapt2` is x86-only), 
 
 - the tool makes a throwaway certificate authority (two days, in the tool's own folder) and a certificate for `localhost` signed by it;
 - the phone is a userdebug build, so adb can be root: the CA is added to a private copy of the phone's certificate store, mounted in each zygote (it is gone at reboot). **The app is not modified**, and nothing on your machine trusts the CA;
-- `adb reverse` makes the phone's `localhost:8443` reach the bridge over the adb connection. No network or tailnet is involved, and the phone has no Tailscale, so it couldn't reach a real bridge anyway.
+- `adb reverse` makes the phone's `localhost:8443` reach the bridge over the adb connection, which needs no network at all (see the next section: the phone has none).
 
-The phone must never pair with a real bridge: an agent could then approve its own requests. So `type` refuses anything that looks like an address (a URL, a host with dots or a port) unless it is the throwaway bridge's own, before anything is tapped, and `pair` types only that one. `install` and `up --bridge` pair for you.
+The phone must never pair with a real bridge: an agent could then approve its own requests. Two things keep it from that, and they are not equal:
+
+- **The phone has no network** (next section). That is what makes it impossible: there is nothing for it to reach.
+- **The address guard** is protection against mistakes. `type` refuses text that looks like an address (a URL, a dotted host with or without a trailing dot, a host:port, an IPv6 address) unless it is the throwaway bridge's own, before anything is tapped, and `pair` types only that one. It can be walked around on purpose (text typed in two pieces, say), so it is not what the safety rests on.
+
+`install` and `up --bridge` pair for you.
+
+## The phone has no network
+
+This is the rule the rest depends on. A plain rootless container on a developer's machine **can** reach that person's real machines: over the tailnet, on the LAN and on the internet, and the traffic leaves as this computer, so Tailscale and ssh treat it as the person. (This was tested: from a container, real bridges answered over the tailnet and ssh answered on the LAN.) A virtual phone that could do that could pair with a real bridge or reach anything else its owner can.
+
+- The container runs on its own podman network, `grove-emu-net`, made with `--internal`: it has no gateway and no route out, but the published adb port (`127.0.0.1:16520`) and `adb reverse` still work, since they travel over the adb connection. `up` makes the network if it is missing and replaces one of that name that isn't internal.
+- **The downloads** (the container image, `cvd fetch` for the phone image) are separate steps run before the phone exists, on podman's default network. The phone never has it.
+- **`up` proves it every time**, after the phone boots and before anything else (the bridge, the app): from the container, and from inside the phone, a TCP connection to a tailnet address (Tailscale's own resolver, `100.100.100.100:53`), the machine's LAN gateway (port 22) and a public address (`1.1.1.1:443`) must fail as "unreachable" or a timeout. A connection that succeeds, a refusal (something answered), a result that isn't clear, or no answer at all fails the check, and then `up` removes the phone and says which probe got out. It also fails if the container has a default route. `status` says whether the check was made.
+- Nothing in the phone needs a network: the app is installed over adb and reaches the throwaway bridge over `adb reverse`. There is no switch to give the phone internet, on purpose.
 
 ## What it will and won't touch
 
-- **Only its own phone.** Every adb command goes through one wrapper, on its own adb server (port 5599, `GM_EMU_ADB_PORT`; never the default 5037, which may hold real phones) and with `-s 127.0.0.1:<port>` of its own phone. It refuses any other serial.
-- **One phone at a time.** `up` when it is already up just says so. Commands take a lock, so two agents' commands don't interleave. The phone is shared by everything using the same `GM_EMU_HOME`.
+- **Only its own phone, with no network of its own.** Every adb command goes through one wrapper, on its own adb server (port 5599, `GM_EMU_ADB_PORT`; never the default 5037, which may hold real phones) and with `-s 127.0.0.1:<port>` of its own phone. It refuses any other serial.
+- **One phone at a time.** `up` when it is already up just says so. Commands take a lock, so two agents' commands don't interleave: a command waits for a running one (up to a minute, then says so; `up` can take many minutes for a download), and a lock is only taken over when its owner is gone. A second agent that wants the phone while one is using it should wait or ask, not `down` it. The phone is shared by everything using the same `GM_EMU_HOME`.
 - **Bounded.** The container is capped at 4 GB and 4 cores (the guest has 3 GB: the emulator adds overhead on top of its RAM), and `up` refuses to start when less than 5 GB is free.
-- **It shuts itself down** after 20 minutes without a command (`GM_EMU_IDLE_MINUTES`), by a small watcher started with `up`. `down` stops everything it started: the bridge, the phone, its adb server.
+- **It shuts itself down** after 20 minutes without a command (`GM_EMU_IDLE_MINUTES`), by a small watcher started with `up` (it takes the same lock as a command and looks again before it stops anything). `down` stops everything it started: the bridge, the phone, its adb server.
 - **No Google account, no Play Store, no push.** Firebase push needs Google services. Everything else about the app works, offline chats and notices included.
 - **Only what's pinned.** The container image is pinned by digest (Google's Cuttlefish host tools, `cvd` 1.60.2) and the phone image by its ci.android.com build (17174557, Android 17 `aosp_cf_arm64_only_phone-userdebug`), not `latest`. A pinned build may one day leave ci.android.com; `GM_EMU_PHONE_BUILD` picks another.
 
@@ -59,7 +73,7 @@ The phone must never pair with a real bridge: an agent could then approve its ow
 
 The first `up` needs about **4.7 GB** (the container image 1.9 GB, the phone image 2.8 GB), kept in `~/.cache/grove-android-emu` (`GM_EMU_HOME`; delete the folder to undo it, with `podman unshare rm -rf` for the container store). It says so before downloading. Where `grove` is on the machine it asks with `grove approve` (an Approve on your phone); otherwise run `up --yes`.
 
-Needs: Linux with `/dev/kvm` usable by the user, rootless `podman`, `adb`, `openssl`, `gh` (for `install`), and `bun`. No sudo, and nothing on the host is changed. Without KVM or podman it says so and exits with code 2.
+Needs: an **ARM64** Linux machine (an x86-64 one is refused before anything is downloaded: the tool only knows the ARM64 phone image) with `/dev/kvm` usable by the user, rootless `podman`, `adb`, `openssl`, `gh` (for `install`), and `bun`. No sudo, and nothing on the host is changed. Without KVM or podman it says so and exits with code 2.
 
 ## What we found getting here (GH-80)
 
@@ -68,8 +82,8 @@ Tried on an ARM64 Linux laptop with 16 KB host pages, KVM, no binder in the kern
 - **Google's Cuttlefish works.** Its guest kernel uses 4 KB pages, which KVM runs fine on a 16 KB host. Boot takes about 28 s; a screenshot 0.25 s; reading the elements 2 s; memory about 3.7 GB in a 4 GB container.
 - The container image's own entrypoint starts a web stack we don't want. Run it with `--entrypoint ''` and start only `busybox-syslogd` and `cuttlefish-host-resources`, or `launch_cvd` fails on a missing lock file. `--gpu_mode=guest_swiftshader` works; `none` doesn't. Rootless needs `--cap-add NET_ADMIN` and `/dev/kvm`, `/dev/vhost-net`, `/dev/vhost-vsock`, `/dev/net/tun`.
 - The Android Emulator built from AOSP source was not needed, so it wasn't tried.
-- Tried on ARM64 only. An x86-64 host should work with the matching phone image (`aosp_cf_x86_64_phone`), which is untested.
+- Tried on ARM64 only. An x86-64 host would need the matching phone image (`aosp_cf_x86_64_phone`) pinned and tried; it is refused until then.
 
 ## Not done
 
-Pairing the phone with a real bridge on purpose (a real test of push or of a machine's own grove), push through Firebase, and a debug build of the app from a PR's source on this machine.
+Pairing the phone with a real bridge on purpose, or any internet in the phone (a real test of push or of a machine's own grove; the isolation is the point, so there is no switch), push through Firebase, and a debug build of the app from a PR's source on this machine.

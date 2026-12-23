@@ -62,6 +62,13 @@ function realCtx(env = process.env): Ctx {
         }
       },
     },
+    cmdline: (pid) => {
+      try {
+        return readFileSync(`/proc/${pid}/cmdline`, "utf8").replace(/\0/g, " ");
+      } catch {
+        return null;
+      }
+    },
     spawnBridge: async (dir, cert, key) => {
       const log = join(dir, "bridge.log");
       const fd = openSync(log, "a");
@@ -169,7 +176,7 @@ export async function run(c: Ctx, argv: string[]): Promise<number> {
         out("the phone is down");
         return 0;
       }
-      out(`up ${s.uptimeMin} min on ${s.serial}; idle ${s.idleMin} of ${s.idleLimitMin} min; memory ${s.memory ?? "?"}`);
+      out(`up ${s.uptimeMin} min on ${s.serial}; idle ${s.idleMin} of ${s.idleLimitMin} min; memory ${s.memory ?? "?"}; ${s.isolated ? "no network (checked at start)" : "NETWORK NOT CHECKED"}`);
       if (s.app) out(`app: ${s.app}`);
       if (s.bridge) out(`throwaway bridge: ${s.bridge.address}, ${s.bridge.alive ? "running" : "stopped"}, ${s.bridge.paired ? "paired" : "not paired"}`);
       return 0;

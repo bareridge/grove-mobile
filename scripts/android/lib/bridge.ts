@@ -4,7 +4,7 @@ import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:
 import { join } from "node:path";
 import type { Phone } from "./adb";
 import { type Ctx, EmuError, paths } from "./ctx";
-import { alive, readState, touch, writeState, type BridgeState } from "./state";
+import { isOurs, readState, stopOurs, touch, writeState, type BridgeState } from "./state";
 
 /** The port the phone reaches the bridge on (its own localhost, through `adb reverse`). */
 export const PHONE_PORT = 8443;
@@ -64,38 +64,47 @@ export async function reverse(phone: Phone, tlsPort: number): Promise<void> {
 /** Starts the throwaway bridge and gets the phone to trust it and reach it. Pairing the app is `pairApp`. */
 export async function startBridge(c: Ctx, phone: Phone): Promise<BridgeState> {
   const s = readState(c);
-  if (s?.bridge && alive(s.bridge.pid)) return s.bridge;
+  if (s?.bridge && isOurs(c, s.bridge.pid, "bridge.ts")) return s.bridge;
   const dir = paths(c).bridge;
   rmSync(dir, { recursive: true, force: true });
   const certs = await makeCerts(c, join(dir, "tls"));
   const started = await c.spawnBridge(dir, certs.cert, certs.key);
-  await trustCa(phone, certs.ca, certs.hash);
-  await reverse(phone, started.tlsPort);
+  // Written the moment it exists, before anything else can fail, so `down` can always find it.
   const bridge: BridgeState = { pid: started.pid, dir, address: bridgeAddress, phonePort: PHONE_PORT, tlsPort: started.tlsPort };
   touch(c, { bridge });
+  try {
+    await trustCa(phone, certs.ca, certs.hash);
+    await reverse(phone, started.tlsPort);
+  } catch (e) {
+    stopBridge(c);
+    throw e;
+  }
   return bridge;
 }
 
 export function stopBridge(c: Ctx) {
   const s = readState(c);
   if (!s?.bridge) return false;
-  if (alive(s.bridge.pid)) {
-    try {
-      process.kill(s.bridge.pid, "SIGTERM");
-    } catch {}
-  }
+  stopOurs(c, s.bridge.pid, "bridge.ts");
   const { bridge: _gone, ...rest } = s;
   writeState(c, { ...rest, lastUsed: c.now() });
   return true;
 }
 
 /** Does this text look like an address of a machine? (A host with a dot or a port, or a URL.) */
-export const looksLikeAddress = (t: string) => /^\s*[a-z][a-z0-9+.-]*:\/\//i.test(t) || /^\s*[a-z0-9-]+(\.[a-z0-9-]+)+(:\d+)?(\/\S*)?\s*$/i.test(t) || /^\s*[a-z0-9-]+:\d{2,5}\s*$/i.test(t);
+export const looksLikeAddress = (t: string) =>
+  /^\s*[a-z][a-z0-9+.-]*:\/\//i.test(t) || // a URL
+  /^\s*[a-z0-9-]+(\.[a-z0-9-]+)+\.?(:\d+)?(\/\S*)?\s*$/i.test(t) || // a dotted host, a trailing dot too
+  /^\s*[a-z0-9-]+:\d{2,5}\s*$/i.test(t) || // host:port
+  /^\s*\[?[0-9a-f]*:[0-9a-f:]*:[0-9a-f]*\]?(:\d+)?\s*$/i.test(t); // an IPv6 address, bracketed or not
 
 /**
- * The guard on `type`: the only address that may be typed into the app is the throwaway bridge's.
- * Anything else that looks like an address is refused (so an agent can't pair the virtual phone
- * with a real bridge, which could answer its own requests), whether or not a throwaway bridge is up.
+ * The guard on `type`: protection against mistakes, not a security boundary. Typing anything that
+ * looks like an address is refused unless it is the throwaway bridge's own, so an agent doesn't
+ * pair the virtual phone with a real bridge by accident. Text can be split over two `type` calls or
+ * written in a way these patterns don't see, so the guard can't stop someone set on it; what keeps
+ * the phone away from real machines is that it has no network at all (`up` proves that every
+ * time, see runtime.ts `checkIsolation`).
  */
 export function checkTyped(c: Ctx, text: string): void {
   if (!looksLikeAddress(text)) return;

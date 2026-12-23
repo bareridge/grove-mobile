@@ -50,6 +50,8 @@ export interface Ctx {
   log: (line: string) => void;
   /** Free memory, MB, and the host's facts, read through here so tests can set them. */
   host: { platform: string; arch: string; memAvailableMB: () => number; hasDevice: (path: string) => boolean };
+  /** The command line of a process, or null when it can't be read (gone, or no /proc). Used before a saved pid is signalled or trusted. */
+  cmdline: (pid: number) => string | null;
   /** Start the throwaway bridge (bridge.ts) and say where it listens; replaced in tests. */
   spawnBridge: (dir: string, cert: string, key: string) => Promise<{ pid: number; port: number; tlsPort: number }>;
   /** Start the watcher that shuts an unused phone down; replaced in tests. */

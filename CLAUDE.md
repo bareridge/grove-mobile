@@ -9,7 +9,7 @@ A phone app for herdr sessions and grove: `web/` (the app), `android/` (a shell 
 
 ## Working here
 - Small PRs into `main`. Tests: `bun test`, `bun run typecheck`, `bun run e2e` (CI runs them on every PR; keep them green). A fix comes with a test.
-- To see the native app run (a screen only CI compiles, a PR's change, a bug), use the virtual phone: `bun scripts/android/emu.ts` (`up --bridge`, `install --pr <n>`, `screen`, `tap`, `down`). Read `docs/android-emulator.md` first. It pairs only with its own throwaway bridge, keeps to its own adb port and phone, and shuts down when idle; run `down` when you finish.
+- To see the native app run (a screen only CI compiles, a PR's change, a bug), use the virtual phone: `bun scripts/android/emu.ts` (`up --bridge`, `install --pr <n>`, `screen`, `tap`, `down`). Read `docs/android-emulator.md` first. The phone has no network (proved on every `up`) and pairs only with its own throwaway bridge, keeps to its own adb port, and shuts down when idle; one phone at a time, so if another agent holds it, wait. Run `down` when you finish.
 - Test data is made up, in the real shape (`test/*-fixture.ts`).
 - Docs change in the same PR as the code they describe: the README for how to run and use it, `docs/how-we-work.md` for decisions and direction.
 - Protocol and bridge changes are made in `bareridge/grove` (its `bridge/`, `protocol/` and `docs/bridge-protocol.md`), released with grove itself (`vX.Y.Z`, or `vX.Y.Z-edge.N` on the edge channel); this repo bumps the pinned tag in `package.json` (`test/protocol.test.ts` checks the web client against the pinned `grove-bridge` schema and fixtures).

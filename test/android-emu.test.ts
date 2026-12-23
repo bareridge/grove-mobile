@@ -1,13 +1,13 @@
 // The virtual-phone tool for agents (scripts/android/, docs/android-emulator.md). A fake adb, podman,
 // gh, grove and openssl stand in for the machine, so none of this needs a phone, KVM or a download.
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Phone } from "../scripts/android/lib/adb";
 import { resolveApk, sha256 } from "../scripts/android/lib/apk";
 import { checkTyped, looksLikeAddress, startBridge } from "../scripts/android/lib/bridge";
 import { EmuError, PINS, paths } from "../scripts/android/lib/ctx";
-import { down, ensureAssets, phoneDir, preflight, reap, up } from "../scripts/android/lib/runtime";
+import { NETWORK, down, ensureAssets, phoneDir, preflight, reap, up } from "../scripts/android/lib/runtime";
 import { formatScreen, parseDump, pickByText, readScreen, refind } from "../scripts/android/lib/screen";
 import { readState, withLock, writeState } from "../scripts/android/lib/state";
 import { inputTextArg, resolveTarget, settle, show, tap } from "../scripts/android/lib/ui";
@@ -454,5 +454,241 @@ describe("where the APK comes from", () => {
     const wf = readFileSync(join(import.meta.dir, "..", ".github", "workflows", "test.yml"), "utf8");
     expect(wf).toContain("name: android-debug-apk");
     expect(wf).toContain("sha256sum");
+  });
+});
+
+describe("a first `up` on a clean machine", () => {
+  test("makes the folders podman mounts (the fake refuses a missing mount source, as podman does) and boots", async () => {
+    const f = fakeMachine();
+    const r = await up(f.ctx, { yes: true });
+    expect(r.already).toBe(false);
+    expect(f.said("podman").some((a) => a.includes("cvd fetch"))).toBe(true);
+    expect(existsSync(phoneDir(f.ctx))).toBe(true);
+    expect(f.running).toBe(true);
+  });
+});
+
+describe("the lock belongs to a command that is still running", () => {
+  const held = (f: ReturnType<typeof fakeMachine>, at: number, token = "someone-else") => {
+    mkdirSync(paths(f.ctx).run, { recursive: true });
+    writeFileSync(paths(f.ctx).lock, JSON.stringify({ pid: process.pid, token, name: "up", at }));
+  };
+
+  test("a live owner is waited for, however old the lock: nobody takes it over", async () => {
+    const f = fakeMachine();
+    held(f, f.clock.t - 40 * 60_000); // an `up` waiting 40 minutes for an approval
+    let ran = false;
+    await expect(withLock(f.ctx, "up", async () => void (ran = true))).rejects.toThrow("still running");
+    expect(ran).toBe(false);
+    expect(JSON.parse(readFileSync(paths(f.ctx).lock, "utf8")).token).toBe("someone-else");
+  });
+
+  test("it goes on once the owner lets go", async () => {
+    const f = fakeMachine();
+    held(f, f.clock.t);
+    let n = 0;
+    const sleep = f.ctx.sleep;
+    f.ctx.sleep = async (ms) => {
+      if (++n === 40) rmSync(paths(f.ctx).lock);
+      await sleep(ms);
+    };
+    expect(await withLock(f.ctx, "tap", async () => "ran")).toBe("ran");
+  });
+
+  test("a lock whose pid now belongs to another program is not an owner", async () => {
+    const f = fakeMachine();
+    held(f, f.clock.t);
+    f.cmdlines.set(process.pid, "/usr/bin/some-other-program");
+    expect(await withLock(f.ctx, "tap", async () => "ran")).toBe("ran");
+  });
+
+  test("a finished command removes only its own lock", async () => {
+    const f = fakeMachine();
+    await withLock(f.ctx, "a", async () => {
+      held(f, f.clock.t, "the-next-owner"); // our lock was taken over while we ran
+    });
+    expect(JSON.parse(readFileSync(paths(f.ctx).lock, "utf8")).token).toBe("the-next-owner");
+  });
+});
+
+describe("the phone has no network but adb", () => {
+  const ready = () => {
+    const f = fakeMachine();
+    f.hasImage = true;
+    mkdirSync(phoneDir(f.ctx), { recursive: true });
+    writeFileSync(join(phoneDir(f.ctx), "boot.img"), "x");
+    return f;
+  };
+
+  test("it runs on an --internal network, made for it; a look-alike without --internal is replaced", async () => {
+    const f = ready();
+    f.networks.set(NETWORK, false); // someone made it open
+    await up(f.ctx);
+    expect(f.networks.get(NETWORK)).toBe(true);
+    expect(f.ranOn).toBe(NETWORK);
+    expect(readState(f.ctx)?.isolatedAt).toBeGreaterThan(0);
+  });
+
+  test("downloads happen in their own steps, on the default network, before the phone", async () => {
+    const f = fakeMachine();
+    await up(f.ctx, { yes: true });
+    const runs = f.said("podman").filter((a) => / run /.test(` ${a} `));
+    const fetch = runs.find((a) => a.includes("cvd fetch"))!;
+    expect(fetch).not.toContain("--network");
+    expect(runs.find((a) => a.includes("sleep infinity"))).toContain(`--network ${NETWORK}`);
+    expect(f.said("podman").findIndex((a) => a.includes("cvd fetch"))).toBeLessThan(f.said("podman").findIndex((a) => a.includes("network create")));
+  });
+
+  test("the check tries a tailnet, a LAN and a public address, from the container and from the phone", async () => {
+    const f = ready();
+    await up(f.ctx);
+    const sent = f.calls.map((c) => c.args.join(" ")).filter((a) => a.includes("PROBE"));
+    expect(sent).toHaveLength(2);
+    for (const a of sent) for (const t of ["100.100.100.100/53", "192.168.0.1/22", "1.1.1.1/443"].map((x) => x.replace("/", " "))) expect(a).toContain(t.split(" ")[0]);
+  });
+
+  const leaks: [string, (f: ReturnType<typeof fakeMachine>) => void, string][] = [
+    ["the container reaches the tailnet", (f) => (f.probes.container.tailnet = "CONNECTED"), "from the container, tailnet"],
+    ["the phone reaches a public address", (f) => (f.probes.phone.public = "CONNECTED"), "from the phone, public"],
+    ["a LAN host answers with a refusal: it answered", (f) => (f.probes.phone.lan = "REFUSED"), "from the phone, lan"],
+    ["a probe's result is unclear", (f) => (f.probes.container.lan = "OTHER"), "not proven blocked"],
+    ["a probe prints nothing", (f) => delete f.probes.phone.tailnet, "NO-ANSWER"],
+    ["the container has a default route", (f) => (f.defaultRoute = true), "default route"],
+  ];
+  for (const [name, leak, expected] of leaks)
+    test(`${name}: the phone is shut down, nothing is recorded, and it says why`, async () => {
+      const f = ready();
+      leak(f);
+      await expect(up(f.ctx)).rejects.toThrow(expected);
+      expect(f.running).toBe(false);
+      expect(readState(f.ctx)).toBeNull();
+    });
+
+  test("a phone that can't reach anything passes, and the bridge is never started for one that can", async () => {
+    const f = ready();
+    f.probes.phone.public = "CONNECTED";
+    let spawned = false;
+    f.ctx.spawnBridge = async () => ((spawned = true), { pid: 1, port: 1, tlsPort: 2 });
+    await expect(run(f.ctx, ["up", "--bridge"])).rejects.toThrow("could reach beyond itself");
+    expect(spawned).toBe(false);
+  });
+});
+
+describe("not signalling a stranger, and not losing the bridge", () => {
+  test("a saved pid is signalled only if its command line is still the bridge's", async () => {
+    const f = fakeMachine();
+    const child = Bun.spawn([process.execPath, "-e", "setTimeout(() => {}, 30000)"], { stdout: "ignore", stderr: "ignore" });
+    try {
+      const st = { serial: "127.0.0.1:16520", adbPort: 5599, container: "grove-emu", startedAt: 0, lastUsed: 0, idleMinutes: 20, bridge: { pid: child.pid, dir: "/x", address: "https://localhost:8443", phonePort: 8443, tlsPort: 1 } };
+      writeState(f.ctx, st);
+      f.cmdlines.set(child.pid, "/usr/bin/some-other-program --serve"); // the number was reused after a reboot
+      expect(await down(f.ctx)).not.toContain("stopped the throwaway bridge");
+      expect(child.signalCode).toBeNull();
+      writeState(f.ctx, st);
+      f.cmdlines.set(child.pid, "bun /repo/scripts/android/bridge.ts /run/bridge a.pem b.pem");
+      expect(await down(f.ctx)).toContain("stopped the throwaway bridge");
+      await child.exited;
+    } finally {
+      child.kill();
+    }
+  });
+
+  test("a command line that can't be read is not trusted", async () => {
+    const f = fakeMachine();
+    writeState(f.ctx, { serial: "127.0.0.1:16520", adbPort: 5599, container: "grove-emu", startedAt: 0, lastUsed: 0, idleMinutes: 20, bridge: { pid: process.pid + 0, dir: "/x", address: "a", phonePort: 1, tlsPort: 1 } });
+    f.cmdlines.set(process.pid, null);
+    expect(await down(f.ctx)).toEqual([]);
+  });
+
+  test("the bridge's pid is on disk the moment it exists, before the phone is told to trust it", async () => {
+    const f = fakeMachine();
+    writeState(f.ctx, { serial: "127.0.0.1:16520", adbPort: 5599, container: "grove-emu", startedAt: 0, lastUsed: 0, idleMinutes: 20 });
+    f.ctx.spawnBridge = async () => ({ pid: 777001, port: 1, tlsPort: 2 });
+    let onDiskAtTrust: number | undefined;
+    const real = f.ctx.exec;
+    f.ctx.exec = async (cmd, args, o) => {
+      if (cmd.endsWith("adb") && args.includes("root")) {
+        onDiskAtTrust = readState(f.ctx)?.bridge?.pid;
+        return { code: 1, out: "", err: "adbd cannot run as root in production builds" };
+      }
+      return real(cmd, args, o);
+    };
+    await expect(startBridge(f.ctx, phoneOf(f))).rejects.toThrow("adb root was refused");
+    expect(onDiskAtTrust).toBe(777001);
+    expect(readState(f.ctx)?.bridge).toBeUndefined(); // and a failed setup leaves no record of a bridge
+  });
+
+  test("a record of a phone that is gone gets its bridge stopped first, not just forgotten", async () => {
+    const f = fakeMachine();
+    f.hasImage = true;
+    mkdirSync(phoneDir(f.ctx), { recursive: true });
+    writeFileSync(join(phoneDir(f.ctx), "boot.img"), "x");
+    const child = Bun.spawn([process.execPath, "-e", "setTimeout(() => {}, 30000)"], { stdout: "ignore", stderr: "ignore" });
+    try {
+      writeState(f.ctx, { serial: "127.0.0.1:16520", adbPort: 5599, container: "grove-emu", startedAt: 0, lastUsed: 0, idleMinutes: 20, bridge: { pid: child.pid, dir: "/x", address: "https://localhost:8443", phonePort: 8443, tlsPort: 1 } });
+      f.cmdlines.set(child.pid, "bun scripts/android/bridge.ts");
+      await up(f.ctx); // the container is not running, so the record is stale
+      await child.exited;
+      expect(child.signalCode).toBe("SIGTERM");
+    } finally {
+      child.kill();
+    }
+  });
+
+  test("the state file is replaced whole: no temporary file is left, and an old one is never half-read", () => {
+    const f = fakeMachine();
+    const base = { serial: "127.0.0.1:16520", adbPort: 5599, container: "grove-emu", startedAt: 0, lastUsed: 0, idleMinutes: 20 };
+    for (let i = 0; i < 20; i++) {
+      writeState(f.ctx, { ...base, lastUsed: i });
+      expect(readState(f.ctx)?.lastUsed).toBe(i);
+    }
+    expect(readdirSync(paths(f.ctx).run).filter((n) => n.endsWith(".tmp"))).toEqual([]);
+  });
+});
+
+describe("this host is not ARM64", () => {
+  test("it says so before anything is downloaded", async () => {
+    const f = fakeMachine({ arch: "x64" });
+    await expect(up(f.ctx, { yes: true })).rejects.toMatchObject({ exit: 2, message: expect.stringContaining("x64") });
+    expect(f.said("podman").some((a) => a.includes("pull") || a.includes("cvd fetch"))).toBe(false);
+    expect(f.said("grove")).toEqual([]);
+  });
+});
+
+describe("the idle watcher takes the lock like any command", () => {
+  test("it waits for a command that is running, and looks again before shutting down", async () => {
+    const f = fakeMachine();
+    f.hasImage = true;
+    mkdirSync(phoneDir(f.ctx), { recursive: true });
+    writeFileSync(join(phoneDir(f.ctx), "boot.img"), "x");
+    await up(f.ctx);
+    f.clock.t += 30 * 60_000; // idle by the record...
+    mkdirSync(paths(f.ctx).run, { recursive: true });
+    writeFileSync(paths(f.ctx).lock, JSON.stringify({ pid: process.pid, token: "a-tap", name: "tap", at: f.clock.t }));
+    const sleep = f.ctx.sleep;
+    let n = 0;
+    f.ctx.sleep = async (ms) => {
+      if (++n === 300) {
+        // ...but the tap that held the lock used the phone, then let go
+        writeState(f.ctx, { ...readState(f.ctx)!, lastUsed: f.clock.t });
+        rmSync(paths(f.ctx).lock);
+      }
+      await sleep(ms);
+    };
+    await reap(f.ctx, 60_000);
+    expect(f.running).toBe(false); // gone, but only after being idle again, not while the tap ran
+    expect(f.clock.t - 1_800_000_000_000).toBeGreaterThan(30 * 60_000 + 20 * 60_000);
+  });
+});
+
+describe("the address guard is protection against mistakes", () => {
+  test("it also catches a trailing dot and an IPv6 address", () => {
+    for (const t of ["box.example.ts.net.", "[fd7a:115c:a1e0::1]:443", "fd7a:115c:a1e0::1"]) expect(looksLikeAddress(t)).toBe(true);
+  });
+  test("the docs say what it is, and what actually keeps the phone off real machines", () => {
+    const doc = readFileSync(join(import.meta.dir, "..", "docs", "android-emulator.md"), "utf8");
+    expect(doc).toContain("protection against mistakes");
+    expect(doc).toContain("--internal");
+    expect(doc).not.toContain("couldn't reach a real bridge anyway");
   });
 });
