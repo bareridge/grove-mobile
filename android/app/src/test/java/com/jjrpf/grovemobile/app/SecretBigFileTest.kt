@@ -50,9 +50,24 @@ private fun openFile(sealed: ByteArray): ByteArray {
     return cipher.doFinal(sealed, 44, sealed.size - 44)
 }
 
+/** Holds the work it is given until [open]: a seal that has been asked for and has not begun, so a test can act "in the middle of sealing". */
+internal class GateDispatcher : kotlinx.coroutines.CoroutineDispatcher() {
+    private val gate = java.util.concurrent.CountDownLatch(1)
+    val asked = CompletableDeferred<Unit>()
+    fun open() = gate.countDown()
+    override fun dispatch(context: kotlin.coroutines.CoroutineContext, block: Runnable) {
+        asked.complete(Unit)
+        Thread { gate.await(); block.run() }.start()
+    }
+}
+
 private class FileBridge : Link {
     val sent = ArrayList<Pair<String, JSONObject>>()
+    var lastTimeout = 0L
+    /** What to do when asked (play a bridge that never answers in time). */
+    var onAsk: suspend () -> Unit = {}
     override suspend fun call(type: String, fields: JSONObject): Msg.Ok { sent += type to fields; return Msg.Ok(1, false) }
+    override suspend fun ask(type: String, fields: JSONObject, timeoutMs: Long): Msg { lastTimeout = timeoutMs; onAsk(); return call(type, fields) }
 }
 
 private class FileSigner : SecretSigner {
@@ -368,6 +383,98 @@ class SecretBigFileTest {
         assertFalse(c.provide(r, "", false, pickedFile(100)))
         assertTrue(bridge.sent.isEmpty())
         assertNotNull(c.ui.value.message)
+    }
+
+    // ---- Remove, leaving, and the bytes being sealed ----
+
+    @Test fun `a remove in the middle of sealing sends nothing, and the bytes are wiped only once the send has stopped`() = runBlocking {
+        val gate = GateDispatcher()
+        val c = SecretsController("b1", bridge, signer, FileStore(), now = { 1_000_000L }, work = gate).also { it.setFileLimit(FileLimits.of(true, 5_242_880)) }
+        val r = fileRequest()
+        c.onPending(listOf(r))
+        val f = pickedFile(100_000)
+        val before = f.bytes!!.copyOf()
+        val job = async(Dispatchers.Default) { c.provide(r, "", false, f) }
+        gate.asked.await()
+        // Remove: cancel the send, wait for it, then wipe. The wipe asked for here must not touch what is being sealed.
+        f.wipe()
+        assertArrayEquals(before, f.bytes)
+        job.cancel()
+        gate.open()
+        job.join()
+        assertTrue(bridge.sent.isEmpty())
+        assertTrue(signer.signed.isEmpty())
+        assertFalse(f.isFile)
+    }
+
+    @Test fun `a wipe waits for a send that holds the bytes, and happens when it lets go`() {
+        val f = pickedFile(10)
+        val held = f.claim()!!
+        f.wipe()
+        assertTrue(held.any { it != 0.toByte() })
+        assertTrue(f.isFile)
+        f.release()
+        assertFalse(f.isFile)
+        assertTrue(held.all { it == 0.toByte() })
+        // Nothing holds it: a wipe is at once.
+        val g = pickedFile(10)
+        g.wipe()
+        assertFalse(g.isFile)
+        assertNull(g.claim())
+    }
+
+    @Test fun `bytes that changed after they were read are not sent`() = runBlocking {
+        val c = controller(true, 5_242_880)
+        val r = fileRequest()
+        c.onPending(listOf(r))
+        val f = pickedFile(1_000)
+        f.bytes!![5] = (f.bytes!![5] + 1).toByte()
+        assertFalse(f.intact())
+        assertFalse(c.provide(r, "", false, f))
+        assertEquals(FILE_CHANGED, c.ui.value.message)
+        assertTrue(bridge.sent.isEmpty())
+        assertTrue(signer.signed.isEmpty())
+    }
+
+    @Test fun `a request that lapsed is not sent a file`() = runBlocking {
+        val c = SecretsController("b1", bridge, signer, FileStore(), now = { 3_000_000L }).also { it.setFileLimit(FileLimits.of(true, null)) }
+        val r = fileRequest()
+        assertFalse(c.provide(r, "", false, pickedFile(10)))
+        assertTrue(bridge.sent.isEmpty())
+    }
+
+    // ---- time to upload, and an answer that does not come ----
+
+    @Test fun `a big file gets time to upload, a small value the usual wait`() = runBlocking {
+        val c = controller(true, 5_242_880)
+        val r = fileRequest()
+        c.onPending(listOf(r))
+        assertTrue(c.provide(r, "", false, pickedFile(5_242_880)))
+        assertTrue(bridge.lastTimeout > 60_000)
+        assertTrue(bridge.lastTimeout <= 600_000)
+        assertEquals(15_000L, FileLimits.answerTimeoutMs(0))
+        assertTrue(FileLimits.answerTimeoutMs(14_000_000, 45_000) > 200_000)
+        assertEquals(600_000L, FileLimits.answerTimeoutMs(Long.MAX_VALUE / 100_000))
+    }
+
+    @Test fun `no answer in time says the file may have arrived, and the card settles as sent when the bridge drops the request`() = runBlocking {
+        val c = controller(true, 5_242_880)
+        val r = fileRequest()
+        c.onPending(listOf(r))
+        bridge.onAsk = { throw BridgeTimeout() }
+        val f = pickedFile(1_000)
+        assertFalse(c.provide(r, "", false, f))
+        assertEquals(MAYBE_ARRIVED, c.ui.value.message)
+        assertTrue(r.id in c.ui.value.unsure)
+        assertTrue(c.ui.value.message!!.contains("may have arrived"))
+        // Not offered again while it may be there.
+        bridge.onAsk = {}
+        assertFalse(c.provide(r, "", false, pickedFile(10)))
+        assertTrue(bridge.sent.isEmpty())
+        // The bridge answers late by taking the request off its list: it settles as sent, not "answered elsewhere".
+        c.onPending(emptyList())
+        assertEquals("sent", c.ui.value.history.first().outcome)
+        assertTrue(c.ui.value.unsure.isEmpty())
     }
 
     // ---- what the asker wants ----

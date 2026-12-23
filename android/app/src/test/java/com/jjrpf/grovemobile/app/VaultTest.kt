@@ -4,6 +4,7 @@ import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import kotlinx.coroutines.async
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -28,6 +29,14 @@ private class FakeVaultBridge : Link {
     var noVault = false
     var together = false
     var reveal = false
+    /** A bridge that remembers files: `files`, and its own limit when it tells one. */
+    var files = false
+    var fileMax: Long? = null
+    /** What the last `vault.unseal` was given to wait for it, and what to do when asked (play a bridge that does not answer in time). */
+    var lastTimeout = 0L
+    var onUnseal: suspend () -> Unit = {}
+    /** A stored name that holds a file, for a reveal. */
+    var fileNames = mutableMapOf<String, String>()
     /** What each stored name holds, for a reveal (made-up values). */
     val values = mutableMapOf("API_TOKEN" to "made-up-value-1")
     var noProvided = false
@@ -86,9 +95,10 @@ private class FakeVaultBridge : Link {
 
     override suspend fun ask(type: String, fields: JSONObject, timeoutMs: Long): Msg {
         sent += type to fields
+        if (type == "vault.unseal") { lastTimeout = timeoutMs; onUnseal() }
         if (noVault) throw BridgeError("unknown message vault.status")
         return when (type) {
-            "vault.status" -> Msg.VaultStatus(1, installed, setup, together, reveal)
+            "vault.status" -> Msg.VaultStatus(1, installed, setup, together, reveal, files, fileMax)
             "vault.request" -> Msg.VaultRequested(2, newRequest(fields.getString("op"), fields.optString("name", "")))
             "vault.unseal" -> unseal(fields)
             else -> throw BridgeError("unknown message $type")
@@ -108,7 +118,7 @@ private class FakeVaultBridge : Link {
         if (recipient2.isNotEmpty() && recipient.isEmpty()) throw BridgeError("recipient2 is given with a recipient.")
         if (r.op == "enroll" && (recipient != r.recipient || recipient2 != r.recipient2)) throw BridgeError("The recipient isn't the key this request was made for.")
         // The signature text is what the bridge would rebuild from the request itself.
-        val expected = vaultText(r, key, value, recipient, if (v2) VAULT_VERSION_V2 else VAULT_VERSION, recipient2)
+        val expected = vaultText(r, key, value, recipient, if (v2) VAULT_VERSION_V2 else VAULT_VERSION, recipient2, f.optString("filename", "").ifEmpty { null })
         lastSigned = expected
         lastFields = f
         if (!signatureOk) throw BridgeError("The signature doesn't match this request.")
@@ -131,7 +141,7 @@ private class FakeVaultBridge : Link {
             "list" -> Msg.VaultResult(3, r.id, r.op, true, "", names.toList(), "", "")
             "reveal" -> {
                 val v = values[r.name] ?: return Msg.VaultResult(3, r.id, r.op, false, "", emptyList(), "", "The vault has no secret called ${r.name}.")
-                toPhone(v.toByteArray()).let { (box, seal) -> Msg.VaultResult(3, r.id, r.op, true, r.name, emptyList(), "", "", value = box, seal = seal) }
+                toPhone(v.toByteArray()).let { (box, seal) -> Msg.VaultResult(3, r.id, r.op, true, r.name, emptyList(), "", "", value = box, seal = seal, kind = if (r.name in fileNames) "file" else "", filename = fileNames[r.name].orEmpty()) }
             }
             "store" -> { names.add(r.name); values[r.name] = openedValue.orEmpty(); Msg.VaultResult(3, r.id, r.op, true, r.name, emptyList(), "", "", provided = input != null && !noProvided) }
             "forget" -> { names.remove(r.name); Msg.VaultResult(3, r.id, r.op, true, r.name, emptyList(), "", "") }
@@ -198,7 +208,7 @@ class VaultTest {
     private val signer = VaultFakeSigner()
     private val holder = FakeHolder()
     private val mem = VaultMem()
-    private fun vault() = VaultController("b1", bridge, signer, holder, mem, now = { bridge.clock })
+    private fun vault(work: kotlinx.coroutines.CoroutineDispatcher = kotlinx.coroutines.Dispatchers.Default) = VaultController("b1", bridge, signer, holder, mem, now = { bridge.clock }, work = work)
     private fun secrets(v: VaultController) = SecretsController("b1", bridge, signer, mem, now = { bridge.clock }, vault = v)
     private fun withKey() = holder.apply { kept = FAKE_UNSEAL_KEY.toByteArray() }
     private fun ready(): VaultController = vault().also { runBlocking { it.refresh() } }
@@ -636,6 +646,97 @@ class VaultTest {
         assertFalse((parseMessage("""{"t":"vault.status","id":20,"installed":true,"setup":true}""") as Msg.VaultStatus).together)
         assertTrue((parseMessage("""{"t":"vault.result","id":22,"request":"r1","op":"store","ok":true,"name":"A","provided":true}""") as Msg.VaultResult).provided)
         assertFalse((parseMessage("""{"t":"vault.result","id":22,"request":"r1","op":"store","ok":true,"name":"A"}""") as Msg.VaultResult).provided)
+    }
+
+    // ---- a file in the vault: remove mid-seal, time to upload, an answer that doesn't come, a stored file's reveal ----
+
+    private fun pickedVaultFile(n: Int) = PickedSecretFile("cert.pem", n, "", ByteArray(n) { (it * 7 + 3).toByte() })
+
+    @Test fun `a remove in the middle of sealing a stored file sends nothing at all`() = runBlocking {
+        withKey()
+        bridge.files = true
+        val gate = GateDispatcher()
+        val v = vault(gate).also { it.refresh() }
+        val f = pickedVaultFile(50_000)
+        val before = f.bytes!!.copyOf()
+        val job = async(kotlinx.coroutines.Dispatchers.Default) { v.save("CERT", "", f) }
+        gate.asked.await()
+        f.wipe()
+        org.junit.Assert.assertArrayEquals(before, f.bytes)
+        job.cancel()
+        gate.open()
+        job.join()
+        assertEquals(0, bridge.sent.count { it.first == "vault.unseal" })
+        assertTrue(signer.signed.isEmpty())
+        assertFalse(f.isFile)
+    }
+
+    @Test fun `a stored file is told its size's time, and one that changed after it was read is refused`() = runBlocking {
+        withKey()
+        bridge.files = true
+        bridge.fileMax = 5_242_880
+        val v = ready()
+        assertTrue(v.save("CERT", "", pickedVaultFile(2_000_000)))
+        assertTrue(bridge.lastTimeout > 45_000)
+        assertEquals("cert.pem", bridge.lastFields!!.getString("filename"))
+        val bad = pickedVaultFile(1_000)
+        bad.bytes!![9] = (bad.bytes!![9] + 1).toByte()
+        val unsealsBefore = bridge.sent.count { it.first == "vault.unseal" }
+        assertFalse(v.save("OTHER", "", bad))
+        assertEquals(FILE_CHANGED, v.ui.value.message)
+        assertEquals(unsealsBefore, bridge.sent.count { it.first == "vault.unseal" })
+    }
+
+    @Test fun `a stored file with no answer in time may be there, and says so rather than failing`() = runBlocking {
+        withKey()
+        bridge.files = true
+        val v = ready()
+        bridge.onUnseal = { throw BridgeTimeout() }
+        assertFalse(v.save("CERT", "", pickedVaultFile(1_000)))
+        assertEquals(MAYBE_STORED, v.ui.value.message)
+        assertTrue(v.ui.value.message!!.contains("may have been remembered"))
+    }
+
+    @Test fun `together with a file asks for time and says it may have arrived when no answer comes`() = runBlocking {
+        withKey()
+        bridge.files = true
+        bridge.together = true
+        val c = secrets(ready())
+        val r = input()
+        c.onPending(listOf(r))
+        c.setFileLimit(FileLimits.of(true, null))
+        bridge.onUnseal = { throw BridgeTimeout() }
+        assertFalse(c.provide(r, "", remember = true, file = pickedVaultFile(1_000)))
+        assertEquals(MAYBE_ARRIVED, c.ui.value.message)
+        assertTrue(r.id in c.ui.value.unsure)
+        assertTrue(bridge.lastTimeout > 45_000)
+    }
+
+    @Test fun `a file too big for two to share a message is not remembered and sent in one go`() = runBlocking {
+        withKey()
+        bridge.files = true
+        bridge.fileMax = 8_388_608
+        bridge.together = true
+        val c = secrets(ready())
+        val r = input()
+        c.onPending(listOf(r))
+        c.setFileLimit(FileLimits.of(true, 8_388_608))
+        assertFalse(c.provide(r, "", remember = true, file = PickedSecretFile("big.bin", 6_000_000, "", ByteArray(6_000_000) { 1 })))
+        assertTrue(c.ui.value.message!!.contains("too big"))
+        assertEquals(0, bridge.sent.count { it.first == "vault.unseal" || it.first == "secrets.provide" })
+    }
+
+    @Test fun `a stored file's reveal says it is a file, never garbage`() = runBlocking {
+        withKey()
+        bridge.reveal = true
+        bridge.values["CERT"] = "\u0000binary"
+        bridge.fileNames["CERT"] = "cert.pem"
+        val v = ready()
+        assertNull(v.reveal("CERT"))
+        assertTrue(v.ui.value.message!!.contains("is a file"))
+        assertTrue(v.ui.value.message!!.contains("cert.pem"))
+        // Text still shows as it did.
+        assertEquals("made-up-value-1", v.reveal("API_TOKEN"))
     }
 
     @Test fun `with together, remembering and sending asks once and sends one vault unseal that carries the input`() = runBlocking {

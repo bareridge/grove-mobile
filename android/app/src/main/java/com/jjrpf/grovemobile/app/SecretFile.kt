@@ -17,7 +17,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.nio.ByteBuffer
@@ -38,19 +41,50 @@ object FileLimits {
     /** The most this app will hold in memory and seal, whatever a bridge says (a base64 5 MiB file is about 7 MB on the wire; a socket takes 16 MiB). */
     const val CEILING = 8 * 1024 * 1024
 
+    /** The most one file may be when it is remembered and sent in one message (`together`): two sealed files must fit a 16 MiB socket message, with base64 and escaping. */
+    const val TOGETHER_FILE_MAX = 5_800_000
+
+    /** [limit] for a file that is also remembered in one message: what the vault takes, and no more than two of them in a message. */
+    fun forTogether(limit: Int): Int = minOf(limit, TOGETHER_FILE_MAX)
+
+    /** How long to wait for an answer to a message of about [wireBytes]: the usual 15 s, and time to upload it at 0.5 Mbit/s or better (at most 10 minutes). */
+    fun answerTimeoutMs(wireBytes: Long, baseMs: Long = 15_000): Long = (baseMs + wireBytes * 8_000 / 500_000).coerceAtMost(600_000)
+
     /** The most bytes of a file to send: 0 when the bridge takes no file (a small text file goes as a typed value instead). */
     fun of(files: Boolean, told: Long?): Int =
         if (!files) 0 else if (told == null || told <= 0) LEGACY else minOf(told, CEILING.toLong()).toInt()
 }
 
-/** A chosen file, as far as the screen needs: its name and size, and what to send: the [text] of a small text file, or for a bridge that takes files its raw [bytes]. */
+/**
+ * A chosen file, as far as the screen needs: its name and size, and what to send: the [text] of a small text file, or for a bridge that takes files its raw bytes.
+ *
+ * Who owns the bytes: a send [claim]s them from the moment it starts and [release]s them when it ends, and only a send is ever reading them. A [wipe] asked for
+ * while a send holds them (a tap on Remove, the card going away, the request lapsing) is not done then: it is done when the last send lets go, so the bytes
+ * being sealed are never zeroed under it. The screen cancels the send, waits for it to stop, and then wipes.
+ */
 class PickedSecretFile(val name: String, val size: Int, val text: String, private var raw: ByteArray? = null) {
-    /** The file's bytes, for a bridge that takes files; null for a text file that goes as a typed value (or once [wipe]d). */
-    val bytes: ByteArray? get() = raw
-    val isFile: Boolean get() = raw != null
+    /** SHA-256 of the bytes as they were read: what a send checks them against just before sending. */
+    private val digest: String? = raw?.let { hex(sha256(it)) }
+    private var claims = 0
+    private var wipeWhenFree = false
 
-    /** Clears the bytes held: called when the person removes the file, denies, or it was sent. */
-    fun wipe() { raw?.fill(0); raw = null }
+    /** The file's bytes, for a bridge that takes files; null for a text file that goes as a typed value (or once wiped). Sending code uses [claim], not this. */
+    val bytes: ByteArray? @Synchronized get() = raw
+    val isFile: Boolean @Synchronized get() = raw != null
+
+    /** Takes the bytes for a send; null when there are none. Every non-null answer is matched by one [release]. */
+    @Synchronized fun claim(): ByteArray? { val b = raw ?: return null; claims++; return b }
+
+    /** Lets go of what [claim] gave; if a wipe was asked for meanwhile, it happens now. */
+    @Synchronized fun release() { if (claims > 0) claims--; if (claims == 0 && wipeWhenFree) zero() }
+
+    /** Clears the bytes: now when no send holds them, else as soon as the last one lets go. */
+    @Synchronized fun wipe() { if (claims > 0) wipeWhenFree = true else zero() }
+
+    private fun zero() { raw?.fill(0); raw = null; wipeWhenFree = false }
+
+    /** True while the bytes are exactly what was read (a hash over them, so call it off the main thread). */
+    fun intact(): Boolean { val b = bytes ?: return false; return digest != null && hex(sha256(b)) == digest }
 
     // Never print the contents: a stray toString (a log line, a crash report) must not leak the secret.
     override fun toString() = "PickedSecretFile(name=$name, size=$size)"
@@ -194,14 +228,20 @@ internal fun SendProgressRow(progress: SendProgress, onCancel: () -> Unit) {
     }
 }
 
+/**
+ * Lets go of a chosen [file] while a send ([job]) may be using it: the send is cancelled and waited for until it has stopped, and only then are the bytes wiped.
+ * ([PickedSecretFile.wipe] also waits for any send that still holds the bytes, so one that cannot be cancelled never has them zeroed under it.)
+ */
+internal fun CoroutineScope.dropFile(job: Job?, file: PickedSecretFile) { launch { job?.cancelAndJoin(); file.wipe() } }
+
 /** What stands where the secure field was once a file is chosen: its name and size, and a way back. */
 @Composable
-internal fun PickedFileRow(file: PickedSecretFile, onClear: () -> Unit) {
+internal fun PickedFileRow(file: PickedSecretFile, enabled: Boolean = true, onClear: () -> Unit) {
     Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Column(Modifier.weight(1f)) {
             Text(file.name.ifEmpty { "File" }, fontWeight = FontWeight.SemiBold)
             Text(fileSizeWords(file.size) + " · its contents stay hidden", color = Quiet, style = MaterialTheme.typography.bodySmall)
         }
-        LinkButton("Remove") { onClear() }
+        if (enabled) LinkButton("Remove") { onClear() }
     }
 }

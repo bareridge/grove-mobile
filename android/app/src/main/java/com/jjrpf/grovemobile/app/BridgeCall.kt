@@ -20,7 +20,7 @@ internal suspend fun askOver(calls: Calls, socket: () -> WebSocket?, type: Strin
             else -> m
         }
     } catch (e: TimeoutCancellationException) {
-        throw BridgeError("The bridge didn't answer.")
+        throw BridgeTimeout()
     } finally {
         calls.forget(id)
     }

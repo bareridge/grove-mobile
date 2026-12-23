@@ -197,10 +197,14 @@ private fun VaultAdd(vault: VaultController, ui: VaultUi, names: List<String>?, 
     var fileProblem by remember { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     val problem = vaultNameProblem(name)
+    // Leaving the form stops the save and lets the file go (the wipe waits for a save that cannot stop).
+    val fileNow = androidx.compose.runtime.rememberUpdatedState(file)
+    val savingNow = androidx.compose.runtime.rememberUpdatedState(saving)
+    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { savingNow.value?.cancel(); fileNow.value?.wipe() } }
     SheetField("Name", name, { name = it.trim() }, "API_TOKEN")
     val chosen = file
     if (chosen != null) {
-        PickedFileRow(chosen) { chosen.wipe(); file = null; value = "" }
+        PickedFileRow(chosen, enabled = !ui.busy || ui.progress?.cancellable == true) { scope.dropFile(saving, chosen); file = null; value = "" }
     } else {
         SecureField(value, { value = it }, shown)
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -217,7 +221,7 @@ private fun VaultAdd(vault: VaultController, ui: VaultUi, names: List<String>?, 
     if (name.isNotEmpty() && problem != null) Text(problem, color = Bad, style = MaterialTheme.typography.bodySmall)
     else if (vaultReplaces(name, names)) Text("$name is already remembered: this replaces its value.", color = Quiet, style = MaterialTheme.typography.bodySmall)
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        PillButton("Cancel", { value = ""; file?.wipe(); file = null; onDone() }, Modifier.weight(1f), enabled = !ui.busy)
+        PillButton("Cancel", { value = ""; file?.let { scope.dropFile(saving, it) }; file = null; onDone() }, Modifier.weight(1f), enabled = !ui.busy)
         PillButton("Save", { saving = scope.launch { if (vault.save(name, value, file)) { value = ""; file?.wipe(); file = null; onDone() } } }, Modifier.weight(1f), primary = true, enabled = !ui.busy && problem == null && (value.isNotEmpty() || file?.isFile == true))
     }
     ui.progress?.let { SendProgressRow(it) { saving?.cancel() } }

@@ -38,6 +38,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -114,6 +115,11 @@ private fun SecretCard(controller: SecretsController, r: PendingSecret, ui: Secr
     var fileProblem by remember(r.id) { mutableStateOf<String?>(null) }
     // The send in flight, so Cancel can stop its sealing.
     var sending by remember(r.id) { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    // Leaving the card, or the request lapsing, stops the send and lets the file go (the wipe waits for a send that cannot stop).
+    val fileNow = rememberUpdatedState(file)
+    val sendingNow = rememberUpdatedState(sending)
+    DisposableEffect(r.id) { onDispose { sendingNow.value?.cancel(); fileNow.value?.wipe() } }
+    LaunchedEffect(lapsed) { if (lapsed) { fileNow.value?.let { scope.dropFile(sendingNow.value, it) }; file = null; typed = "" } }
     val vaultUi by controller.vaultUi.collectAsState()
     // Off unless ticked, for this one secret.
     var keep by rememberSaveable(r.id) { mutableStateOf(false) }
@@ -164,7 +170,7 @@ private fun SecretCard(controller: SecretsController, r: PendingSecret, ui: Secr
                 Text("Send only if this matches the one in the agent's terminal. The value is sealed on this phone to that process alone; nothing stores it.", color = Quiet, style = MaterialTheme.typography.bodySmall)
                 val chosen = file
                 if (chosen != null) {
-                    PickedFileRow(chosen) { chosen.wipe(); file = null; typed = "" }
+                    PickedFileRow(chosen, enabled = !ui.busy || ui.progress?.cancellable == true) { scope.dropFile(sending, chosen); file = null; typed = "" }
                 } else {
                     val onFile: (FileRead) -> Unit = { res ->
                         when (res) {
@@ -207,7 +213,7 @@ private fun SecretCard(controller: SecretsController, r: PendingSecret, ui: Secr
                 }
                 if (!ui.registered) Text("Pair this phone first: Settings → Secrets.", color = Bad, style = MaterialTheme.typography.bodySmall)
                 Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    PillButton("Deny", { typed = ""; file?.wipe(); file = null; scope.launch { controller.deny(r) } }, Modifier.weight(1f), danger = true, enabled = !ui.busy && ui.registered)
+                    PillButton("Deny", { typed = ""; file?.let { scope.dropFile(sending, it) }; file = null; scope.launch { controller.deny(r) } }, Modifier.weight(1f), danger = true, enabled = !ui.busy && ui.registered)
                     PillButton("Send", {
                         sending = scope.launch { if (controller.provide(r, typed, keep && canKeep, file)) { typed = ""; file = null } }
                     }, Modifier.weight(1f), primary = true, enabled = !ui.busy && ui.registered && (typed.isNotEmpty() || file?.isFile == true))

@@ -325,7 +325,10 @@ data class PushData(val count: Int, val tag: String, val open: String?, val kind
 
 // ---- asking the bridge ------------------------------------------------------------------
 
-class BridgeError(message: String) : Exception(message)
+open class BridgeError(message: String) : Exception(message)
+
+/** The bridge did not answer in time. What was sent may still have arrived: a caller that sent something big says so, rather than "failed". */
+class BridgeTimeout(message: String = "The bridge didn't answer.") : BridgeError(message)
 
 /** Numbers the requests sent on one connection and hands each answer (`ok` or `error`, by `id`) to whoever asked. */
 class Calls {
@@ -367,4 +370,7 @@ interface Link {
 
     /** Like [call], for a request the bridge answers with a message of its own (the vault's), which is handed back as it is. */
     suspend fun ask(type: String, fields: JSONObject = JSONObject(), timeoutMs: Long = 15_000): Msg = call(type, fields)
+
+    /** Bytes handed to the connection and not yet uploaded, for a progress bar while a big message goes; -1 when this link cannot tell. */
+    fun queuedBytes(): Long = -1
 }
