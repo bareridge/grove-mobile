@@ -112,6 +112,8 @@ private fun SecretCard(controller: SecretsController, r: PendingSecret, ui: Secr
     // A chosen file's text stands in for a typed value; not saved state either.
     var file by remember(r.id) { mutableStateOf<PickedSecretFile?>(null) }
     var fileProblem by remember(r.id) { mutableStateOf<String?>(null) }
+    // The send in flight, so Cancel can stop its sealing.
+    var sending by remember(r.id) { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     val vaultUi by controller.vaultUi.collectAsState()
     // Off unless ticked, for this one secret.
     var keep by rememberSaveable(r.id) { mutableStateOf(false) }
@@ -162,7 +164,7 @@ private fun SecretCard(controller: SecretsController, r: PendingSecret, ui: Secr
                 Text("Send only if this matches the one in the agent's terminal. The value is sealed on this phone to that process alone; nothing stores it.", color = Quiet, style = MaterialTheme.typography.bodySmall)
                 val chosen = file
                 if (chosen != null) {
-                    PickedFileRow(chosen) { file = null; typed = "" }
+                    PickedFileRow(chosen) { chosen.wipe(); file = null; typed = "" }
                 } else {
                     SecureField(typed, { typed = it }, shown)
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -172,11 +174,15 @@ private fun SecretCard(controller: SecretsController, r: PendingSecret, ui: Secr
                                 is FileRead.Ok -> { file = res.file; typed = res.file.text; fileProblem = null }
                                 is FileRead.Refused -> fileProblem = res.why
                             }
-                        }, enabled = !ui.busy)
+                        }, enabled = !ui.busy, limit = ui.fileLimit)
                     }
                 }
                 fileProblem?.let { Text(it, color = Bad, style = MaterialTheme.typography.bodySmall) }
-                if (vaultUi.canStore) {
+                // A file the vault can't hold (it takes none, or this one is too big for it) is sent without keeping it, and the card says so.
+                val bytesChosen = chosen?.takeIf { it.isFile }
+                val canKeep = vaultUi.canStore && (bytesChosen == null || (vaultUi.fileLimit > 0 && bytesChosen.size <= vaultUi.fileLimit))
+                if (vaultUi.canStore && !canKeep) Text("The Grove vault on this bridge can't remember this file, so it will only be sent.", color = Quiet, style = MaterialTheme.typography.bodySmall)
+                if (canKeep) {
                     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(keep, role = Role.Checkbox, onValueChange = { keep = it }), verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(keep, onCheckedChange = null)
                         Spacer(Modifier.size(10.dp))
@@ -192,9 +198,12 @@ private fun SecretCard(controller: SecretsController, r: PendingSecret, ui: Secr
                 }
                 if (!ui.registered) Text("Pair this phone first: Settings → Secrets.", color = Bad, style = MaterialTheme.typography.bodySmall)
                 Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    PillButton("Deny", { typed = ""; file = null; scope.launch { controller.deny(r) } }, Modifier.weight(1f), danger = true, enabled = !ui.busy && ui.registered)
-                    PillButton("Send", { scope.launch { if (controller.provide(r, typed, keep && vaultUi.canStore)) { typed = ""; file = null } } }, Modifier.weight(1f), primary = true, enabled = !ui.busy && ui.registered && typed.isNotEmpty())
+                    PillButton("Deny", { typed = ""; file?.wipe(); file = null; scope.launch { controller.deny(r) } }, Modifier.weight(1f), danger = true, enabled = !ui.busy && ui.registered)
+                    PillButton("Send", {
+                        sending = scope.launch { if (controller.provide(r, typed, keep && canKeep, file)) { typed = ""; file = null } }
+                    }, Modifier.weight(1f), primary = true, enabled = !ui.busy && ui.registered && (typed.isNotEmpty() || file?.isFile == true))
                 }
+                ui.progress?.let { SendProgressRow(it) { sending?.cancel() } }
             } else if (r.isVault && !lapsed) {
                 // An agent wants a secret the vault holds: approving unseals it for this one read, then it seals again.
                 Text(if (r.isEnroll) "Approving gives that browser a copy of the vault's key, sealed so only it can open it, to open the vault with its passkey. Your fingerprint opens the key here." else "Approving unseals the Grove vault on ${r.machine.ifEmpty { "the bridge's machine" }} for this one read, then seals it again. The vault's key opens only with your fingerprint.", color = Quiet, style = MaterialTheme.typography.bodySmall)

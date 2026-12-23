@@ -1,7 +1,14 @@
 package com.jjrpf.grovemobile.app
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Base64
@@ -189,6 +196,9 @@ interface SecretStore {
     fun setHistory(bridge: String, list: List<SecretEntry>)
 }
 
+/** How a send is going, for the screen: [what] is happening, [fraction] of the sealing done (null when it isn't measured), and whether a cancel still stops it. */
+data class SendProgress(val what: String, val fraction: Float?, val cancellable: Boolean)
+
 data class SecretsUi(
     /** This phone is registered with the bridge (it has a device id and a key). */
     val registered: Boolean = false,
@@ -197,6 +207,10 @@ data class SecretsUi(
     val pending: List<PendingSecret> = emptyList(),
     val history: List<SecretEntry> = emptyList(),
     val busy: Boolean = false,
+    /** What this bridge takes as a file ([FileLimits.of]): bytes, or 0 when it takes none (a small text file goes as a typed value). */
+    val fileLimit: Int = 0,
+    /** A file being sealed and sent: shown with a way to cancel while that still stops it. */
+    val progress: SendProgress? = null,
     /** The last thing that went wrong, or a short confirmation, in words for a person. */
     val message: String? = null,
 )
@@ -217,6 +231,8 @@ class SecretsController(
     private val label: String = "",
     /** The Grove vault on this bridge, when the app has one: remembers a typed secret, and answers an agent's read of a stored one. */
     val vault: VaultController? = null,
+    /** Where a file is sealed: never the main thread. */
+    private val work: CoroutineDispatcher = Dispatchers.Default,
 ) {
     private val state = MutableStateFlow(
         SecretsUi(registered = store.deviceId(bridgeId) != null, supported = signer.supported, unsupportedWhy = signer.why, history = store.history(bridgeId)),
@@ -228,6 +244,9 @@ class SecretsController(
 
     /** The vault's own state (nothing drawn while it is off or missing). */
     val vaultUi: StateFlow<VaultUi> get() = vault?.ui ?: NO_VAULT
+
+    /** What this bridge takes as a one-off file, as `secrets.pending` told it ([FileLimits.of]). */
+    fun setFileLimit(limit: Int) = update { copy(fileLimit = limit) }
 
     /** The bridge's list of waiting requests, as it changed. Whatever left it without this phone answering is recorded as it ended. */
     fun onPending(all: List<PendingSecret>) {
@@ -289,51 +308,82 @@ class SecretsController(
     }
 
     /**
-     * Sends the [value] typed for an `input` request: sealed to the asker's key, signed with a fingerprint,
-     * handed to the bridge as ciphertext. Nothing keeps the value; true when it was sent, so the caller
-     * clears its field (on a failure the person may try again until the request lapses).
+     * Sends the [value] typed for an `input` request (or, for a bridge that takes files, the bytes of the picked [file]): sealed to the asker's key,
+     * signed with a fingerprint, handed to the bridge as ciphertext. Nothing keeps the value; true when it was sent, so the caller
+     * clears its field (on a failure the person may try again until the request lapses). A sent file's bytes are wiped.
+     * A file is sealed off the main thread, in pieces, with [SecretsUi.progress]; cancelling the coroutine stops it, until the ciphertext is on its way.
      * With [remember] the value is first remembered in the Grove vault, the person's own choice for this one secret;
      * if that fails nothing is sent, so nothing happens that the person didn't tick.
      */
-    suspend fun provide(r: PendingSecret, value: String, remember: Boolean = false): Boolean {
+    suspend fun provide(r: PendingSecret, value: String, remember: Boolean = false, file: PickedSecretFile? = null): Boolean {
         var sent = false
-        guarded {
-            if (!r.isInput) throw BridgeError("That request isn't asking for a typed value.")
-            if (r.lapsed(now())) throw BridgeError("That request has lapsed.")
-            val device = store.deviceId(bridgeId) ?: throw BridgeError("Pair this phone first: Settings → Secrets.")
-            val bytes = value.toByteArray(Charsets.UTF_8)
-            if (bytes.isEmpty()) throw BridgeError("Type or paste the value first.")
-            if (bytes.size > MAX_INPUT_BYTES) throw BridgeError("That value is too long to send (at most $MAX_INPUT_BYTES bytes).")
-            val key = rawRequesterKey(r.pubkey) ?: throw BridgeError("This request has no usable key to seal to.")
-            // The code the person compares with the agent's terminal must be the key's own, not just what the bridge said.
-            if (!inputFingerprint(key).equals(r.fingerprint, ignoreCase = true)) throw BridgeError("This request's fingerprint doesn't match its key: nothing was sent.")
-            // An asker that offered a second key gets the hybrid seal; a malformed second key is refused, never quietly downgraded.
-            val key2 = if (r.pubkey2.isEmpty()) null else rawKemKey(r.pubkey2) ?: throw BridgeError("This request's post-quantum key isn't usable: nothing was sent.")
-            val sealed = try { if (key2 != null) sealInputV2(bytes, key, key2, r.id, r.nonce) else sealInput(bytes, key, r.id, r.nonce) } catch (e: Exception) { throw BridgeError("This phone couldn't seal the value.") }
-            if (remember) {
-                val v = vault ?: throw BridgeError("This bridge has no vault.")
-                try {
-                    if (v.ui.value.together) {
-                        // One fingerprint, one signature, one message: the bridge remembers it and hands it over, or does neither.
-                        v.storeAndProvide(r.name, value, r, sealed)
-                        finish(r, "sent", "vault")
-                        sent = true
-                        return@guarded
+        try {
+            guarded {
+                if (!r.isInput) throw BridgeError("That request isn't asking for a typed value.")
+                if (r.lapsed(now())) throw BridgeError("That request has lapsed.")
+                val device = store.deviceId(bridgeId) ?: throw BridgeError("Pair this phone first: Settings → Secrets.")
+                val raw = file?.bytes
+                val limit = if (raw != null) state.value.fileLimit else MAX_INPUT_BYTES
+                if (raw != null && limit <= 0) throw BridgeError("This bridge doesn't take files.")
+                val bytes = raw ?: value.toByteArray(Charsets.UTF_8)
+                if (bytes.isEmpty()) throw BridgeError(if (raw != null) "That file is empty." else "Type or paste the value first.")
+                if (bytes.size > limit) throw BridgeError(if (raw != null) "That file is too big for this bridge (at most ${fileSizeWords(limit)})." else "That value is too long to send (at most $MAX_INPUT_BYTES bytes).")
+                val fileName = file?.name.orEmpty()
+                val filename = if (raw != null) safeFilename(fileName) else null
+                val key = rawRequesterKey(r.pubkey) ?: throw BridgeError("This request has no usable key to seal to.")
+                // The code the person compares with the agent's terminal must be the key's own, not just what the bridge said.
+                if (!inputFingerprint(key).equals(r.fingerprint, ignoreCase = true)) throw BridgeError("This request's fingerprint doesn't match its key: nothing was sent.")
+                // An asker that offered a second key gets the hybrid seal; a malformed second key is refused, never quietly downgraded.
+                val key2 = if (r.pubkey2.isEmpty()) null else rawKemKey(r.pubkey2) ?: throw BridgeError("This request's post-quantum key isn't usable: nothing was sent.")
+                val sealed = try {
+                    if (raw != null) {
+                        // Off the main thread, in pieces: the screen keeps drawing, shows how far it is, and a cancel lands between pieces.
+                        withContext(work) {
+                            val say = SealProgress { done, total -> ensureActive(); setProgress("Sealing $fileName", if (total == 0) null else done.toFloat() / total, true) }
+                            if (key2 != null) sealInputV2(bytes, key, key2, r.id, r.nonce, limit, say) else sealInput(bytes, key, r.id, r.nonce, maxBytes = limit, progress = say)
+                        }
+                    } else {
+                        if (key2 != null) sealInputV2(bytes, key, key2, r.id, r.nonce) else sealInput(bytes, key, r.id, r.nonce)
                     }
-                    v.store(r.name, value)
-                } catch (e: BridgeError) {
-                    throw BridgeError("Nothing was sent: ${e.message} Untick \"Remember in Grove vault\" to send it without keeping it.")
+                } catch (e: CancellationException) { throw e } catch (e: Exception) { throw BridgeError("This phone couldn't seal the value.") }
+                if (remember) {
+                    val v = vault ?: throw BridgeError("This bridge has no vault.")
+                    try {
+                        if (v.ui.value.together) {
+                            // One fingerprint, one signature, one message: the bridge remembers it and hands it over, or does neither.
+                            v.storeAndProvide(r.name, value, r, sealed, file)
+                            finish(r, "sent", "vault")
+                            sent = true
+                            return@guarded
+                        }
+                        v.store(r.name, value, file)
+                    } catch (e: BridgeError) {
+                        throw BridgeError("Nothing was sent: ${e.message} Untick \"Remember in Grove vault\" to send it without keeping it.")
+                    }
                 }
+                setProgress("Waiting for your fingerprint", null, false)
+                val signature = try { signer.sign(inputText(r, sealed, filename = filename)) } catch (e: SignerError) { throw BridgeError(e.message ?: "Not sent.") }
+                setProgress(if (raw != null) "Sending $fileName" else "Sending the value", null, false)
+                // From here the ciphertext is on its way: a cancel no longer stops it, so the answer is never lost.
+                withContext(NonCancellable) {
+                    val f = JSONObject().put("request", r.id).put("device", device)
+                        .put("ciphertext", Base64.getEncoder().encodeToString(sealed)).put("signature", Base64.getEncoder().encodeToString(signature))
+                    if (key2 != null) f.put("seal", INPUT_VERSION_V2)
+                    if (filename != null) f.put("kind", "file").put("filename", filename)
+                    link.call("secrets.provide", f)
+                }
+                finish(r, "sent", if (remember) "vault" else "")
+                sent = true
             }
-            val signature = try { signer.sign(inputText(r, sealed)) } catch (e: SignerError) { throw BridgeError(e.message ?: "Not sent.") }
-            link.call("secrets.provide", JSONObject().put("request", r.id).put("device", device)
-                .put("ciphertext", Base64.getEncoder().encodeToString(sealed)).put("signature", Base64.getEncoder().encodeToString(signature))
-                .also { if (key2 != null) it.put("seal", INPUT_VERSION_V2) })
-            finish(r, "sent", if (remember) "vault" else "")
-            sent = true
+        } catch (e: CancellationException) {
+            update { copy(message = "Cancelled: nothing was sent.") }
+            throw e
         }
+        if (sent) file?.wipe()
         return sent
     }
+
+    private fun setProgress(what: String, fraction: Float?, cancellable: Boolean) = update { copy(progress = SendProgress(what, fraction, cancellable)) }
 
     /** Forgets this phone's key for the bridge: it can no longer sign anything. (The bridge keeps the public half, which is harmless alone.) */
     fun revoke() {
@@ -368,11 +418,12 @@ class SecretsController(
         } catch (e: BridgeError) {
             update { copy(message = e.message) }
         } finally {
-            update { copy(busy = false) }
+            update { copy(busy = false, progress = null) }
         }
     }
 
+    // Atomic: sealing reports progress from another thread while the screen's own updates go on.
     private fun update(f: SecretsUi.() -> SecretsUi) {
-        state.value = state.value.f()
+        state.update { it.f() }
     }
 }

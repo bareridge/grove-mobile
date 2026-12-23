@@ -1,0 +1,372 @@
+package com.jjrpf.grovemobile.app
+
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.ByteArrayInputStream
+import java.security.KeyFactory
+import java.security.Signature
+import java.security.spec.X509EncodedKeySpec
+import java.util.Base64
+import javax.crypto.Cipher
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
+
+// Files as secrets (docs/bridge-protocol.md "Files as secrets"): up to the limit the bridge tells, 64 KiB when it
+// says only `files: true`, and today's 4096-byte typed text when it says neither. The shared vector is grove's own
+// (protocol/v1/vectors/secret-file.json): the same ciphertext and the same signed text, byte for byte.
+
+private const val ASKER_PUB = "D6poTtKIZ7l/Smot7l34zpdOdrcBjj8iocTPJnhXDyA="
+private const val ASKER_ID = "7d1e0a52-3c8b-4f0e-8a3d-5b2c9e1f6a44"
+private const val ASKER_NONCE = "9a41c0de-2b5f-4f3a-8d0e-1c7b6a5e4d32"
+private const val ASKER_PRINT = "65CF-5C9B-1DE5-D41F"
+private val ASKER_KEY = ByteArray(32) { 0x22 }
+
+private fun vector() = JSONObject(SecretBigFileTest::class.java.getResource("/vectors/secret-file.json")!!.readText())
+
+private fun fileRequest(expires: Long = 2_000_000L) =
+    PendingSecret(ASKER_ID, "", "a key", ASKER_NONCE, expires, "box", "acme/GH-1-Thing", "claude", "grove secret run --env APP_KEY -- tool",
+        kind = "input", name = "APP_KEY", label = "App key", pubkey = ASKER_PUB, fingerprint = ASKER_PRINT)
+
+/** The asking process: opens what the phone sealed, to the file's exact bytes. */
+private fun openFile(sealed: ByteArray): ByteArray {
+    val epk = sealed.copyOfRange(0, 32)
+    val iv = sealed.copyOfRange(32, 44)
+    val key = inputKey(x25519(ASKER_KEY, epk), epk, Base64.getDecoder().decode(ASKER_PUB), ASKER_ID)
+    val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+    cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(128, iv))
+    cipher.updateAAD("$ASKER_ID\n$ASKER_NONCE".toByteArray(Charsets.UTF_8))
+    return cipher.doFinal(sealed, 44, sealed.size - 44)
+}
+
+private class FileBridge : Link {
+    val sent = ArrayList<Pair<String, JSONObject>>()
+    override suspend fun call(type: String, fields: JSONObject): Msg.Ok { sent += type to fields; return Msg.Ok(1, false) }
+}
+
+private class FileSigner : SecretSigner {
+    override val supported = true
+    override val why = ""
+    val signed = ArrayList<String>()
+    /** Runs while the person is asked for a fingerprint (the screen can be read then), and may wait. */
+    var asking: suspend () -> Unit = {}
+    override fun publicKey(): ByteArray? = ByteArray(32) { it.toByte() }
+    override suspend fun sign(text: String): ByteArray { asking(); signed += text; return "sig".toByteArray() }
+    override fun delete() {}
+}
+
+private class FileStore : SecretStore {
+    override fun deviceId(bridge: String) = "phone-test"
+    override fun setDeviceId(bridge: String, id: String?) {}
+    override fun history(bridge: String) = emptyList<SecretEntry>()
+    override fun setHistory(bridge: String, list: List<SecretEntry>) {}
+}
+
+private fun bytesOf(n: Int) = ByteArray(n) { (it * 31 + 7).toByte() }
+
+class SecretBigFileTest {
+    private val bridge = FileBridge()
+    private val signer = FileSigner()
+    private fun controller(files: Boolean, max: Long?) =
+        SecretsController("b1", bridge, signer, FileStore(), now = { 1_000_000L }).also { it.setFileLimit(FileLimits.of(files, max)) }
+
+    // ---- what the bridge says ----
+
+    @Test fun `no files in the bridge's words means none, whatever limit is named`() {
+        assertEquals(0, FileLimits.of(false, null))
+        assertEquals(0, FileLimits.of(false, 5_242_880))
+    }
+
+    @Test fun `files alone means 64 KiB`() {
+        assertEquals(65_536, FileLimits.of(true, null))
+        assertEquals(65_536, FileLimits.of(true, 0))
+        assertEquals(65_536, FileLimits.of(true, -5))
+    }
+
+    @Test fun `a limit the bridge tells is used, up to what this phone can hold`() {
+        assertEquals(5_242_880, FileLimits.of(true, 5_242_880))
+        assertEquals(100_000, FileLimits.of(true, 100_000))
+        assertEquals(FileLimits.CEILING, FileLimits.of(true, 4_000_000_000L))
+    }
+
+    @Test fun `secrets pending is read in all three cases`() {
+        val none = parseMessage("""{"t":"secrets.pending","requests":[]}""") as Msg.SecretsPending
+        assertEquals(0, FileLimits.of(none.files, none.fileMax))
+        val only = parseMessage("""{"t":"secrets.pending","requests":[],"files":true}""") as Msg.SecretsPending
+        assertTrue(only.files)
+        assertNull(only.fileMax)
+        assertEquals(65_536, FileLimits.of(only.files, only.fileMax))
+        val told = parseMessage("""{"t":"secrets.pending","requests":[],"files":true,"fileMax":5242880}""") as Msg.SecretsPending
+        assertEquals(5_242_880, FileLimits.of(told.files, told.fileMax))
+        // A limit that isn't a number is not a limit.
+        val odd = parseMessage("""{"t":"secrets.pending","requests":[],"files":true,"fileMax":"big"}""") as Msg.SecretsPending
+        assertEquals(65_536, FileLimits.of(odd.files, odd.fileMax))
+    }
+
+    @Test fun `vault status is read in all three cases`() {
+        val none = parseMessage("""{"t":"vault.status","id":1,"installed":true,"setup":true}""") as Msg.VaultStatus
+        assertEquals(0, FileLimits.of(none.files, none.vaultFileMax))
+        val only = parseMessage("""{"t":"vault.status","id":1,"installed":true,"setup":true,"files":true}""") as Msg.VaultStatus
+        assertEquals(65_536, FileLimits.of(only.files, only.vaultFileMax))
+        val told = parseMessage("""{"t":"vault.status","id":1,"installed":true,"setup":true,"files":true,"vaultFileMax":5242880}""") as Msg.VaultStatus
+        assertEquals(5_242_880, FileLimits.of(told.files, told.vaultFileMax))
+    }
+
+    // ---- reading a file ----
+
+    @Test fun `with a file limit a file is kept as its bytes, not decoded`() {
+        val raw = byteArrayOf(0x30, 0x82.toByte(), 0, 5, 0xFF.toByte())
+        val f = (classifyPickedFile("k.p12", raw.copyOf(), limit = 65_536) as FileRead.Ok).file
+        assertTrue(f.isFile)
+        assertArrayEquals(raw, f.bytes)
+        assertEquals("", f.text)
+        f.wipe()
+        assertFalse(f.isFile)
+        assertNull(f.bytes)
+    }
+
+    @Test fun `the limit is inclusive, one more byte is refused, and so is an empty file`() {
+        assertTrue(classifyPickedFile("a", ByteArray(1000), limit = 1000) is FileRead.Ok)
+        val over = classifyPickedFile("a", ByteArray(1001), limit = 1000) as FileRead.Refused
+        assertTrue(over.why.contains("too big"))
+        assertTrue(classifyPickedFile("a", ByteArray(5), truncated = true, limit = 1000) is FileRead.Refused)
+        assertTrue((classifyPickedFile("a", ByteArray(0), limit = 1000) as FileRead.Refused).why.contains("empty"))
+    }
+
+    @Test fun `with no file limit a text file still goes as text, as before`() {
+        val f = (classifyPickedFile("a.txt", "hello".toByteArray(), limit = 0) as FileRead.Ok).file
+        assertFalse(f.isFile)
+        assertEquals("hello", f.text)
+        assertTrue(classifyPickedFile("a.bin", byteArrayOf(1, 0, 2), limit = 0) is FileRead.Refused)
+    }
+
+    @Test fun `reading never keeps more than the cap, whatever the picker said`() {
+        val data = bytesOf(10_000)
+        // Exactly the cap: all of it, not truncated.
+        val exact = readCapped(ByteArrayInputStream(data), 10_000, 10_000)
+        assertArrayEquals(data, exact.bytes)
+        assertFalse(exact.more)
+        // One over: the cap's worth is kept and it says there was more.
+        val over = readCapped(ByteArrayInputStream(data), 9_999, 10_000)
+        assertEquals(9_999, over.bytes.size)
+        assertTrue(over.more)
+        // A picker that said nothing, or lied small: still bounded.
+        assertEquals(data.size, readCapped(ByteArrayInputStream(data), 20_000, -1).bytes.size)
+        val lied = readCapped(ByteArrayInputStream(data), 5_000, 10)
+        assertEquals(5_000, lied.bytes.size)
+        assertTrue(lied.more)
+        assertEquals(0, readCapped(ByteArrayInputStream(ByteArray(0)), 100, 0).bytes.size)
+    }
+
+    @Test fun `a file's name is made one the bridge takes`() {
+        assertEquals("app-key.pem", safeFilename("app-key.pem"))
+        assertEquals("a_b_c", safeFilename("a/b\\c"))
+        assertEquals("a_b", safeFilename("a\nb"))
+        assertEquals("file", safeFilename(""))
+        assertEquals("file", safeFilename(".."))
+        assertEquals("file", safeFilename("."))
+        val long = safeFilename("é".repeat(200))
+        assertTrue(long.toByteArray(Charsets.UTF_8).size <= 255)
+        assertTrue(long.all { it == 'é' })
+    }
+
+    @Test fun `sizes are said in words`() {
+        assertEquals("64.0 KB", fileSizeWords(65_536))
+        assertEquals("5.0 MB", fileSizeWords(5_242_880))
+    }
+
+    @Test fun `the bytes never reach toString`() {
+        val f = (classifyPickedFile("key.pem", "-----BEGIN PRIVATE KEY-----".toByteArray(), limit = 100) as FileRead.Ok).file
+        assertFalse(f.toString().contains("PRIVATE"))
+    }
+
+    // ---- sealing, byte for byte ----
+
+    @Test fun `grove's shared vector: the same ciphertext, the same signed text, a signature that verifies`() {
+        val v = vector()
+        val dec = Base64.getDecoder()
+        val file = dec.decode(v.getString("fileBase64"))
+        val sealed = sealInput(file, dec.decode(v.getString("askerPublicKey")), v.getString("request"), v.getString("nonce"),
+            dec.decode(v.getString("phoneEphemeralPrivateKey")), dec.decode(v.getString("iv")), maxBytes = FileLimits.LEGACY)
+        assertEquals(v.getString("ciphertext"), Base64.getEncoder().encodeToString(sealed))
+        assertEquals(v.getString("ciphertextSha256"), hex(sha256(sealed)))
+        val r = PendingSecret(v.getString("request"), "", "", v.getString("nonce"), v.getLong("expires"), "", "", "", "",
+            kind = "input", name = v.getString("name"), fingerprint = v.getString("fingerprint"))
+        val text = inputText(r, sealed, filename = v.getString("filename"))
+        assertEquals(v.getString("signedText"), text)
+        assertEquals("file", v.getString("kind"))
+        // The signature is grove's own device key's over that text.
+        val spki = byteArrayOf(0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00) + dec.decode(v.getString("devicePublicKey"))
+        val check = Signature.getInstance("Ed25519")
+        check.initVerify(KeyFactory.getInstance("Ed25519").generatePublic(X509EncodedKeySpec(spki)))
+        check.update(text.toByteArray(Charsets.UTF_8))
+        assertTrue(check.verify(dec.decode(v.getString("signature"))))
+    }
+
+    @Test fun `a text value's signed text is unchanged, and a file adds its kind and name`() {
+        val r = fileRequest(expires = 5L)
+        val ct = ByteArray(8) { 1 }
+        val plain = inputText(r, ct)
+        assertEquals(7, plain.split("\n").size)
+        assertEquals(plain + "\nfile\napp-key.pem", inputText(r, ct, filename = "app-key.pem"))
+    }
+
+    @Test fun `a stored file adds its kind and name to the vault text, before a second recipient key`() {
+        val r = fileRequest().copy(kind = "vault", op = "store")
+        val ct = ByteArray(8) { 2 }
+        val plain = vaultText(r, null, ct, "").split("\n")
+        val file = vaultText(r, null, ct, "", filename = "k.pem").split("\n")
+        assertEquals(plain + listOf("file", "k.pem"), file)
+        val both = vaultText(r, null, ct, "", VAULT_VERSION_V2, "R2", "k.pem").split("\n")
+        assertEquals(listOf("file", "k.pem", "recipient2", "R2"), both.takeLast(4))
+    }
+
+    @Test fun `sealing in pieces makes exactly what sealing at once makes, and reports each piece`() {
+        val pub = Base64.getDecoder().decode(ASKER_PUB)
+        val data = bytesOf(3 * SEAL_CHUNK + 123)
+        val eph = ByteArray(32) { 0x11 }
+        val iv = ByteArray(12) { 0x33 }
+        val seen = ArrayList<Int>()
+        val sealed = sealInput(data, pub, ASKER_ID, ASKER_NONCE, eph, iv, maxBytes = data.size, progress = SealProgress { done, total -> assertEquals(data.size, total); seen += done })
+        assertEquals(32 + 12 + data.size + 16, sealed.size)
+        assertArrayEquals(data, openFile(sealed))
+        assertEquals(listOf(0, SEAL_CHUNK, 2 * SEAL_CHUNK, 3 * SEAL_CHUNK, data.size), seen)
+        // The same bytes as sealing with no progress at all.
+        assertArrayEquals(sealed, sealInput(data, pub, ASKER_ID, ASKER_NONCE, eph, iv, maxBytes = data.size))
+    }
+
+    @Test fun `sealing past the limit is refused, and the hybrid seal takes a file too`() {
+        val pub = Base64.getDecoder().decode(ASKER_PUB)
+        assertTrue(runCatching { sealInput(ByteArray(MAX_INPUT_BYTES + 1), pub, ASKER_ID, ASKER_NONCE) }.isFailure)
+        val kem = newKem768()
+        val data = bytesOf(2 * SEAL_CHUNK + 5)
+        val sealed = sealInputV2(data, pub, kem.publicRaw, ASKER_ID, ASKER_NONCE, maxBytes = data.size)
+        assertArrayEquals(data, openHybrid(INPUT_VERSION_V2, sealed, ASKER_KEY, pub, kem.privateKey, kem.publicRaw, ASKER_ID, ASKER_NONCE))
+        assertTrue(runCatching { sealInputV2(ByteArray(data.size + 1), pub, kem.publicRaw, ASKER_ID, ASKER_NONCE, maxBytes = data.size) }.isFailure)
+    }
+
+    @Test fun `a cancel from the progress callback stops the sealing`() {
+        val pub = Base64.getDecoder().decode(ASKER_PUB)
+        val data = bytesOf(5 * SEAL_CHUNK)
+        var calls = 0
+        val r = runCatching {
+            sealInput(data, pub, ASKER_ID, ASKER_NONCE, maxBytes = data.size, progress = SealProgress { _, _ -> if (++calls == 3) throw CancellationException("cancelled") })
+        }
+        assertTrue(r.exceptionOrNull() is CancellationException)
+        assertEquals(3, calls)
+    }
+
+    // ---- sending, in the three cases ----
+
+    private fun pickedFile(n: Int, name: String = "app-key.pem") = PickedSecretFile(name, n, "", bytesOf(n))
+
+    @Test fun `a bridge that says nothing about files gets today's text value, with no file fields`() = runBlocking {
+        val c = controller(false, null)
+        val r = fileRequest()
+        c.onPending(listOf(r))
+        val text = "-----BEGIN KEY-----\nabc\n-----END KEY-----\n"
+        val f = (classifyPickedFile("k.pem", text.toByteArray(), limit = c.ui.value.fileLimit) as FileRead.Ok).file
+        assertFalse(f.isFile)
+        assertTrue(c.provide(r, f.text, false, f))
+        val (_, sent) = bridge.sent.single()
+        assertFalse(sent.has("kind"))
+        assertFalse(sent.has("filename"))
+        assertEquals(text, String(openFile(Base64.getDecoder().decode(sent.getString("ciphertext"))), Charsets.UTF_8))
+        assertEquals(inputText(r, Base64.getDecoder().decode(sent.getString("ciphertext"))), signer.signed.single())
+        // And a raw file is refused: this bridge takes none.
+        assertFalse(c.provide(r, "", false, pickedFile(100)))
+        assertEquals("This bridge doesn't take files.", c.ui.value.message)
+        assertEquals(1, bridge.sent.size)
+    }
+
+    @Test fun `files alone: a file up to 64 KiB goes as a file, one byte more is refused`() = runBlocking {
+        val c = controller(true, null)
+        val r = fileRequest()
+        c.onPending(listOf(r))
+        val f = pickedFile(65_536)
+        val original = f.bytes!!.copyOf()
+        assertTrue(c.provide(r, "", false, f))
+        val (type, sent) = bridge.sent.single()
+        assertEquals("secrets.provide", type)
+        assertEquals("file", sent.getString("kind"))
+        assertEquals("app-key.pem", sent.getString("filename"))
+        val sealed = Base64.getDecoder().decode(sent.getString("ciphertext"))
+        assertArrayEquals(original, openFile(sealed))
+        assertEquals(inputText(r, sealed, filename = "app-key.pem"), signer.signed.single())
+        // Sent: the phone's copy of the bytes is gone.
+        assertFalse(f.isFile)
+        assertFalse(c.provide(r, "", false, pickedFile(65_537)))
+        assertTrue(c.ui.value.message!!.contains("too big"))
+        assertEquals(1, bridge.sent.size)
+    }
+
+    @Test fun `a bridge that tells fileMax takes a file of that size`() = runBlocking {
+        val c = controller(true, 5_242_880)
+        val r = fileRequest()
+        c.onPending(listOf(r))
+        val f = pickedFile(5_242_880)
+        val original = f.bytes!!.copyOf()
+        assertTrue(c.provide(r, "", false, f))
+        val sent = bridge.sent.single().second
+        val sealed = Base64.getDecoder().decode(sent.getString("ciphertext"))
+        assertEquals(32 + 12 + 5_242_880 + 16, sealed.size)
+        assertArrayEquals(original, openFile(sealed))
+        assertFalse(c.provide(r, "", false, pickedFile(5_242_881)))
+        assertEquals(1, bridge.sent.size)
+    }
+
+    @Test fun `a file is sealed off the main thread, with the state saying so, and nothing is left showing after`() = runBlocking {
+        val c = controller(true, 5_242_880)
+        val r = fileRequest()
+        c.onPending(listOf(r))
+        val seen = ArrayList<SendProgress?>()
+        signer.asking = { seen += c.ui.value.progress }
+        assertTrue(c.provide(r, "", false, pickedFile(200_000)))
+        assertEquals("Waiting for your fingerprint", seen.single()?.what)
+        assertFalse(seen.single()!!.cancellable)
+        assertNull(c.ui.value.progress)
+        assertFalse(c.ui.value.busy)
+    }
+
+    @Test fun `cancelling a send stops it, sends nothing and leaves the request and the file`() = runBlocking {
+        val c = controller(true, 5_242_880)
+        val r = fileRequest()
+        c.onPending(listOf(r))
+        val waiting = CompletableDeferred<Unit>()
+        val never = CompletableDeferred<Unit>()
+        signer.asking = { waiting.complete(Unit); never.await() }
+        val f = pickedFile(100_000)
+        val job = async(Dispatchers.Default) { c.provide(r, "", false, f) }
+        waiting.await()
+        job.cancelAndJoin()
+        assertTrue(bridge.sent.isEmpty())
+        assertTrue(signer.signed.isEmpty())
+        assertEquals("Cancelled: nothing was sent.", c.ui.value.message)
+        assertFalse(c.ui.value.busy)
+        assertNull(c.ui.value.progress)
+        assertEquals(1, c.ui.value.pending.size)
+        // Still there to send again.
+        assertTrue(f.isFile)
+    }
+
+    @Test fun `a bridge that took the file earlier but now says nothing is not sent one`() = runBlocking {
+        val c = controller(true, 5_242_880)
+        val r = fileRequest()
+        c.onPending(listOf(r))
+        c.setFileLimit(FileLimits.of(false, null))
+        assertFalse(c.provide(r, "", false, pickedFile(100)))
+        assertTrue(bridge.sent.isEmpty())
+        assertNotNull(c.ui.value.message)
+    }
+}
