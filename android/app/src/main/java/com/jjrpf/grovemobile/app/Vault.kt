@@ -4,6 +4,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -301,33 +302,91 @@ class VaultController(
     }
 
     /**
-     * Shows [name]'s value to this phone: a `reveal` (one approval) whose answer comes back sealed to a one-time key made here,
-     * so the bridge never sends it in the clear. The value is returned, never kept in [ui]; the caller forgets it when done.
-     * Null when it couldn't be read ([VaultUi.message] says why).
+     * Reads [name] from the vault as the person may see it: text as text, a stored file (`kind: "file"`) as a [Revealed.File] whose bytes are held in memory
+     * only, owned by that object until it is saved or dismissed, then wiped. A stored file is never decoded as text for showing, except one that really is
+     * text (valid UTF-8, no control bytes, small), which is shown as a value is. Null when it couldn't be read ([VaultUi.message] says why).
      */
-    suspend fun reveal(name: String): String? {
-        var value: String? = null
-        guarded {
+    suspend fun revealItem(name: String): Revealed? {
+        var out: Revealed? = null
+        guarded(cancelled = "Cancelled: nothing was opened.") {
             if (!state.value.reveal) throw BridgeError("Viewing a value needs a newer bridge.")
             if (!validVaultName(name)) throw BridgeError("That isn't a name the vault can hold.")
             requireKey()
             val r = open("reveal", name)
             val (sk, pk) = newRecipient()
             val kem = if (r.vaultKey2.isNotEmpty()) newKem() else null
+            var openedFile: PickedSecretFile? = null
             try {
                 val res = withKey { key, ok -> unseal(r, key, null, pk, ok, recipient2 = kem?.publicRaw) }
-                // A stored file is bytes, not text: never decoded as text and shown as garbage. Showing and saving one is its own change (#85).
-                if (res.kind == "file") throw BridgeError("$name is a file${if (res.filename.isNotEmpty()) " (${res.filename})" else ""}, not text. Showing or saving a stored file comes later; it can't be shown here.")
-                val sealed = try { Base64.getDecoder().decode(res.value) } catch (e: IllegalArgumentException) { ByteArray(0) }
-                val plain = openAnswer(res, sealed, sk, pk, kem, r) ?: throw BridgeError("The value couldn't be opened on this phone.")
-                value = String(plain, Charsets.UTF_8)
-                plain.fill(0)
+                val isFile = res.kind == "file"
+                // A file's box can be megabytes: decoded and opened off the main thread, and never larger than this phone holds.
+                if (isFile && res.value.length > FileLimits.CEILING * 4L / 3 + 4096) throw BridgeError("That file is too big for this phone to open (at most ${fileSizeWords(FileLimits.CEILING)}).")
+                if (isFile) setProgress("Opening ${safeFilename(res.filename)}", null, true)
+                out = withContext(work) {
+                    val sealed = try { Base64.getDecoder().decode(res.value) } catch (e: IllegalArgumentException) { ByteArray(0) }
+                    currentCoroutineContext().ensureActive()
+                    val plain = openAnswer(res, sealed, sk, pk, kem, r) ?: throw BridgeError("The value couldn't be opened on this phone.")
+                    try {
+                        currentCoroutineContext().ensureActive()
+                        if (isFile) {
+                            if (plain.size > FileLimits.CEILING) throw BridgeError("That file is too big for this phone to open (at most ${fileSizeWords(FileLimits.CEILING)}).")
+                            // The bytes now belong to the PickedSecretFile (the one owner): nothing else keeps them.
+                            val file = PickedSecretFile(safeFilename(res.filename), plain.size, "", plain)
+                            openedFile = file
+                            currentCoroutineContext().ensureActive()
+                            Revealed.File(file, textPreview(plain))
+                        } else {
+                            Revealed.Text(String(plain, Charsets.UTF_8)).also { plain.fill(0) }
+                        }
+                    } catch (t: Throwable) {
+                        plain.fill(0)
+                        throw t
+                    }
+                }
             } finally {
                 sk.fill(0)
+                if (out == null) openedFile?.wipe()
             }
             true
         }
-        return value
+        return out
+    }
+
+    /**
+     * Saves a revealed file's bytes through [sink] (the document the person chose: nothing is written before that), off the main thread, with progress
+     * and a Cancel. Nothing is left behind when it is cancelled or fails halfway: the half-written file is deleted, or renamed to end in `.incomplete`
+     * when it can't be, and the message says which. The file stays the caller's to wipe once this has returned (it is claimed only while writing).
+     */
+    suspend fun saveFile(file: PickedSecretFile, sink: SaveSink): SaveEnd? {
+        var end: SaveEnd? = null
+        update { copy(busy = true, message = null, progress = SendProgress("Saving ${file.name}", 0f, true)) }
+        try {
+            // The words are set inside: a cancelled coroutine would lose an answer returned out of withContext.
+            withContext(work) {
+                val e = saveBytes(file, sink) { f -> setProgress("Saving ${file.name}", f, true) }
+                end = e
+                update { copy(message = saveWords(e, file.name), ok = e is SaveEnd.Saved) }
+            }
+        } catch (e: CancellationException) {
+            if (end == null) {
+                withContext(NonCancellable + work) {
+                    val c = SaveEnd.Cancelled(cleanupSink(sink, file.name))
+                    end = c
+                    update { copy(message = saveWords(c, file.name), ok = false) }
+                }
+            }
+            throw e
+        } finally {
+            update { copy(busy = false, progress = null) }
+        }
+        return end
+    }
+
+    /** Text only, as [revealItem] gives it: a stored file isn't text, so it is wiped and the message says what it is. */
+    suspend fun reveal(name: String): String? = when (val r = revealItem(name)) {
+        is Revealed.Text -> r.value
+        is Revealed.File -> { r.file.wipe(); update { copy(message = "$name is a file (${r.file.name}), not text.", ok = false) }; null }
+        null -> null
     }
 
     /** Forgets [name] in the vault (one approval). */
@@ -451,32 +510,46 @@ class VaultController(
         if (big) setProgress("Waiting for your fingerprint", null, false)
         val signature = try { (approved ?: signer.approveVault()).sign(text) } catch (e: SignerError) { throw BridgeError(e.message ?: "Not approved.") }
         if (big) setProgress("Sending $filename", null, false)
-        // From here the ciphertext is on its way: a cancel no longer stops it, so the answer is never lost.
-        val res = withContext(NonCancellable) {
-            withContext(if (big) work else EmptyCoroutineContext) {
-                // The last guard: the bytes are still what was read.
-                if (big && file?.intact() != true) throw BridgeError(FILE_CHANGED)
-                val f = JSONObject().put("request", r.id).put("device", device).put("signature", enc.encodeToString(signature))
-                sealedKey?.let { f.put("key", enc.encodeToString(it)) }
-                sealedValue?.let { f.put("value", enc.encodeToString(it)) }
-                if (filename != null) f.put("kind", "file").put("filename", filename)
-                if (recipient != null) f.put("recipient", recipientText)
-                if (recipient2Text.isNotEmpty()) f.put("recipient2", recipient2Text)
-                // `seal` also picks the v2 signed text, so it goes with every request that offered a second key, even one that seals nothing (a setup).
-                if (vaultKey2 != null) f.put("seal", VAULT_VERSION_V2)
-                input?.let { (ir, ct) -> f.put("input", JSONObject().put("request", ir.id).put("ciphertext", enc.encodeToString(ct)).also { if (ir.pubkey2.isNotEmpty()) it.put("seal", INPUT_VERSION_V2); if (filename != null) it.put("kind", "file").put("filename", filename) }) }
-                if (!big) {
-                    // A second or two on a Pi, and the bridge stops the vault itself after 30 s: wait a little longer than that.
-                    onSend?.invoke()
-                    try { link.ask("vault.unseal", f, 45_000) } catch (e: BridgeTimeout) { throw SendUnknown(noAnswerWords(op, file = false, together = input != null)) }
-                } else {
-                    // A big message gets time to upload (its bar is indeterminate: the connection can't say how much has gone); no answer in time means it may have arrived.
-                    val wire = (sealedValue?.size ?: 0) * 4L / 3 + (input?.second?.size ?: 0) * 4L / 3 + 2048
-                    onSend?.invoke()
-                    try {
-                        link.ask("vault.unseal", f, FileLimits.answerTimeoutMs(wire, 45_000))
-                    } catch (e: BridgeTimeout) {
-                        throw SendUnknown(noAnswerWords(op, file = true, together = input != null))
+        fun buildPayload(): JSONObject {
+            val f = JSONObject().put("request", r.id).put("device", device).put("signature", enc.encodeToString(signature))
+            sealedKey?.let { f.put("key", enc.encodeToString(it)) }
+            sealedValue?.let { f.put("value", enc.encodeToString(it)) }
+            if (filename != null) f.put("kind", "file").put("filename", filename)
+            if (recipient != null) f.put("recipient", recipientText)
+            if (recipient2Text.isNotEmpty()) f.put("recipient2", recipient2Text)
+            // `seal` also picks the v2 signed text, so it goes with every request that offered a second key, even one that seals nothing (a setup).
+            if (vaultKey2 != null) f.put("seal", VAULT_VERSION_V2)
+            input?.let { (ir, ct) -> f.put("input", JSONObject().put("request", ir.id).put("ciphertext", enc.encodeToString(ct)).also { if (ir.pubkey2.isNotEmpty()) it.put("seal", INPUT_VERSION_V2); if (filename != null) it.put("kind", "file").put("filename", filename) }) }
+            return f
+        }
+        val res = if (op == VaultOp.Reveal) {
+            setProgress("Reading ${r.name}", null, true)
+            val timeout = if (state.value.fileLimit > 0) FileLimits.answerTimeoutMs(state.value.fileLimit * 4L / 3 + 2048, 45_000) else 45_000L
+            try {
+                link.ask("vault.unseal", buildPayload(), timeout)
+            } catch (e: BridgeTimeout) {
+                throw SendUnknown(noAnswerWords(op, file = false, together = false))
+            }
+        } else {
+            // From here the ciphertext is on its way: a cancel no longer stops it, so the answer is never lost.
+            withContext(NonCancellable) {
+                withContext(if (big) work else EmptyCoroutineContext) {
+                    // The last guard: the bytes are still what was read.
+                    if (big && file?.intact() != true) throw BridgeError(FILE_CHANGED)
+                    val f = buildPayload()
+                    if (!big) {
+                        // A second or two on a Pi, and the bridge stops the vault itself after 30 s: wait a little longer than that.
+                        onSend?.invoke()
+                        try { link.ask("vault.unseal", f, 45_000) } catch (e: BridgeTimeout) { throw SendUnknown(noAnswerWords(op, file = false, together = input != null)) }
+                    } else {
+                        // A big message gets time to upload (its bar is indeterminate: the connection can't say how much has gone); no answer in time means it may have arrived.
+                        val wire = (sealedValue?.size ?: 0) * 4L / 3 + (input?.second?.size ?: 0) * 4L / 3 + 2048
+                        onSend?.invoke()
+                        try {
+                            link.ask("vault.unseal", f, FileLimits.answerTimeoutMs(wire, 45_000))
+                        } catch (e: BridgeTimeout) {
+                            throw SendUnknown(noAnswerWords(op, file = true, together = input != null))
+                        }
                     }
                 }
             }
@@ -491,7 +564,7 @@ class VaultController(
         else if (res.seal.isEmpty()) openVault(sealed, sk, pk, r.id, r.nonce)
         else null
 
-    private suspend fun guarded(block: suspend () -> Boolean): Boolean {
+    private suspend fun guarded(cancelled: String = "Cancelled: nothing was saved.", block: suspend () -> Boolean): Boolean {
         update { copy(busy = true, message = null) }
         var done = false
         try {
@@ -499,7 +572,7 @@ class VaultController(
         } catch (e: BridgeError) {
             update { copy(message = e.message, ok = false) }
         } catch (e: CancellationException) {
-            update { copy(message = "Cancelled: nothing was saved.", ok = false) }
+            update { copy(message = cancelled, ok = false) }
             throw e
         } finally {
             update { copy(busy = false, progress = null) }
