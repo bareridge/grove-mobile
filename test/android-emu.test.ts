@@ -629,7 +629,8 @@ describe("not signalling a stranger, and not losing the bridge", () => {
       f.cmdlines.set(child.pid, "bun scripts/android/bridge.ts");
       await up(f.ctx); // the container is not running, so the record is stale
       await child.exited;
-      expect(child.signalCode).toBe("SIGTERM");
+      if (process.platform === "win32") expect(child.exitCode).not.toBe(0);
+      else expect(child.signalCode).toBe("SIGTERM");
     } finally {
       child.kill();
     }
