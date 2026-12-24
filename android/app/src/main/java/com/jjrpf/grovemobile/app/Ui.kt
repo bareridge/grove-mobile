@@ -12,11 +12,13 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
@@ -47,6 +49,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -209,7 +212,7 @@ private fun BridgeListScreen(model: AppModel, bridges: List<Bridge>, groups: Lis
                 actions = {
                     TextButton(onClick = { model.openSettings(true) }) { Text("Settings") }
                     Box {
-                        TextButton(onClick = { menuOpen = true }) { Text("⋮", color = Quiet, style = MaterialTheme.typography.titleLarge) }
+                        TextButton(onClick = { menuOpen = true }, modifier = Modifier.semantics { contentDescription = "More options" }) { Text("⋮", color = Quiet, style = MaterialTheme.typography.titleLarge, modifier = Modifier.clearAndSetSemantics {}) }
                         DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                             DropdownMenuItem(
                                 text = { Text("Check for app updates") },
@@ -226,7 +229,7 @@ private fun BridgeListScreen(model: AppModel, bridges: List<Bridge>, groups: Lis
         },
         floatingActionButton = {
             FloatingActionButton(onClick = { adding = true }, containerColor = Accent, contentColor = Bg, modifier = Modifier.semantics { contentDescription = "Add a bridge" }) {
-                Text("+", style = MaterialTheme.typography.headlineMedium)
+                Text("+", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.clearAndSetSemantics {})
             }
         },
     ) { pad ->
@@ -319,7 +322,7 @@ private fun BridgeCard(client: BridgeClient, mark: MarkStyle, onOpen: () -> Unit
                 }
                 Text(line, color = if (conn is Conn.Offline) Bad else Quiet, style = MaterialTheme.typography.bodySmall)
             }
-            BridgeMenu(onRename, onUp, onDown, onRemove)
+            BridgeMenu(onRename, onUp, onDown, onRemove, name = client.bridge.name)
         }
     }
 }
@@ -352,7 +355,7 @@ private fun LinkedGroupCard(group: LinkedGroup, clients: List<BridgeClient>, onO
                 }
                 Text(line, color = if (health.isNotEmpty() || !group.usable) Warn else Quiet, style = MaterialTheme.typography.bodySmall, maxLines = 2)
             }
-            TextButton(onClick = { menu = true }) { Text("⋮", color = Quiet, style = MaterialTheme.typography.titleLarge) }
+            TextButton(onClick = { menu = true }, modifier = Modifier.semantics { contentDescription = "Actions for ${group.name}" }) { Text("⋮", color = Quiet, style = MaterialTheme.typography.titleLarge, modifier = Modifier.clearAndSetSemantics {}) }
             androidx.compose.material3.DropdownMenu(menu, { menu = false }) {
                 androidx.compose.material3.DropdownMenuItem({ Text("Edit") }, { menu = false; onEdit() })
                 androidx.compose.material3.DropdownMenuItem({ Text("Delete", color = Bad) }, { menu = false; onDelete() })
@@ -363,7 +366,7 @@ private fun LinkedGroupCard(group: LinkedGroup, clients: List<BridgeClient>, onO
 
 /** Makes or edits a linked group: a name and two or more bridges. [onSave] returns why it wasn't saved. */
 @Composable
-private fun GroupDialog(group: LinkedGroup, bridges: List<Bridge>, onSave: (String, Set<String>) -> String?, onClose: () -> Unit) {
+internal fun GroupDialog(group: LinkedGroup, bridges: List<Bridge>, onSave: (String, Set<String>) -> String?, onClose: () -> Unit) {
     var name by remember { mutableStateOf(group.name) }
     var members by remember { mutableStateOf(group.members.toSet()) }
     var problem by remember { mutableStateOf<String?>(null) }
@@ -372,12 +375,12 @@ private fun GroupDialog(group: LinkedGroup, bridges: List<Bridge>, onSave: (Stri
         title = { Text(if (group.id.isEmpty()) "New linked group" else "Edit ${group.name}") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                OutlinedTextField(name, { name = it }, label = { Text("Name") }, placeholder = { Text("Home lab") }, singleLine = true)
+                OutlinedTextField(name, { name = it }, label = { Text("Name") }, placeholder = { Text("Home lab") }, singleLine = true, modifier = Modifier.semantics { contentDescription = "Name" })
                 Text("Bridges in it (two or more)", color = Quiet, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
                 bridges.forEach { b ->
                     val on = b.id in members
-                    Row(Modifier.fillMaxWidth().clickable { members = if (on) members - b.id else members + b.id }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        androidx.compose.material3.Checkbox(on, { members = if (it) members + b.id else members - b.id })
+                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(on, role = Role.Checkbox, onValueChange = { members = if (it) members + b.id else members - b.id }).padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        androidx.compose.material3.Checkbox(on, onCheckedChange = null)
                         Text(b.name)
                     }
                 }
@@ -390,7 +393,7 @@ private fun GroupDialog(group: LinkedGroup, bridges: List<Bridge>, onSave: (Stri
 }
 
 @Composable
-private fun AddBridgeDialog(onAdd: (String, String) -> String?, onScan: () -> Unit, onWebApp: (String) -> String?, startProblem: String?, onClose: () -> Unit) {
+internal fun AddBridgeDialog(onAdd: (String, String) -> String?, onScan: () -> Unit, onWebApp: (String) -> String?, startProblem: String?, onClose: () -> Unit) {
     var name by remember { mutableStateOf("") }
     var address by remember { mutableStateOf("") }
     var problem by remember { mutableStateOf(startProblem) }
@@ -399,8 +402,8 @@ private fun AddBridgeDialog(onAdd: (String, String) -> String?, onScan: () -> Un
         title = { Text("Add a bridge") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(address, { address = it }, label = { Text("Address") }, placeholder = { Text("machine.tailnet.ts.net") }, singleLine = true)
-                OutlinedTextField(name, { name = it }, label = { Text("Name (optional)") }, singleLine = true)
+                OutlinedTextField(address, { address = it }, label = { Text("Address") }, placeholder = { Text("machine.tailnet.ts.net") }, singleLine = true, modifier = Modifier.semantics { contentDescription = "Address" })
+                OutlinedTextField(name, { name = it }, label = { Text("Name (optional)") }, singleLine = true, modifier = Modifier.semantics { contentDescription = "Name (optional)" })
                 problem?.let { Text(it, color = Bad, style = MaterialTheme.typography.bodySmall) }
                 // The fallback, for a bridge this app can't use yet: its web app (only if it serves one, GM_WEB_ROOT).
                 TextButton(onClick = { problem = onWebApp(address); if (problem == null) onClose() }, contentPadding = PaddingValues(0.dp)) {

@@ -15,9 +15,11 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
@@ -36,7 +38,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 
@@ -57,11 +62,11 @@ fun AgentDialog(bridgeId: String, p: Pane, onClose: () -> Unit) {
         title = { Text("This agent") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true)
+                OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.semantics { contentDescription = "Name" })
                 Text("Blank uses its own: $own", color = Quiet, style = MaterialTheme.typography.bodySmall)
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(pin, role = Role.Switch, onValueChange = { pin = it }), verticalAlignment = Alignment.CenterVertically) {
                     Text("Pinned at the top", Modifier.weight(1f))
-                    Switch(pin, { pin = it })
+                    Switch(pin, onCheckedChange = null)
                 }
             }
         },
@@ -98,22 +103,22 @@ fun EditBridgeDialog(bridge: Bridge, index: Int, onSave: (name: String, icon: St
         title = { Text("Edit bridge") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true)
+                OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.semantics { contentDescription = "Name" })
                 Text(bridge.url.removePrefix("https://"), color = Quiet, style = MaterialTheme.typography.bodySmall)
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     MachineSquare(shown, "Its square", 46.dp)
-                    OutlinedTextField(query, { query = it }, label = { Text("Search icons and emoji") }, singleLine = true)
+                    OutlinedTextField(query, { query = it }, label = { Text("Search icons and emoji") }, singleLine = true, modifier = Modifier.semantics { contentDescription = "Search icons and emoji" })
                 }
                 LazyVerticalGrid(GridCells.Adaptive(44.dp), Modifier.fillMaxWidth().height(if (query.isBlank()) 96.dp else 190.dp)) {
                     items(choices) { c ->
                         val on = c == icon
                         Box(
                             Modifier.padding(2.dp).size(40.dp).clip(RoundedCornerShape(10.dp)).background(if (on) Panel2 else Color.Transparent)
-                                .clickable { icon = c }.semantics { contentDescription = materialIcon(c)?.first?.replace('_', ' ') ?: c },
+                                .clickable(role = Role.Button) { icon = c }.semantics { contentDescription = materialIcon(c)?.first?.replace('_', ' ') ?: c; selected = on },
                             contentAlignment = Alignment.Center,
                         ) {
                             val cp = materialIcon(c)?.second
-                            if (cp != null) Text(String(Character.toChars(cp)), fontFamily = MaterialIconsFont, fontSize = 24.sp, color = OnBg)
+                            if (cp != null) Text(String(Character.toChars(cp)), fontFamily = MaterialIconsFont, fontSize = 24.sp, color = OnBg, modifier = Modifier.clearAndSetSemantics {})
                             else Text(c, fontSize = 22.sp, color = OnBg)
                         }
                     }
@@ -124,7 +129,7 @@ fun EditBridgeDialog(bridge: Bridge, index: Int, onSave: (name: String, icon: St
                         val on = (color ?: shown.color) == c
                         Box(
                             Modifier.size(30.dp).clip(CircleShape).background(Color(c)).then(if (on) Modifier.border(3.dp, OnBg, CircleShape) else Modifier)
-                                .clickable { color = c }.semantics { contentDescription = if (on) "Colour, picked" else "Colour" },
+                                .clickable(role = Role.Button) { color = c }.semantics { contentDescription = if (on) "Colour, picked" else "Colour"; selected = on },
                         )
                     }
                 }

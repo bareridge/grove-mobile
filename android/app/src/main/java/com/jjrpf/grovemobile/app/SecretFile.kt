@@ -15,6 +15,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
@@ -220,8 +223,9 @@ internal fun SendProgressRow(progress: SendProgress, onCancel: () -> Unit) {
     Column(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(progress.what + "…", style = MaterialTheme.typography.bodyMedium)
         val f = progress.fraction
-        if (f != null) androidx.compose.material3.LinearProgressIndicator(progress = { f }, Modifier.fillMaxWidth())
-        else androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth())
+        val state = if (f != null) "${(f * 100f).toInt().coerceIn(0, 100)}%" else "In progress"
+        if (f != null) androidx.compose.material3.LinearProgressIndicator(progress = { f }, Modifier.fillMaxWidth().semantics { contentDescription = progress.what; stateDescription = state })
+        else androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth().semantics { contentDescription = progress.what; stateDescription = state })
         if (progress.cancellable) LinkButton("Cancel") { onCancel() }
     }
 }

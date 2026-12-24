@@ -33,6 +33,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -164,7 +167,7 @@ private fun Head(p: EpicPlan, groveName: String?, next: EpicRow?, onStart: (Epic
                 Row { Text("Integration PR  ", color = Quiet, style = MaterialTheme.typography.bodySmall); Text(text, color = Accent, style = MaterialTheme.typography.bodySmall, modifier = Modifier.clickable(enabled = pr.url.isNotEmpty()) { onOpenPr(pr.url) }) }
             }
             Kv("Steps", "${p.done} of ${p.steps} done")
-            LinearProgressIndicator(progress = { if (p.steps > 0) p.done.toFloat() / p.steps else 0f }, modifier = Modifier.fillMaxWidth(), color = Accent, trackColor = Bg)
+            LinearProgressIndicator(progress = { if (p.steps > 0) p.done.toFloat() / p.steps else 0f }, modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Epic progress"; stateDescription = "${p.done} of ${p.steps} steps done" }, color = Accent, trackColor = Bg)
             if (next != null) TextButton(onClick = { onStart(next) }) { Text("Start ${next.key}", color = Accent) }
         }
     }
@@ -228,7 +231,7 @@ private fun StepDialog(p: EpicPlan, r: EpicRow, onClose: () -> Unit, onPr: (Stri
 }
 
 @Composable
-private fun AddStepDialog(epic: String, groveName: String?, onClose: () -> Unit, onAdd: (String) -> Unit) {
+internal fun AddStepDialog(epic: String, groveName: String?, onClose: () -> Unit, onAdd: (String) -> Unit) {
     var summary by remember { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onClose,
@@ -236,7 +239,7 @@ private fun AddStepDialog(epic: String, groveName: String?, onClose: () -> Unit,
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("grove creates it in the tracker as a child of the epic: Backlog, assigned to you, labelled like the epic, with the template description. Write its detail in the epic's own tab.", color = Quiet, style = MaterialTheme.typography.bodySmall)
-                OutlinedTextField(summary, { summary = it.take(200) }, label = { Text("Summary") })
+                OutlinedTextField(summary, { summary = it.take(200) }, label = { Text("Summary") }, modifier = Modifier.semantics { contentDescription = "Summary" })
             }
         },
         confirmButton = { TextButton(enabled = summary.isNotBlank(), onClick = { onAdd(summary.trim()) }) { Text("Add step") } },

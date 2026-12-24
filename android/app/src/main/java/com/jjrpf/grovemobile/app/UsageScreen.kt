@@ -28,6 +28,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -260,7 +263,7 @@ private fun LimitBar(label: String, w: LimitWindow, now: Long) {
         Text(label, color = OnBg, fontSize = 15.sp, modifier = Modifier.weight(1f))
         Text(listOf("$pct%", Usage.resets(w.resetsAt, now)).filter { it.isNotEmpty() }.joinToString(" · "), color = Quiet, fontSize = 13.sp)
     }
-    LinearProgressIndicator(progress = { (w.pct / 100).toFloat() }, modifier = Modifier.fillMaxWidth().padding(top = 4.dp), color = tone, trackColor = Panel2)
+    LinearProgressIndicator(progress = { (w.pct / 100).toFloat() }, modifier = Modifier.fillMaxWidth().padding(top = 4.dp).semantics { contentDescription = "$label limit"; stateDescription = "$pct%" }, color = tone, trackColor = Panel2)
 }
 
 @Composable
@@ -270,7 +273,7 @@ private fun DayLine(r: UsageRow, top: Double?) {
             Text(r.name, color = OnBg, fontSize = 15.sp, modifier = Modifier.weight(1f))
             Text(Usage.cost(r.usage.costUsd), color = OnBg, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
         }
-        if (top != null) LinearProgressIndicator(progress = { (r.usage.costUsd / top).toFloat() }, modifier = Modifier.fillMaxWidth().padding(top = 6.dp), color = Accent, trackColor = Panel2)
+        if (top != null) LinearProgressIndicator(progress = { (r.usage.costUsd / top).toFloat() }, modifier = Modifier.fillMaxWidth().padding(top = 6.dp).semantics { contentDescription = "${r.name} usage"; stateDescription = Usage.cost(r.usage.costUsd) }, color = Accent, trackColor = Panel2)
         Text(Usage.detail(r.usage), color = Quiet, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
     }
 }

@@ -9,7 +9,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Button
@@ -28,6 +30,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -242,16 +246,16 @@ private fun QuietHoursRows(hours: QuietHours?, enabled: Boolean, onChange: (Quie
 private fun TimeRow(label: String, minutes: Int, enabled: Boolean, onChange: (Int) -> Unit) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.weight(1f), color = Quiet)
-        TextButton(onClick = { onChange(QuietHours.step(minutes, -1)) }, enabled = enabled, modifier = Modifier.semantics { contentDescription = "$label half an hour earlier" }) { Text("−") }
+        TextButton(onClick = { onChange(QuietHours.step(minutes, -1)) }, enabled = enabled, modifier = Modifier.semantics { contentDescription = "$label half an hour earlier" }) { Text("−", modifier = Modifier.clearAndSetSemantics {}) }
         Text(QuietHours.clock(minutes), fontWeight = FontWeight.SemiBold)
-        TextButton(onClick = { onChange(QuietHours.step(minutes, 1)) }, enabled = enabled, modifier = Modifier.semantics { contentDescription = "$label half an hour later" }) { Text("+") }
+        TextButton(onClick = { onChange(QuietHours.step(minutes, 1)) }, enabled = enabled, modifier = Modifier.semantics { contentDescription = "$label half an hour later" }) { Text("+", modifier = Modifier.clearAndSetSemantics {}) }
     }
 }
 
 @Composable
-private fun ToggleRow(label: String, checked: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+internal fun ToggleRow(label: String, checked: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = onChange), verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.weight(1f))
-        Switch(checked, onChange, enabled = enabled)
+        Switch(checked, onCheckedChange = null, enabled = enabled)
     }
 }

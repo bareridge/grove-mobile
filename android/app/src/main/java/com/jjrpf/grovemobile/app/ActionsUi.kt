@@ -29,6 +29,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -169,7 +171,7 @@ fun RowSheet(client: BridgeClient, r: Row, panes: List<Pane>, groveName: String?
 
 /** Switch agent: pick the other agent, optionally its model, then confirm. Sent as grove switch-agent, never forced. */
 @Composable
-private fun SwitchAgentDialog(folder: String, current: String, onNo: () -> Unit, onYes: (agent: String, model: String) -> Unit) {
+internal fun SwitchAgentDialog(folder: String, current: String, onNo: () -> Unit, onYes: (agent: String, model: String) -> Unit) {
     val targets = switchTargets(current)
     var agent by remember { mutableStateOf(targets.firstOrNull()?.id.orEmpty()) }
     var model by remember { mutableStateOf("") }
@@ -179,7 +181,7 @@ private fun SwitchAgentDialog(folder: String, current: String, onNo: () -> Unit,
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Choices(targets.map { it.id to it.label }, agent) { agent = it }
-                OutlinedTextField(model, { model = it }, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("Model (optional)") })
+                OutlinedTextField(model, { model = it }, modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Model (optional)" }, singleLine = true, label = { Text("Model (optional)") })
                 Text(switchAgentBody(folder, agent, model), color = Quiet, style = MaterialTheme.typography.bodySmall)
             }
         },
@@ -208,14 +210,14 @@ private fun ModeDialog(folder: String, current: String, onNo: () -> Unit, onYes:
 }
 
 @Composable
-private fun TextPrompt(title: String, initial: String, ok: String, note: String, onDone: (String) -> Unit, onClose: () -> Unit) {
+internal fun TextPrompt(title: String, initial: String, ok: String, note: String, onDone: (String) -> Unit, onClose: () -> Unit) {
     var text by remember { mutableStateOf(initial) }
     AlertDialog(
         onDismissRequest = onClose, containerColor = Panel, shape = RoundedCornerShape(22.dp),
         title = { Text(title, color = OnBg, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(text, { text = it }, modifier = Modifier.fillMaxWidth(), minLines = 3)
+                OutlinedTextField(text, { text = it }, modifier = Modifier.fillMaxWidth().semantics { contentDescription = title }, minLines = 3)
                 Text(note, color = Quiet, style = MaterialTheme.typography.bodySmall)
             }
         },
