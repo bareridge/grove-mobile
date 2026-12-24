@@ -178,14 +178,15 @@ private fun SecretCard(controller: SecretsController, r: PendingSecret, ui: Secr
                             is FileRead.Refused -> fileProblem = res.why
                         }
                     }
+                    val fieldLabel = r.label.ifEmpty { r.name }.ifEmpty { "Type or paste the value" }
                     if (r.wantsFile) {
                         // The asker wants a file: the picker leads, and typing is the second choice.
                         ChooseFileButton(onFile, Modifier.fillMaxWidth(), enabled = !ui.busy, limit = ui.fileLimit, label = "Choose a file", primary = true)
                         Text("Or type it instead", color = Quiet, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp))
-                        SecureField(typed, { typed = it }, shown)
+                        SecureField(typed, { typed = it }, shown, label = fieldLabel)
                         LinkButton(if (shown) "Hide" else "Show") { shown = !shown }
                     } else {
-                        SecureField(typed, { typed = it }, shown)
+                        SecureField(typed, { typed = it }, shown, label = fieldLabel)
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                             LinkButton(if (shown) "Hide" else "Show") { shown = !shown }
                             ChooseFileButton(onFile, enabled = !ui.busy, limit = ui.fileLimit)
@@ -359,9 +360,11 @@ internal object ScreenGuard {
  * learn from it (`IME_FLAG_NO_PERSONALIZED_LEARNING`), kept out of autofill. Paste works as in any field.
  */
 @Composable
-internal fun SecureField(value: String, onChange: (String) -> Unit, visible: Boolean, placeholder: String = "Type or paste the value") {
+internal fun SecureField(value: String, onChange: (String) -> Unit, visible: Boolean, placeholder: String = "Type or paste the value", label: String = placeholder) {
     val textColor = OnBg.toArgb()
     val hintColor = Quiet.toArgb()
+    val labelNow = rememberUpdatedState(label)
+    val onChangeNow = rememberUpdatedState(onChange)
     Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).background(Panel2, RoundedCornerShape(16.dp)).padding(horizontal = 16.dp), contentAlignment = Alignment.CenterStart) {
         AndroidView(
             modifier = Modifier.fillMaxWidth(),
@@ -373,13 +376,24 @@ internal fun SecureField(value: String, onChange: (String) -> Unit, visible: Boo
                     setTextColor(textColor)
                     setHintTextColor(hintColor)
                     hint = placeholder
+                    contentDescription = labelNow.value
                     imeOptions = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING or EditorInfo.IME_FLAG_NO_EXTRACT_UI or EditorInfo.IME_ACTION_DONE
                     importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
                     setSingleLine(true)
+                    accessibilityDelegate = object : View.AccessibilityDelegate() {
+                        override fun onInitializeAccessibilityNodeInfo(host: View, info: android.view.accessibility.AccessibilityNodeInfo) {
+                            super.onInitializeAccessibilityNodeInfo(host, info)
+                            info.isPassword = true
+                            info.contentDescription = labelNow.value
+                            if (android.os.Build.VERSION.SDK_INT >= 26) info.hintText = labelNow.value
+                            val len = (host as? EditText)?.text?.length ?: 0
+                            info.text = if (len > 0) "\u2022".repeat(len) else null
+                        }
+                    }
                     addTextChangedListener(object : TextWatcher {
                         override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
                         override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
-                        override fun afterTextChanged(s: Editable?) { onChange(s?.toString().orEmpty()) }
+                        override fun afterTextChanged(s: Editable?) { onChangeNow.value(s?.toString().orEmpty()) }
                     })
                 }
             },
@@ -387,6 +401,8 @@ internal fun SecureField(value: String, onChange: (String) -> Unit, visible: Boo
                 val variation = if (visible) InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD else InputType.TYPE_TEXT_VARIATION_PASSWORD
                 val wanted = InputType.TYPE_CLASS_TEXT or variation or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
                 if (et.inputType != wanted) { et.inputType = wanted; et.setSelection(et.text.length) }
+                if (et.hint?.toString() != placeholder) et.hint = placeholder
+                if (et.contentDescription?.toString() != label) et.contentDescription = label
                 if (et.text.toString() != value) et.setText(value)
             },
         )

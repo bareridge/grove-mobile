@@ -45,6 +45,10 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -85,7 +89,7 @@ private fun VisualCard(env: VisualsEnv, ref: VisualRef) {
     Column(Modifier.fillMaxWidth().clip(shape).border(1.dp, Line, shape).background(Surface)) {
         Text(ref.label, color = Quiet, fontSize = 12.sp, maxLines = 1, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
         when (v) {
-            null -> Box(Modifier.fillMaxWidth().height(80.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.height(20.dp), strokeWidth = 2.dp, color = Accent) }
+            null -> Box(Modifier.fillMaxWidth().height(80.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.height(20.dp).semantics { contentDescription = "Loading ${ref.label}"; stateDescription = "In progress" }, strokeWidth = 2.dp, color = Accent) }
             is Visual.Failed -> Row(Modifier.fillMaxWidth().padding(start = 10.dp, end = 4.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(v.message, color = Quiet, fontSize = 13.sp, modifier = Modifier.weight(1f))
                 TextButton({ retry++ }) { Text("Retry", color = Accent) }
@@ -94,7 +98,7 @@ private fun VisualCard(env: VisualsEnv, ref: VisualRef) {
                 val bmp by produceState<ImageBitmap?>(null, v) { value = withContext(Dispatchers.Default) { decodeBounded(v.bytes, 1600) } }
                 bmp?.let { b ->
                     // Drawn at the card's width (a small picture scales up), never taller than 320dp: see Visuals.pictureSize.
-                    BoxWithConstraints(Modifier.fillMaxWidth().clickable { full = true }, contentAlignment = Alignment.Center) {
+                    BoxWithConstraints(Modifier.fillMaxWidth().clickable(role = Role.Button, onClickLabel = "Open ${ref.label}") { full = true }, contentAlignment = Alignment.Center) {
                         val (w, h) = Visuals.pictureSize(b.width, b.height, maxWidth.value, 320f)
                         Image(b, ref.label, Modifier.size(w.dp, h.dp), contentScale = ContentScale.Fit)
                     }
@@ -104,7 +108,7 @@ private fun VisualCard(env: VisualsEnv, ref: VisualRef) {
             is Visual.Html -> Box(Modifier.fillMaxWidth().height(260.dp)) {
                 SandboxedPage(v.html, Modifier.fillMaxSize())
                 // The page below never gets the touch: a tap opens it full screen, and the list keeps scrolling.
-                Box(Modifier.fillMaxSize().clickable { full = true })
+                Box(Modifier.fillMaxSize().clickable(role = Role.Button, onClickLabel = "Open ${ref.label}") { full = true }.semantics { contentDescription = "Open ${ref.label}" })
             }
         }
     }

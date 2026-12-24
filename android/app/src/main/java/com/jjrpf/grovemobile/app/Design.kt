@@ -83,6 +83,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -180,7 +181,7 @@ fun SearchBox(value: String, onChange: (String) -> Unit, placeholder: String) {
         Icon(IconKind.Search, Quiet, 20.dp)
         Spacer(Modifier.width(10.dp))
         Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-            if (value.isEmpty()) Text(placeholder, color = Quiet, fontSize = 16.sp, maxLines = 1)
+            if (value.isEmpty()) Text(placeholder, color = Quiet, fontSize = 16.sp, maxLines = 1, modifier = Modifier.clearAndSetSemantics {})
             BasicTextField(
                 value, onChange, singleLine = true, textStyle = TextStyle(color = OnBg, fontSize = 16.sp), cursorBrush = SolidColor(Accent),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = {}),
@@ -331,7 +332,7 @@ fun WorkingSpinner() {
         val w = 2.5.dp.toPx()
         drawArc(c.copy(alpha = 0.28f), 0f, 360f, false, topLeft = Offset(w / 2, w / 2), size = androidx.compose.ui.geometry.Size(size.width - w, size.height - w), style = Stroke(w))
         drawArc(c, -90f, 90f, false, topLeft = Offset(w / 2, w / 2), size = androidx.compose.ui.geometry.Size(size.width - w, size.height - w), style = Stroke(w, cap = StrokeCap.Round))
-    }.semantics { contentDescription = "Working" })
+    }.semantics { contentDescription = "Working"; stateDescription = "In progress" })
 }
 
 /** A note card (web's .note): why something isn't drawn, or what a bridge said. */
@@ -345,7 +346,7 @@ fun EmptyNote(text: String) = Text(text, color = Quiet, textAlign = TextAlign.Ce
 @Composable
 fun LinkButton(text: String, onClick: () -> Unit) {
     val buzz = rememberBuzz()
-    Text(text, color = Accent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { buzz(); onClick() }.padding(horizontal = 4.dp, vertical = 6.dp))
+    Text(text, color = Accent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button) { buzz(); onClick() }.padding(horizontal = 4.dp, vertical = 6.dp))
 }
 
 // ---- The floating pill tab bar ----
@@ -452,8 +453,8 @@ fun SheetMenu(items: List<Triple<String, Boolean, () -> Unit>>) {
 fun SheetField(label: String, value: String, onChange: (String) -> Unit, placeholder: String = "", keyboard: androidx.compose.ui.text.input.KeyboardType = androidx.compose.ui.text.input.KeyboardType.Text) {
     Text(label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Quiet, modifier = Modifier.padding(top = 12.dp, bottom = 6.dp))
     Box(Modifier.fillMaxWidth().height(48.dp).background(Panel2, RoundedCornerShape(16.dp)).padding(horizontal = 16.dp), contentAlignment = Alignment.CenterStart) {
-        if (value.isEmpty() && placeholder.isNotEmpty()) Text(placeholder, color = Quiet, maxLines = 1)
-        BasicTextField(value, onChange, singleLine = true, textStyle = TextStyle(color = OnBg, fontSize = 16.sp), cursorBrush = SolidColor(Accent), keyboardOptions = KeyboardOptions(keyboardType = keyboard), modifier = Modifier.fillMaxWidth())
+        if (value.isEmpty() && placeholder.isNotEmpty()) Text(placeholder, color = Quiet, maxLines = 1, modifier = Modifier.clearAndSetSemantics {})
+        BasicTextField(value, onChange, singleLine = true, textStyle = TextStyle(color = OnBg, fontSize = 16.sp), cursorBrush = SolidColor(Accent), keyboardOptions = KeyboardOptions(keyboardType = keyboard), modifier = Modifier.fillMaxWidth().semantics { contentDescription = label })
     }
 }
 
@@ -535,7 +536,7 @@ fun WithHaptics(level: String, content: @Composable () -> Unit) = CompositionLoc
 fun PaneHeader(title: String, sub: String, status: String, onBack: () -> Unit, onMore: (() -> Unit)? = null) {
     val buzz = rememberBuzz()
     Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Box(Modifier.size(42.dp).clip(CircleShape).clickable(role = Role.Button, onClickLabel = "Back to the list") { buzz(); onBack() }, contentAlignment = Alignment.Center) { Icon(IconKind.Inbox, Accent, 26.dp) }
+        Box(Modifier.size(42.dp).clip(CircleShape).clickable(role = Role.Button, onClickLabel = "Back to the list") { buzz(); onBack() }.semantics { contentDescription = "Back to the list" }, contentAlignment = Alignment.Center) { Icon(IconKind.Inbox, Accent, 26.dp) }
         Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(title, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (sub.isNotEmpty()) Text(sub, fontSize = 12.5.sp, color = Quiet, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -547,7 +548,7 @@ fun PaneHeader(title: String, sub: String, status: String, onBack: () -> Unit, o
         }
         Text(status.replaceFirstChar { it.uppercase() }.ifEmpty { "Idle" }, Modifier.defaultMinSize(minWidth = 42.dp).background(bg, RoundedCornerShape(12.dp)).padding(horizontal = 10.dp, vertical = 5.dp), color = fg, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
         // The worktree's sheet (finish, mode, usage, remove...), the same one a row's long-press opens.
-        if (onMore != null) Box(Modifier.size(42.dp).clip(CircleShape).clickable(role = Role.Button, onClickLabel = "Worktree actions") { buzz(); onMore() }, contentAlignment = Alignment.Center) { Icon(IconKind.More, OnBg, 24.dp) }
+        if (onMore != null) Box(Modifier.size(42.dp).clip(CircleShape).clickable(role = Role.Button, onClickLabel = "Worktree actions") { buzz(); onMore() }.semantics { contentDescription = "Worktree actions" }, contentAlignment = Alignment.Center) { Icon(IconKind.More, OnBg, 24.dp) }
     }
 }
 
@@ -610,11 +611,11 @@ internal fun Modifier.pasteReceiver(onPaste: ((android.net.Uri, String) -> Unit)
 fun Composer(text: String, onText: (String) -> Unit, placeholder: String, canSend: Boolean, onAttach: (() -> Unit)?, onSend: () -> Unit, working: Boolean = false, onStop: () -> Unit = {}, imeAction: ImeAction = ImeAction.Default, onImeAction: (() -> Unit)? = null, onPaste: ((android.net.Uri, String) -> Unit)? = null) {
     val buzz = rememberBuzz()
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (onAttach != null) Box(Modifier.size(44.dp).clip(CircleShape).border(1.dp, OnBg.copy(alpha = 0.14f), CircleShape).clickable(role = Role.Button, onClickLabel = "Attach a photo or file") { buzz(); onAttach() }, contentAlignment = Alignment.Center) { Icon(IconKind.Clip, Quiet, 22.dp) }
+        if (onAttach != null) Box(Modifier.size(44.dp).clip(CircleShape).border(1.dp, OnBg.copy(alpha = 0.14f), CircleShape).clickable(role = Role.Button, onClickLabel = "Attach a photo or file") { buzz(); onAttach() }.semantics { contentDescription = "Attach a photo or file" }, contentAlignment = Alignment.Center) { Icon(IconKind.Clip, Quiet, 22.dp) }
         Box(Modifier.weight(1f).heightIn(min = 44.dp, max = 140.dp).border(1.dp, OnBg.copy(alpha = 0.14f), RoundedCornerShape(22.dp)).padding(horizontal = 16.dp, vertical = 11.dp), contentAlignment = Alignment.CenterStart) {
-            if (text.isEmpty()) Text(placeholder, color = Quiet, fontSize = 16.sp)
+            if (text.isEmpty()) Text(placeholder, color = Quiet, fontSize = 16.sp, modifier = Modifier.clearAndSetSemantics {})
             androidx.compose.foundation.text.BasicTextField(
-                text, onText, Modifier.fillMaxWidth().pasteReceiver(onPaste), textStyle = androidx.compose.ui.text.TextStyle(color = OnBg, fontSize = 16.sp),
+                text, onText, Modifier.fillMaxWidth().pasteReceiver(onPaste).semantics { contentDescription = placeholder }, textStyle = androidx.compose.ui.text.TextStyle(color = OnBg, fontSize = 16.sp),
                 cursorBrush = androidx.compose.ui.graphics.SolidColor(Accent), maxLines = 6,
                 keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.Sentences, imeAction = imeAction),
                 keyboardActions = androidx.compose.foundation.text.KeyboardActions(onAny = { onImeAction?.invoke() ?: defaultKeyboardAction(imeAction) }),
@@ -623,14 +624,16 @@ fun Composer(text: String, onText: (String) -> Unit, placeholder: String, canSen
         // While the agent works and nothing is written, the button is a red stop that interrupts it; write something and it is send again (queued).
         if (working && !canSend) Box(
             Modifier.size(44.dp).clip(CircleShape).border(1.dp, Bad.copy(alpha = 0.8f), CircleShape)
-                .clickable(role = Role.Button, onClickLabel = "Stop the agent") { buzz(); onStop() },
+                .clickable(role = Role.Button, onClickLabel = "Stop the agent") { buzz(); onStop() }
+                .semantics { contentDescription = "Stop the agent" },
             contentAlignment = Alignment.Center,
         ) { Box(Modifier.size(15.dp).background(Bad, RoundedCornerShape(3.dp))) }
         else Box(
             Modifier.size(44.dp).clip(CircleShape).border(1.dp, if (canSend) Accent.copy(alpha = 0.7f) else OnBg.copy(alpha = 0.14f), CircleShape)
-                .clickable(enabled = canSend, role = Role.Button, onClickLabel = "Send") { buzz(); onSend() },
+                .clickable(enabled = canSend, role = Role.Button, onClickLabel = "Send") { buzz(); onSend() }
+                .semantics { contentDescription = "Send" },
             contentAlignment = Alignment.Center,
-        ) { Text("\u2191", color = if (canSend) Accent else Quiet.copy(alpha = 0.6f), fontSize = 22.sp, fontWeight = FontWeight.Bold) }
+        ) { Text("\u2191", color = if (canSend) Accent else Quiet.copy(alpha = 0.6f), fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clearAndSetSemantics {}) }
     }
 }
 

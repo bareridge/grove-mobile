@@ -143,7 +143,7 @@ private fun VaultBody(bridgeName: String, vault: VaultController, secrets: Secre
 
 /** One remembered name: its value (masked, with Show and Copy) when the bridge can reveal it, a field to change it, and Delete. */
 @Composable
-private fun VaultDetail(name: String, vault: VaultController, ui: VaultUi, offers: VaultOffers, onGone: () -> Unit) {
+internal fun VaultDetail(name: String, vault: VaultController, ui: VaultUi, offers: VaultOffers, onGone: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     // Not rememberSaveable: a value never goes into saved state.
@@ -239,7 +239,7 @@ private fun VaultDetail(name: String, vault: VaultController, ui: VaultUi, offer
 
 /** Adding a secret: a name (an environment variable's, as typed input requires) and a value. Adding a name already there replaces it, and says so. */
 @Composable
-private fun VaultAdd(vault: VaultController, ui: VaultUi, names: List<String>?, onDone: () -> Unit) {
+internal fun VaultAdd(vault: VaultController, ui: VaultUi, names: List<String>?, onDone: () -> Unit) {
     val scope = rememberCoroutineScope()
     var name by rememberSaveable { mutableStateOf("") }
     // Not rememberSaveable: a typed value never goes into saved state.

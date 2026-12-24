@@ -21,6 +21,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -70,11 +73,12 @@ fun AppUpdateBanner(updater: AppUpdateController, modifier: Modifier = Modifier)
                 Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     val pct = if (s.totalBytes > 0L) ((s.bytesRead * 100L) / s.totalBytes).coerceIn(0L, 100L) else -1L
                     val label = if (pct >= 0) "Downloading ${s.release.version} ($pct%)" else "Downloading ${s.release.version} (${formatBytes(s.bytesRead)})"
+                    val progressState = if (pct >= 0) "$pct%" else formatBytes(s.bytesRead)
                     Text(label, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodySmall)
                     if (s.totalBytes > 0L) {
-                        LinearProgressIndicator(progress = { (s.bytesRead.toFloat() / s.totalBytes.toFloat()).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
+                        LinearProgressIndicator(progress = { (s.bytesRead.toFloat() / s.totalBytes.toFloat()).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Downloading ${s.release.version}"; stateDescription = progressState })
                     } else {
-                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Downloading ${s.release.version}"; stateDescription = progressState })
                     }
                 }
             }
@@ -157,11 +161,12 @@ fun AppUpdateSection(model: AppModel) {
                 val pct = if (s.totalBytes > 0L) ((s.bytesRead * 100L) / s.totalBytes).coerceIn(0L, 100L) else -1L
                 val label = if (pct >= 0) "Downloading ${s.release.version} ($pct% · ${formatBytes(s.bytesRead)} / ${formatBytes(s.totalBytes)})"
                 else "Downloading ${s.release.version} (${formatBytes(s.bytesRead)})"
+                val progressState = if (pct >= 0) "$pct%" else formatBytes(s.bytesRead)
                 Text(label, color = Quiet, style = MaterialTheme.typography.bodySmall)
                 if (s.totalBytes > 0L) {
-                    LinearProgressIndicator(progress = { (s.bytesRead.toFloat() / s.totalBytes.toFloat()).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
+                    LinearProgressIndicator(progress = { (s.bytesRead.toFloat() / s.totalBytes.toFloat()).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Downloading ${s.release.version}"; stateDescription = progressState })
                 } else {
-                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Downloading ${s.release.version}"; stateDescription = progressState })
                 }
             }
             is UpdateState.ReadyToInstall -> {
