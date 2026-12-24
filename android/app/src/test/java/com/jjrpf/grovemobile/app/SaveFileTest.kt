@@ -29,10 +29,10 @@ private const val TEST_VAULT_KEY = "fakeFakeFakeFakeFakeFakeFakeFakeFakeFake00==
 private class FakeSaveSink : SaveSink {
     val out = ByteArrayOutputStream()
     val chunks = ArrayList<Int>()
-    var committed = false
-    var aborted = false
-    var deleted = false
-    var renamedTo: String? = null
+    @Volatile var committed = false
+    @Volatile var aborted = false
+    @Volatile var deleted = false
+    @Volatile var renamedTo: String? = null
     var commitSize: Long? = null
     var useRecordedSizeOnCommit = true
     var failWriteAtChunk: Int? = null
@@ -298,20 +298,12 @@ class SaveFileTest {
     @Test fun `saveBytes cancellation between chunks or before commit cleans up without committing`() = runBlocking {
         val raw = ByteArray(3 * 64 * 1024) { 7 }
         val file = PickedSecretFile("big.bin", raw.size, "", raw)
-        val firstChunk = CompletableDeferred<Unit>()
-        lateinit var job: kotlinx.coroutines.Job
-        val sink = FakeSaveSink().apply {
-            onWrite = {
-                firstChunk.complete(Unit)
-                job.cancel()
-            }
-        }
+        val cancelBetween = kotlinx.coroutines.Job(coroutineContext[kotlinx.coroutines.Job])
+        val sink = FakeSaveSink().apply { onWrite = { cancelBetween.cancel() } }
         var end: SaveEnd? = null
-        job = launch(Dispatchers.Default) {
-            end = saveBytes(file, sink)
-        }
-        firstChunk.await()
+        val job = launch(cancelBetween) { end = saveBytes(file, sink) }
         job.join()
+        assertEquals(1, sink.chunks.size)
         assertEquals(SaveEnd.Cancelled(Leftover.Deleted), end)
         assertFalse(sink.committed)
         assertTrue(sink.aborted)
@@ -319,11 +311,12 @@ class SaveFileTest {
 
         // Cancel right before commit (after last chunk): still does not commit.
         val small = PickedSecretFile("small.bin", 10, "", ByteArray(10) { 2 })
-        lateinit var job2: kotlinx.coroutines.Job
-        val sink2 = FakeSaveSink().apply { onWrite = { job2.cancel() } }
+        val cancelBeforeCommit = kotlinx.coroutines.Job(coroutineContext[kotlinx.coroutines.Job])
+        val sink2 = FakeSaveSink().apply { onWrite = { cancelBeforeCommit.cancel() } }
         var end2: SaveEnd? = null
-        job2 = launch(Dispatchers.Default) { end2 = saveBytes(small, sink2) }
+        val job2 = launch(cancelBeforeCommit) { end2 = saveBytes(small, sink2) }
         job2.join()
+        assertEquals(1, sink2.chunks.size)
         assertEquals(SaveEnd.Cancelled(Leftover.Deleted), end2)
         assertFalse(sink2.committed)
         assertTrue(sink2.deleted)
