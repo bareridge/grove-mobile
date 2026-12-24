@@ -145,6 +145,8 @@ object NoticeShower {
     private const val GROUP = "grove-notices"
     const val EXTRA_BRIDGE = "bridge"
     const val EXTRA_PANE = "pane"
+    const val EXTRA_INBOX = "inbox"
+    const val EXTRA_INBOX_FILE = "inbox_file"
 
     fun allowed(context: Context) = Build.VERSION.SDK_INT < 33 || context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
 
@@ -198,6 +200,9 @@ object NoticeShower {
             is Tap.Web -> Intent(Intent.ACTION_VIEW, Uri.parse(t.url))
             is Tap.PaneOf -> Intent(context, AppActivity::class.java).putExtra(EXTRA_BRIDGE, t.bridge).putExtra(EXTRA_PANE, t.pane)
             is Tap.BridgeOf -> Intent(context, AppActivity::class.java).putExtra(EXTRA_BRIDGE, t.bridge)
+            is Tap.InboxOf -> Intent(context, AppActivity::class.java).putExtra(EXTRA_BRIDGE, t.bridge).putExtra(EXTRA_INBOX, true).also {
+                if (t.file != null) it.putExtra(EXTRA_INBOX_FILE, t.file)
+            }
         }
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         val pi = PendingIntent.getActivity(context, id, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)

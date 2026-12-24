@@ -218,7 +218,20 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         if (bridgesFlow.value.none { it.id == bridge }) return
         selectedFlow.value = bridge
         settingsOpenFlow.value = false
+        usageOpenFlow.value = null
+        previewOpenFlow.value = null
+        inboxOpenFlow.value = null
         paneToOpenFlow.value = pane
+    }
+
+    /** An Inbox notification was tapped: open the bridge's Inbox (or the named file in it). */
+    fun openInboxFromNotification(bridge: String, file: String?) {
+        if (bridgesFlow.value.none { it.id == bridge }) return
+        selectedFlow.value = bridge
+        settingsOpenFlow.value = false
+        usageOpenFlow.value = null
+        previewOpenFlow.value = null
+        inboxOpenFlow.value = InboxFocus(listOf(bridge), file)
     }
 
     fun paneOpened() {
@@ -246,6 +259,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     fun openWithDraft(bridge: String, pane: String, text: String) {
         draftFlow.value = DraftFor(bridge, pane, text)
         usageOpenFlow.value = null
+        previewOpenFlow.value = null
+        inboxOpenFlow.value = null
         promptFlow.value = null
         openFromNotification(bridge, pane)
     }
@@ -268,6 +283,14 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     fun openPreview(focus: PreviewFocus?) {
         previewOpenFlow.value = focus
+    }
+
+    private val inboxOpenFlow = MutableStateFlow<InboxFocus?>(null)
+    /** The Taildrop Inbox screen, when it is open, and which computer(s) / file it shows. */
+    val inboxOpen: StateFlow<InboxFocus?> = inboxOpenFlow
+
+    fun openInbox(focus: InboxFocus?) {
+        inboxOpenFlow.value = focus
     }
 
     fun openSettings(open: Boolean) {

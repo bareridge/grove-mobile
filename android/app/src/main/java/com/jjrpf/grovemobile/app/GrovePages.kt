@@ -122,6 +122,10 @@ private fun BoardPage(client: BridgeClient, notify: NotifyController, secrets: S
     val conn by client.conn.collectAsState()
     val recent by client.notices.collectAsState()
     val saved by client.saved.collectAsState()
+    val extensions by client.extensions.collectAsState()
+    val inbox by client.inbox.collectAsState()
+    val hasInbox = Inbox.supported(extensions)
+    val openInbox = LocalOpenInbox.current
     var query by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableStateOf("all") }
     val uri = LocalUriHandler.current
@@ -152,6 +156,9 @@ private fun BoardPage(client: BridgeClient, notify: NotifyController, secrets: S
         item { SecretCards(secrets) }
         // Notifications are on here but the phone blocks them: said at the top, where it is seen.
         item { DeviceProblems(notify, onlyBlocking = true) }
+        if (hasInbox && Inbox.needsAttention(inbox)) {
+            item(key = "inbox-top") { InboxCard(inbox) { openInbox?.invoke(InboxFocus(listOf(client.bridge.id))) } }
+        }
         (conn as? Conn.Offline)?.let { item { Note(it.why, bad = true) } }
         if (conn !is Conn.Online) savedChatsSection(saved, onOpenPane)
         if (conn is Conn.Connecting && g == null) item { Note("Connecting…") }
@@ -181,7 +188,19 @@ private fun BoardPage(client: BridgeClient, notify: NotifyController, secrets: S
             item { EmptyNote(if (query.isNotBlank() || !all) "Nothing matches." else "No worktrees open. Tap New to start work.") }
         }
         if (recent.isNotEmpty()) { item { GroupHeader("Just now") }; item { RecentNotices(recent) } }
-        item(key = "agent-messages") { AgentMessagesCard(notify, conn is Conn.Online, panes, onOpenPane, uri::openUri) }
+        item(key = "agent-messages") {
+            AgentMessagesCard(
+                notify,
+                conn is Conn.Online,
+                panes,
+                onOpenPane,
+                uri::openUri,
+                onOpenInbox = if (hasInbox) ({ file -> openInbox?.invoke(InboxFocus(listOf(client.bridge.id), file)) }) else null,
+            )
+        }
+        if (hasInbox && !Inbox.needsAttention(inbox)) {
+            item(key = "inbox-row") { InboxCard(inbox) { openInbox?.invoke(InboxFocus(listOf(client.bridge.id))) } }
+        }
         item(key = "notifications-row") { NotificationsRow(notify, conn is Conn.Online, onNotifications) }
     }
     if (pruneNeeded.value) {

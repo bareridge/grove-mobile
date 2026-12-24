@@ -126,6 +126,10 @@ class BridgeClient(val bridge: Bridge, private val http: OkHttpClient, private v
     private val shareFlow = MutableStateFlow<ShareLinks?>(null)
     /** Watch links and the messages waiting on them, while some screen watches them (`share.watch`). */
     val shareLinks: StateFlow<ShareLinks?> = shareFlow
+    private val inboxFlow = MutableStateFlow<InboxSnapshot?>(null)
+    /** Taildrop inbox files and receiver state (`inbox.watch`), or null when the bridge has no inbox extension. */
+    val inbox: StateFlow<InboxSnapshot?> = inboxFlow
+    @Volatile private var inboxWatched = false
 
     private var job: Job? = null
     private var socket: WebSocket? = null
@@ -142,6 +146,7 @@ class BridgeClient(val bridge: Bridge, private val http: OkHttpClient, private v
                     override fun onOpen(webSocket: WebSocket, response: Response) {
                         wait = 1_000L
                         connFlow.value = Conn.Online
+                        inboxWatched = false
                         webSocket.send("""{"t":"grove.watch"}""")
                         // Notices while the app is open need no Firebase. With a subscription the bridge applies this device's switches (muted worktrees, quiet hours) as it does to the push.
                         val sub = subscription()
@@ -154,7 +159,18 @@ class BridgeClient(val bridge: Bridge, private val http: OkHttpClient, private v
 
                     override fun onMessage(webSocket: WebSocket, text: String) {
                         incomingFlow.tryEmit(text)
-                        Share.extensionsOf(text)?.let { extensionsFlow.value = it }
+                        Share.extensionsOf(text)?.let { exts ->
+                            extensionsFlow.value = exts
+                            if (Inbox.supported(exts)) {
+                                if (!inboxWatched) {
+                                    inboxWatched = true
+                                    webSocket.send(Inbox.WATCH)
+                                }
+                            } else {
+                                inboxWatched = false
+                                inboxFlow.value = null
+                            }
+                        }
                         BigUploads.limitsOf(text)?.let { chat.bigLimits = it.limits }
                         Share.linksOf(text)?.let { shareFlow.value = it; return }
                         Usage.answerOf(text, usageId)?.let { usageId = ""; usageFlow.value = it; return }
@@ -178,6 +194,7 @@ class BridgeClient(val bridge: Bridge, private val http: OkHttpClient, private v
                                 onNotices?.invoke(m.notices)
                             }
                             is Msg.Epic -> epicsFlow.value = epicsFlow.value + (Epics.keyOf(m.grove, m.epic) to m)
+                            is Msg.Inbox -> inboxFlow.value = m.snapshot
                             else -> when (val a = parseActionMessage(text)) {
                                 is ActionMsg.Result -> publish { log.answered(a.result) }
                                 is ActionMsg.Tickets -> ticketsFlow.value = a.list
@@ -205,6 +222,8 @@ class BridgeClient(val bridge: Bridge, private val http: OkHttpClient, private v
                 if (usageFlow.value == UsageState.Asking) usageFlow.value = UsageState.Missing("Offline: $why")
                 secretsFlow.value = emptyList() // what was waiting can no longer be answered from here
                 secretFileLimitFlow.value = 0
+                inboxWatched = false
+                inboxFlow.value = null
                 outbox?.disconnected()
                 publish { log.connectionLost() }
                 delay(wait)

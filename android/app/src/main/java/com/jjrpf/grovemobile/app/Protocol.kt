@@ -99,6 +99,8 @@ sealed class Msg {
         val kind: String = "", val filename: String = "") : Msg()
     /** `bridge`: which extensions it runs; null from a bridge that doesn't say. */
     data class BridgeInfo(val extensions: List<String>?) : Msg()
+    data class Inbox(val id: Int?, val snapshot: InboxSnapshot) : Msg()
+    data class InboxAssigned(val id: Int?, val assigned: InboxAssignedFile) : Msg()
 }
 
 private fun JSONObject.str(k: String): String = if (isNull(k)) "" else optString(k, "")
@@ -170,6 +172,8 @@ fun parseMessage(text: String): Msg? {
         "vault.result" -> Msg.VaultResult(callId(m), m.str("request"), m.str("op"), m.bool("ok"), m.str("name"),
             m.optJSONArray("names")?.let { a -> (0 until a.length()).map { a.optString(it) }.filter { it.isNotEmpty() } } ?: emptyList(), m.str("key"), m.str("error"), m.bool("provided"), m.str("value"), m.str("seal"), m.str("kind"), m.str("filename"))
         "bridge" -> Msg.BridgeInfo(m.obj("bridge")?.optJSONArray("extensions")?.let { a -> (0 until a.length()).map { a.optString(it) } })
+        "inbox" -> Inbox.parseSnapshot(m)?.let { Msg.Inbox(callId(m), it) }
+        "inbox.assigned" -> Inbox.parseAssigned(m)?.let { Msg.InboxAssigned(callId(m), it) }
         "version" -> m.str("version").takeIf { it.isNotEmpty() }?.let { Msg.Version(it) }
         else -> null
     }

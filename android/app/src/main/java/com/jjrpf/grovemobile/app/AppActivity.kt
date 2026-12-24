@@ -47,7 +47,13 @@ class AppActivity : FragmentActivity() {
     }
 
     private fun openFrom(intent: Intent?) {
-        intent?.getStringExtra(NoticeShower.EXTRA_BRIDGE)?.let { id -> model.openFromNotification(id, intent.getStringExtra(NoticeShower.EXTRA_PANE)) }
+        intent?.getStringExtra(NoticeShower.EXTRA_BRIDGE)?.let { id ->
+            if (intent.getBooleanExtra(NoticeShower.EXTRA_INBOX, false)) {
+                model.openInboxFromNotification(id, intent.getStringExtra(NoticeShower.EXTRA_INBOX_FILE))
+            } else {
+                model.openFromNotification(id, intent.getStringExtra(NoticeShower.EXTRA_PANE))
+            }
+        }
     }
 
     // Connections are kept only while the app is on screen. Waking it with the app closed is push's job.

@@ -212,6 +212,7 @@ sealed class Tap {
     data class Web(val url: String) : Tap()
     data class PaneOf(val bridge: String, val pane: String) : Tap()
     data class BridgeOf(val bridge: String) : Tap()
+    data class InboxOf(val bridge: String, val file: String? = null) : Tap()
 }
 
 /** One notification to post: [key] makes its id (the same thing again replaces it), [channel], what it says and what a tap opens. */
@@ -230,6 +231,7 @@ fun planNotifications(bridge: String, notices: List<Notice>): List<Planned> {
         val s = NoticeText.shown(n, withGrove)
         // An agent message opens its sender's chat (the pane), and only without one its link; a PR opens its page.
         val tap = when {
+            Inbox.isInboxNotice(n) -> Tap.InboxOf(bridge, Inbox.noticeFile(n))
             n.kind == "agent" && s.pane != null -> Tap.PaneOf(bridge, s.pane)
             s.url?.startsWith("https://") == true -> Tap.Web(s.url)
             s.pane != null -> Tap.PaneOf(bridge, s.pane)
@@ -247,7 +249,8 @@ fun planNotifications(bridge: String, notices: List<Notice>): List<Planned> {
         chans.any { Channels.loud(it) } || latest.all { it.kind == "agent" } -> chans.maxByOrNull { Channels.rank(it) }!!
         else -> Channels.UPDATES
     }
-    return out + Planned("$bridge/summary", channel, sum, Tap.BridgeOf(bridge), summary = true, lines = latest.map { it.title })
+    val summaryTap = if (latest.all { Inbox.isInboxNotice(it) }) Tap.InboxOf(bridge, null) else Tap.BridgeOf(bridge)
+    return out + Planned("$bridge/summary", channel, sum, summaryTap, summary = true, lines = latest.map { it.title })
 }
 
 /** What one bridge gave an app woken by a push: whether it could be reached, and what it hadn't seen. */
@@ -376,6 +379,7 @@ class Calls {
             is Msg.VaultRequested -> m.id
             is Msg.VaultResult -> m.id
             is Msg.SecretsPasskeys -> m.id
+            is Msg.InboxAssigned -> m.id
             else -> null
         } ?: return false
         return pending.remove(id)?.complete(m) ?: false
