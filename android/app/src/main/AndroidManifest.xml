@@ -7,6 +7,11 @@
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <!-- Android 13+ asks before the first notification; the app asks when notifications are turned on. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Big uploads (GH-82) run as a foreground service of type dataSync, so they go on with the screen off or the app in the background. Both are normal permissions: no prompt. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <!-- Held only while an upload is being sent (at most six hours), so the phone's CPU doesn't sleep in the middle of one. -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- Needed to hand a downloaded update APK to Android's package installer. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
@@ -55,6 +60,12 @@
             android:label="@string/app_name_web"
             android:launchMode="singleTask"
             android:windowSoftInputMode="adjustResize" />
+
+        <!-- Keeps a big upload going while it is sent (GH-82); stops itself when nothing is being sent. -->
+        <service
+            android:name=".app.UploadService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
 
         <!-- A Firebase data message wakes this with the app closed (docs/bridge-protocol.md, notify.subscribe). -->
         <service

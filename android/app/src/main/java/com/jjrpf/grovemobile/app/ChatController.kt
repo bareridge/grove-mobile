@@ -6,6 +6,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
@@ -16,8 +17,15 @@ import org.json.JSONObject
 import java.net.URLEncoder
 
 /** A photo or file on its way to the bridge's machine, where the agent can read it. */
-data class Attachment(val id: Int, val name: String, val state: State, val path: String = "", val error: String = "", val preview: String = "") {
-    enum class State { Uploading, Done, Failed }
+data class Attachment(val id: Int, val name: String, val state: State, val path: String = "", val error: String = "", val preview: String = "", val upload: UploadView? = null) {
+    /** [Held]: a big upload that is waiting for the person (paused, asking about mobile data, to be picked again) or for the bridge: it doesn't stop a message from being sent. */
+    enum class State { Uploading, Done, Failed, Held }
+
+    /** This attachment as a big upload's [v] has it now: the upload's own phase says how it is going. */
+    fun viewed(v: UploadView) = copy(
+        upload = v, path = v.path, error = v.error,
+        state = when { v.phase == UploadPhase.Done -> State.Done; v.phase == UploadPhase.Failed -> State.Failed; v.phase.blocksSend -> State.Uploading; else -> State.Held },
+    )
 }
 
 /** What `POST /upload` answered, in words: the path to put in a message as `@<path>`, or why not. */
@@ -54,6 +62,16 @@ class ChatController(
     private val noticeFlow = MutableStateFlow("")
     private val commandsFlow = MutableStateFlow<List<SlashCommand>>(emptyList())
     private var nextId = 1
+    private var watchingUploads: Job? = null
+    /** What the bridge takes for big files (`bridge.bigUploads`), or null: then `POST /upload` and its 25 MB are all there is. */
+    @Volatile var bigLimits: BigLimits? = null
+    /** The app's uploads, which go on when this chat is closed; null where there is no foreground service (tests, the legacy shell). */
+    var uploads: UploadManager? = null
+        set(m) {
+            field = m
+            watchingUploads?.cancel()
+            watchingUploads = m?.let { mm -> scope.launch { mm.views.collect { syncUploads(it) } } }
+        }
     private var info: ThreadInfo? = null
     private var saving: Job? = null
     /** Called after the chat was written to the phone. */
@@ -72,7 +90,9 @@ class ChatController(
         paneFlow.value = pane
         info = about?.let { ThreadInfo.of(bridge.id, it) } ?: ThreadInfo(bridge.id, pane)
         stateFlow.value = ChatState()
+        // Uploads that went on while the chat was closed (or that a kill interrupted) are still this chat's.
         attachFlow.value = emptyList()
+        uploads?.let { syncUploads(it.views.value) }
         noticeFlow.value = ""
         commandsFlow.value = emptyList()
         val sent = send(ChatSend.open(pane))
@@ -163,7 +183,10 @@ class ChatController(
             noticeFlow.value = ""
             outbox.add(pane, text, ChatSend.clears(text, agent), info?.workspace.orEmpty())
         } else if (!deliver(ChatSend.message(ChatSend.ID_PREFIX + nextId++, pane, text, agent))) return false
-        attachFlow.value = emptyList()
+        // What was sent is forgotten. A big upload that isn't done stays in the list for the next message: it is not cancelled by sending.
+        val sentOut = attachFlow.value
+        attachFlow.value = sentOut.filter { it.upload != null && it.state != Attachment.State.Done }
+        sentOut.forEach { a -> a.upload?.let { if (a.state == Attachment.State.Done) uploads?.forget(it.key) } }
         return true
     }
 
@@ -175,7 +198,58 @@ class ChatController(
 
     fun choose(o: PromptOption) { paneFlow.value?.let { deliver(ChatSend.choose(ChatSend.ID_PREFIX + nextId++, it, o)) } }
     fun keys(keys: List<String>) { paneFlow.value?.let { deliver(ChatSend.keys(ChatSend.ID_PREFIX + nextId++, it, keys)) } }
-    fun removeAttachment(id: Int) { attachFlow.value = attachFlow.value.filterNot { it.id == id } }
+    fun removeAttachment(id: Int) {
+        val a = attachFlow.value.firstOrNull { it.id == id } ?: return
+        val u = a.upload
+        if (u == null) { attachFlow.update { l -> l.filterNot { it.id == id } }; return }
+        // A big upload goes from the list when it is done, or when the bridge has confirmed the cancel.
+        if (a.state == Attachment.State.Done) uploads?.forget(u.key) else uploads?.cancel(u.key)
+    }
+
+    private fun upload(id: Int): UploadView? = attachFlow.value.firstOrNull { it.id == id }?.upload
+    fun pauseAttachment(id: Int) { upload(id)?.let { uploads?.pause(it.key) } }
+    fun resumeAttachment(id: Int) { upload(id)?.let { uploads?.resume(it.key) } }
+    /** The person allows this upload on mobile data. */
+    fun allowMobile(id: Int) { upload(id)?.let { uploads?.allowMobile(it.key) } }
+    /** After the app was killed the picked file may not be readable any more: it is picked again, and must be the same one. */
+    fun repickAttachment(id: Int, source: UploadSource) { upload(id)?.let { uploads?.repick(it.key, source) } }
+
+    /** The big uploads of the open chat are what the manager says they are: this keeps the attachment list to that. */
+    private fun syncUploads(views: Map<String, UploadView>) {
+        val pane = paneFlow.value
+        val gone = views.values.filter { it.phase == UploadPhase.Cancelled }.map { it.key }
+        attachFlow.update { list ->
+            val small = list.filter { it.upload == null }
+            val before = list.filter { it.upload != null }.associateBy { it.upload!!.key }
+            val mine = if (pane == null) emptyList() else views.values.filter { it.bridge == bridge.id && it.pane == pane && it.phase != UploadPhase.Cancelled }
+            small + mine.map { v -> before[v.key]?.viewed(v) ?: Attachment(nextId++, v.name, Attachment.State.Uploading, preview = v.preview).viewed(v) }
+        }
+        gone.forEach { uploads?.forget(it) }
+    }
+
+    private fun refuse(name: String, preview: String, why: String) {
+        val a = Attachment(nextId++, name, Attachment.State.Failed, error = why, preview = preview)
+        attachFlow.update { it + a }
+    }
+
+    /**
+     * Attaches a picked file of any size. Up to 25 MB it goes in one piece through `POST /upload`, as it always has; a bigger one,
+     * when the bridge takes big uploads, goes in chunks that can pause, resume and cancel (docs/bridge-protocol.md, "Big uploads").
+     * [uri] says where the file is, to read it again after a kill.
+     */
+    fun attachPicked(name: String, preview: String, uri: String, source: UploadSource) {
+        val size = try { source.size } catch (e: Exception) { -1L }
+        val limits = bigLimits
+        val m = uploads
+        val pane = paneFlow.value
+        val big = size > BigUploads.SMALL_MAX || (size < 0 && limits != null && m != null)
+        if (!big) { attach(name, preview) { source.open(0).use { it.readBytes() } }; return }
+        if (limits == null || m == null || pane == null) { refuse(name, preview, "That file is too large (25 MB max)."); return }
+        if (size > limits.max) { refuse(name, preview, "That file is over ${UploadText.size(limits.max)}."); return }
+        val key = java.util.UUID.randomUUID().toString()
+        val job = UploadJob(key, bridge.id, pane, uri, name, preview, maxOf(size, 0))
+        m.add(job, source) // it shows up in the list when the manager says so
+    }
 
     /** Uploads one picked file. [read] gives its bytes (null: it couldn't be read); it runs off the main thread. [preview] is a content Uri to draw a thumbnail from, for a picture. */
     fun attach(name: String, preview: String = "", read: () -> ByteArray?) {
