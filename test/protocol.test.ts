@@ -40,6 +40,20 @@ const fixtures = (kind: string) =>
     .filter((f) => f.endsWith(".json"))
     .map((f) => ({ name: f.slice(0, -5), msg: JSON.parse(readFileSync(join(v1, "fixtures", kind, f), "utf8")) }));
 
+// The Android tests carry copies of grove's shared test vectors (protocol/v1/vectors), so the phone is checked
+// byte for byte against what the bridge's own code makes. A copy that differs, or a vector with no copy, is a failure.
+describe("shared test vectors", () => {
+  const copies = join(root, "android", "app", "src", "test", "resources", "vectors");
+  const names = (dir: string) => readdirSync(dir).filter((f) => f.endsWith(".json")).sort();
+
+  test("the Android copies are the pinned bridge's vectors, byte for byte", () => {
+    expect(names(copies)).toEqual(names(join(v1, "vectors")));
+    for (const f of names(join(v1, "vectors"))) {
+      expect({ f, same: lf(readFileSync(join(copies, f), "utf8")) === lf(readFileSync(join(v1, "vectors", f), "utf8")) }).toEqual({ f, same: true });
+    }
+  });
+});
+
 describe("pinned grove-bridge protocol/v1 contract", () => {
   test("every valid fixture validates and every invalid fixture is refused", () => {
     for (const [dir, v] of [["to", toBridge], ["from", fromBridge]] as const) {

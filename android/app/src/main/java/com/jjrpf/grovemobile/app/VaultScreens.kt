@@ -195,11 +195,16 @@ private fun VaultAdd(vault: VaultController, ui: VaultUi, names: List<String>?, 
     var shown by remember { mutableStateOf(false) }
     var file by remember { mutableStateOf<PickedSecretFile?>(null) }
     var fileProblem by remember { mutableStateOf<String?>(null) }
+    var saving by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     val problem = vaultNameProblem(name)
+    // Leaving the form stops the save and lets the file go (the wipe waits for a save that cannot stop).
+    val fileNow = androidx.compose.runtime.rememberUpdatedState(file)
+    val savingNow = androidx.compose.runtime.rememberUpdatedState(saving)
+    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { savingNow.value?.cancel(); fileNow.value?.wipe() } }
     SheetField("Name", name, { name = it.trim() }, "API_TOKEN")
     val chosen = file
     if (chosen != null) {
-        PickedFileRow(chosen) { file = null; value = "" }
+        PickedFileRow(chosen, enabled = !ui.busy || ui.progress?.cancellable == true) { dropFile(saving, chosen); file = null; value = "" }
     } else {
         SecureField(value, { value = it }, shown)
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -209,16 +214,17 @@ private fun VaultAdd(vault: VaultController, ui: VaultUi, names: List<String>?, 
                     is FileRead.Ok -> { file = res.file; value = res.file.text; fileProblem = null }
                     is FileRead.Refused -> fileProblem = res.why
                 }
-            }, enabled = !ui.busy)
+            }, enabled = !ui.busy, limit = ui.fileLimit)
         }
     }
     fileProblem?.let { Text(it, color = Bad, style = MaterialTheme.typography.bodySmall) }
     if (name.isNotEmpty() && problem != null) Text(problem, color = Bad, style = MaterialTheme.typography.bodySmall)
     else if (vaultReplaces(name, names)) Text("$name is already remembered: this replaces its value.", color = Quiet, style = MaterialTheme.typography.bodySmall)
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        PillButton("Cancel", { value = ""; file = null; onDone() }, Modifier.weight(1f))
-        PillButton("Save", { scope.launch { if (vault.save(name, value)) { value = ""; file = null; onDone() } } }, Modifier.weight(1f), primary = true, enabled = !ui.busy && problem == null && value.isNotEmpty())
+        PillButton("Cancel", { value = ""; file?.let { dropFile(saving, it) }; file = null; onDone() }, Modifier.weight(1f), enabled = !ui.busy)
+        PillButton("Save", { saving = scope.launch { if (vault.save(name, value, file)) { value = ""; file?.wipe(); file = null; onDone() } } }, Modifier.weight(1f), primary = true, enabled = !ui.busy && problem == null && (value.isNotEmpty() || file?.isFile == true))
     }
+    ui.progress?.let { SendProgressRow(it) { saving?.cancel() } }
 }
 
 /**

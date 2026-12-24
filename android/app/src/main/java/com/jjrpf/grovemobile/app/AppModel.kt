@@ -79,7 +79,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     )
 
     fun client(b: Bridge): BridgeClient = clients.getOrPut(b.id) {
-        BridgeClient(b, http, viewModelScope, chatCache).also {
+        BridgeClient(b, http, viewModelScope, chatCache, UploadHub.get(getApplication<Application>())).also {
             // What was shown while the app is open is not shown again when a push wakes it later.
             it.subscription = { pushStore.subId(b.id) }
             it.onNotices = { got ->
@@ -112,6 +112,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         val vault = VaultController(b.id, client(b), signer, KeystoreVaultKey(getApplication<Application>(), b.id), secretStore)
         SecretsController(b.id, client(b), signer, secretStore, label = deviceLabel(), vault = vault).also { c ->
             viewModelScope.launch { client(b).secrets.collect { c.onPending(it) } }
+            viewModelScope.launch { client(b).secretFileLimit.collect { c.setFileLimit(it) } }
         }
     }
 
