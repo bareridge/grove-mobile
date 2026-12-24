@@ -125,6 +125,10 @@ private fun GroupHome(group: LinkedGroup, clients: List<BridgeClient>, members: 
     val recent = GroupBoard.notices(shown)
     // Each machine's waiting secret requests, collected so the page follows them.
     val pendingSecrets = members.associate { m -> m.bridge.id to key(m.bridge.id) { model.secrets(m.bridge).ui.collectAsState().value.pending } }
+    val inboxSupported = members.associate { m -> m.bridge.id to key(m.bridge.id) { Inbox.supported(clientOf(m.bridge).extensions.collectAsState().value) } }
+    val inboxSnapshots = members.associate { m -> m.bridge.id to key(m.bridge.id) { clientOf(m.bridge).inbox.collectAsState().value } }
+    val shownInbox = shown.filter { inboxSupported[it.bridge.id] == true }.map { it.bridge to inboxSnapshots[it.bridge.id] }
+    val openInbox = LocalOpenInbox.current
     val health = GroupBoard.health(members)
     // The bar has the pages and New; the header keeps only the cog for Settings.
     val tools: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {
@@ -149,6 +153,9 @@ private fun GroupHome(group: LinkedGroup, clients: List<BridgeClient>, members: 
                 // An agent asking for a secret waits on a fingerprint: first on the page, as on a bridge's own page.
                 SecretSelect.forGroup(members, shown) { b -> pendingSecrets[b.id].orEmpty() }.forEach { (b, _) ->
                     item(key = "secrets-${b.id}") { SecretCards(model.secrets(b), mark = if (members.size > 1) machineMarks[b.id] else null) }
+                }
+                if (shownInbox.isNotEmpty() && shownInbox.any { Inbox.needsAttention(it.second) }) {
+                    item(key = "group-inbox-top") { GroupInboxCard(shownInbox) { openInbox?.invoke(InboxFocus(shownInbox.map { it.first.id })) } }
                 }
                 GroupBoard.downNotes(shown).forEach { n -> item { Note(n, bad = true) } }
                 shown.forEach { m ->
@@ -195,6 +202,9 @@ private fun GroupHome(group: LinkedGroup, clients: List<BridgeClient>, members: 
                     item { EmptyNote(if (query.isNotBlank() || !all) "Nothing matches." else "No worktrees open. Tap + to start work.") }
                 }
                 if (recent.isNotEmpty()) { item { GroupHeader("Just now") }; item { RecentNotices(recent.map { it.item }) } }
+                if (shownInbox.isNotEmpty() && shownInbox.none { Inbox.needsAttention(it.second) }) {
+                    item(key = "group-inbox-row") { GroupInboxCard(shownInbox) { openInbox?.invoke(InboxFocus(shownInbox.map { it.first.id })) } }
+                }
             }
             }
           }

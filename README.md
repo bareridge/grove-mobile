@@ -798,3 +798,14 @@ A file over 25 MB goes to the bridge in chunks, when the bridge offers it (`brid
 - **Cancel** is shown as cancelled only when the bridge has said so; until then the card says it is waiting for the bridge, and asks again when it is back.
 - The file is read in pieces, never whole, and hashed (SHA-256, checked by the bridge at the end). Nothing about a file's content is logged; finished and cancelled uploads are forgotten.
 - Permissions this adds, all of the kind Android grants without asking: `FOREGROUND_SERVICE` and `FOREGROUND_SERVICE_DATA_SYNC` (the service, type `dataSync`), and `WAKE_LOCK` (held only while sending, six hours at most, so the phone doesn't sleep in the middle of a chunk). Notifications, when allowed, show the progress; without them the upload still runs.
+
+## Inbox (Taildrop)
+
+Files shared to a computer through Tailscale's Taildrop can be received into the bridge's inbox (`GM_INBOX=1` or `"bridge": {"inbox": true}` in grove's `config.json`, off by default) and given to an agent from the native app.
+
+- **Off by default.** A bridge without `"inbox"` in `bridge.extensions` shows nothing new. When turned on, the Grove page (and a linked group's page) shows an **Inbox** row with the file count or status.
+- **Plain-word states.** The Inbox screen shows the bridge's state: off (with how to turn it on), waiting, receiving, disk nearly full, Tailscale not running, or another bridge holding the inbox.
+- **First-time guide.** A short "How to send a file here" card explains Share → Tailscale → this computer until dismissed.
+- **Give it to an agent.** Pick a file to see its size, when it arrived, and which device sent it (when reported), with no preview of its content and nothing logged about it. **Give to an agent** lists running agents first, then other worktrees; choosing one copies the file into that worktree's `.grove/attachments/` (`inbox.assign`) and opens its chat with `@<path> ` ready in the compose box without sending anything by itself.
+- **Possibly incomplete files and removal.** A file marked incomplete warns plainly and asks for confirmation before it can be given to an agent. **Remove** asks for confirmation before deleting the inbox copy.
+- **Notifications.** Tapping a notice for a received file opens that file directly in Inbox; a summary notice for several opens the Inbox list.

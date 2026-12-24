@@ -94,15 +94,17 @@ fun AppRoot(model: AppModel) {
     val previewOpen by model.previewOpen.collectAsState()
     val settings by model.settings.collectAsState()
     val groups by model.groups.collectAsState()
+    val inboxOpen by model.inboxOpen.collectAsState()
     val bridge = bridges.firstOrNull { it.id == selected }
     val group = LinkedGroups.groupIdOf(selected)?.let { id -> groups.firstOrNull { it.id == id && it.usable } }
     BackHandler(enabled = settingsOpen) { model.openSettings(false) }
     BackHandler(enabled = (bridge != null || group != null) && !settingsOpen) { model.open(null) }
     // On a tablet or a phone on its side the page keeps a readable width, centred.
     val agents by model.agents.collectAsState()
-    WithHaptics(settings.haptics) { androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides MaterialTheme.colorScheme.onBackground, LocalAgents provides AgentNaming(agents, model::updateAgents), LocalOpenUsage provides model::openUsage, LocalOpenPreview provides model::openPreview) { Box(Modifier.fillMaxSize().background(Bg), contentAlignment = Alignment.TopCenter) {
+    WithHaptics(settings.haptics) { androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides MaterialTheme.colorScheme.onBackground, LocalAgents provides AgentNaming(agents, model::updateAgents), LocalOpenUsage provides model::openUsage, LocalOpenPreview provides model::openPreview, LocalOpenInbox provides model::openInbox) { Box(Modifier.fillMaxSize().background(Bg), contentAlignment = Alignment.TopCenter) {
         Box(Modifier.readableWidth().fillMaxHeight()) {
             when {
+                inboxOpen != null -> InboxScreen(model, inboxOpen!!) { model.openInbox(null) }
                 previewOpen != null -> PreviewScreen(model, previewOpen!!) { model.openPreview(null) }
                 usageOpen != null -> UsageScreen(model, usageOpen!!) { model.openUsage(null) }
                 settingsOpen -> SettingsScreen(model) { model.openSettings(false) }

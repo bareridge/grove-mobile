@@ -68,7 +68,7 @@ fun RecentNotices(notices: List<Notice>) {
  * sender's chat, else the link; Mute silences that worktree's messages on this device (the bridge applies it).
  */
 @Composable
-fun AgentMessagesCard(controller: NotifyController, online: Boolean, panes: List<Pane>, onOpenPane: (Pane) -> Unit, openUrl: (String) -> Unit) {
+fun AgentMessagesCard(controller: NotifyController, online: Boolean, panes: List<Pane>, onOpenPane: (Pane) -> Unit, openUrl: (String) -> Unit, onOpenInbox: ((String?) -> Unit)? = null) {
     val ui by controller.ui.collectAsState()
     val scope = rememberCoroutineScope()
     LaunchedEffect(online) { if (online) controller.loadMessages() }
@@ -83,7 +83,9 @@ fun AgentMessagesCard(controller: NotifyController, online: Boolean, panes: List
             if (i > 0) RowDivider(16.dp)
             val pane = n.pane?.let { id -> panes.firstOrNull { it.id == id } }
             val link = n.url?.takeIf { it.startsWith("https://") }
-            Column(Modifier.fillMaxWidth().then(if (pane != null || link != null) Modifier.clickable { if (pane != null) onOpenPane(pane) else openUrl(link!!) } else Modifier).padding(horizontal = 16.dp, vertical = 10.dp)) {
+            val inboxClick: (() -> Unit)? = if (Inbox.isInboxNotice(n) && onOpenInbox != null) ({ onOpenInbox(Inbox.noticeFile(n)) }) else null
+            val rowClick: (() -> Unit)? = inboxClick ?: if (pane != null) ({ onOpenPane(pane) }) else if (link != null) ({ openUrl(link) }) else null
+            Column(Modifier.fillMaxWidth().then(if (rowClick != null) Modifier.clickable(onClick = rowClick) else Modifier).padding(horizontal = 16.dp, vertical = 10.dp)) {
                 Text((if (n.priority == "urgent" || n.priority == "high") "${n.priority.uppercase()} · " else "") + n.title, fontWeight = FontWeight.SemiBold)
                 if (n.body.isNotEmpty()) Text(n.body, color = Quiet, style = MaterialTheme.typography.bodySmall, maxLines = 4)
                 Row(verticalAlignment = Alignment.CenterVertically) {
