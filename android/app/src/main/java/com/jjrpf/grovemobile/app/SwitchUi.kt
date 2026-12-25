@@ -40,7 +40,7 @@ fun SwitchReads(client: BridgeClient, groves: List<String>, signature: String) {
     val runs by client.runs.collectAsState()
     val answered = runs.firstOrNull { it.action.startsWith("switch") && it.result != null }?.id
     LaunchedEffect(conn, groves, signature, answered) {
-        if (conn is Conn.Online) groves.ifEmpty { listOf("") }.forEach { client.send(Switches.get(it)) }
+        if (conn is Conn.Online) groves.forEach { client.send(Switches.get(it)) }
     }
 }
 
@@ -59,10 +59,11 @@ fun SwitchTimeline(thread: SwitchThread?, title: String = "Agent switches") {
 /** Hand a worktree's or the Desk's session to another agent (and account, model) with a note. Sent as grove switch; grove refuses what it must. */
 @Composable
 internal fun HandOverDialog(what: String, current: String, seen: Collection<String>, onNo: () -> Unit, onYes: (to: String, account: String, model: String) -> Unit) {
-    val targets = Switches.targets(current, seen)
-    var to by remember { mutableStateOf(targets.firstOrNull()?.id.orEmpty()) }
     var account by remember { mutableStateOf("") }
     var model by remember { mutableStateOf("") }
+    // The agent it has now can be picked once an account is given: the same agent on another account.
+    val targets = Switches.targets(if (account.isBlank()) current else "", seen)
+    var to by remember { mutableStateOf(Switches.targets(current, seen).firstOrNull()?.id.orEmpty()) }
     AlertDialog(
         onDismissRequest = onNo, containerColor = Panel, shape = RoundedCornerShape(22.dp),
         title = { Text("Hand $what over?", color = OnBg, fontWeight = FontWeight.Bold) },
@@ -74,7 +75,7 @@ internal fun HandOverDialog(what: String, current: String, seen: Collection<Stri
                 Text("grove waits for the agent to settle, then starts ${agentLabel(to)} with a note of the conversation. It refuses an agent still working or waiting on you. Can take up to 3 minutes.", color = Quiet, style = MaterialTheme.typography.bodySmall)
             }
         },
-        confirmButton = { TextButton(enabled = to.isNotEmpty(), onClick = { onYes(to, account.trim(), model.trim()) }) { Text("Hand over", color = Accent, fontWeight = FontWeight.SemiBold) } },
+        confirmButton = { TextButton(enabled = to.isNotEmpty() && (to != current || account.isNotBlank()), onClick = { onYes(to, account.trim(), model.trim()) }) { Text("Hand over", color = Accent, fontWeight = FontWeight.SemiBold) } },
         dismissButton = { TextButton(onClick = onNo) { Text("Cancel", color = Quiet) } },
     )
 }
@@ -89,7 +90,7 @@ private fun BulkDialog(seen: Collection<String>, onNo: () -> Unit, onYes: (from:
     var account by remember { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onNo, containerColor = Panel, shape = RoundedCornerShape(22.dp),
-        title = { Text("Hand over every limited session?", color = OnBg, fontWeight = FontWeight.Bold) },
+        title = { Text("Hand over sessions?", color = OnBg, fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("From", color = Quiet, fontSize = 13.sp)
@@ -101,7 +102,7 @@ private fun BulkDialog(seen: Collection<String>, onNo: () -> Unit, onYes: (from:
                 Text("grove hands over each session on ${agentLabel(from)}${if (limited) " that shows a usage limit" else ""} to ${agentLabel(to)}, one result for the lot. Can take up to 5 minutes.", color = Quiet, style = MaterialTheme.typography.bodySmall)
             }
         },
-        confirmButton = { TextButton(enabled = from.isNotEmpty() && to.isNotEmpty() && from != to, onClick = { onYes(from, to, limited, account.trim()) }) { Text("Hand over", color = Accent, fontWeight = FontWeight.SemiBold) } },
+        confirmButton = { TextButton(enabled = from.isNotEmpty() && to.isNotEmpty() && (from != to || account.isNotBlank()), onClick = { onYes(from, to, limited, account.trim()) }) { Text("Hand over", color = Accent, fontWeight = FontWeight.SemiBold) } },
         dismissButton = { TextButton(onClick = onNo) { Text("Cancel", color = Quiet) } },
     )
 }
@@ -110,7 +111,7 @@ private fun BulkDialog(seen: Collection<String>, onNo: () -> Unit, onYes: (from:
 @Composable
 fun SwitchesRow(reads: Map<String, SwitchRead>, onClick: () -> Unit) {
     if (reads.values.none { it.error.isEmpty() }) return
-    val n = reads.values.sumOf { it.threads.size }
+    val n = Switches.count(reads.values)
     GroupCard {
         BoardRow(onClick = onClick, avatar = null) {
             RowName("Agent switches")

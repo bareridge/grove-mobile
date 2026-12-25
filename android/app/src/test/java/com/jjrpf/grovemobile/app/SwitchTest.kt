@@ -76,6 +76,12 @@ class SwitchTest {
         assertEquals(listOf("claude", "opencode", "codex"), Switches.targets("", emptyList()).map { it.id })
     }
 
+    @Test fun `threads are counted once per grove read`() {
+        val read = Switches.parse(message(vector.getJSONArray("threads"), "local"))!!
+        assertEquals(2, Switches.count(listOf(read)))
+        assertEquals(0, Switches.count(emptyList()))
+    }
+
     @Test fun `switch get names the grove only when there is one`() {
         val none = JSONObject(Switches.get(""))
         assertEquals("switch.get", none.getString("t"))

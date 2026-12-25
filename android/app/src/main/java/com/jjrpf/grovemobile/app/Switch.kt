@@ -57,6 +57,9 @@ object Switches {
     /** Every agent kind a read mentions, for [targets]. */
     fun seenIn(reads: Collection<SwitchRead>): List<String> = reads.flatMap { r -> r.threads.flatMap { t -> listOf(t.owner) + t.events.flatMap { listOf(it.from, it.to) } } }
 
+    /** How many threads the reads hold, one per grove asked. */
+    fun count(reads: Collection<SwitchRead>): Int = reads.sumOf { it.threads.size }
+
     fun note(t: SwitchThread): String = if (t.phase == "exhausted") "Out of usage on both: switch by hand when one has quota." else ""
 
     fun stamp(at: Double): String = java.text.SimpleDateFormat("d MMM HH:mm", java.util.Locale.getDefault()).format(java.util.Date((at * 1000).toLong()))

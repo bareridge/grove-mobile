@@ -223,7 +223,7 @@ fun actionLabel(action: String, subject: String): String {
         "model" -> "Switching model of"
         "switch-agent" -> "Switching agent of"
         "switch" -> "Handing over"
-        "switch-bulk" -> "Handing over every limited session"
+        "switch-bulk" -> "Handing over sessions"
         "mode" -> "Changing mode of"
         "policy-set" -> "Updating policy of"
         "add-repo" -> "Adding"
