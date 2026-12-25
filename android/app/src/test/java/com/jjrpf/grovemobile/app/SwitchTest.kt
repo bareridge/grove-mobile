@@ -76,7 +76,7 @@ class SwitchTest {
         assertEquals(listOf("claude", "opencode", "codex"), Switches.targets("", emptyList()).map { it.id })
     }
 
-    @Test fun `switch.get names the grove only when there is one`() {
+    @Test fun `switch get names the grove only when there is one`() {
         val none = JSONObject(Switches.get(""))
         assertEquals("switch.get", none.getString("t"))
         assertTrue(!none.has("grove"))
