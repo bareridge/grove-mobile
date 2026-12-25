@@ -94,6 +94,15 @@ object GroveDo {
     fun switchAgent(id: String, grove: String, repo: String, folder: String, agent: String, model: String = "") =
         worktree(id, "switch-agent", grove, repo, folder, "agent" to agent, "model" to model.trim().ifEmpty { null })
 
+    /** grove switch: carry the worktree's (or, with [desk], the Desk's) session to agent [to], optionally on an [account] and [model], with a handoff note. grove decides and may refuse. */
+    fun switch(id: String, grove: String, repo: String, folder: String, to: String, account: String = "", model: String = "", desk: Boolean = false) =
+        if (desk) msg(id, "switch", grove, "desk" to true, "to" to to, "account" to account.trim().ifEmpty { null }, "model" to model.trim().ifEmpty { null })
+        else worktree(id, "switch", grove, repo, folder, "to" to to, "account" to account.trim().ifEmpty { null }, "model" to model.trim().ifEmpty { null })
+
+    /** grove switch --from --to: every session on [from] that shows a real usage limit ([limited] false: all of them). */
+    fun switchBulk(id: String, grove: String, from: String, to: String, limited: Boolean = true, account: String = "") =
+        msg(id, "switch-bulk", grove, "from" to from, "to" to to, "limited" to if (limited) null else false, "account" to account.trim().ifEmpty { null })
+
     /** grove mode: the permission mode (`ask`, `edits`, `auto` or `full`) of the worktree's agent. */
     fun mode(id: String, grove: String, repo: String, folder: String, mode: String) = worktree(id, "mode", grove, repo, folder, "mode" to mode)
 
@@ -213,6 +222,8 @@ fun actionLabel(action: String, subject: String): String {
         "prune" -> "Pruning finished worktrees"
         "model" -> "Switching model of"
         "switch-agent" -> "Switching agent of"
+        "switch" -> "Handing over"
+        "switch-bulk" -> "Handing over sessions"
         "mode" -> "Changing mode of"
         "policy-set" -> "Updating policy of"
         "add-repo" -> "Adding"
