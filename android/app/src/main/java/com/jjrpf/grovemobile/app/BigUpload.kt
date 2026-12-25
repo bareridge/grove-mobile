@@ -131,6 +131,33 @@ class FileUploadStore(private val file: java.io.File) : UploadStore {
 /** Whether the phone's connection is one that costs money (mobile data, a metered hotspot). */
 fun interface NetworkGate { fun metered(): Boolean }
 
+/**
+ * What the default network's reports mean for uploads. Metered is passed on at once; unmetered only once it has held
+ * for [settle] ms, so a Wi-Fi that flickers doesn't start anything. [NetworkGate] still has the last word.
+ */
+class NetworkWatch(
+    private val scope: CoroutineScope,
+    private val onMetered: () -> Unit,
+    private val onUnmetered: () -> Unit,
+    private val settle: Long = 2_000,
+) {
+    private var pending: kotlinx.coroutines.Job? = null
+
+    /** The default network's capabilities as they are now. */
+    @Synchronized fun changed(metered: Boolean) {
+        if (metered) {
+            lost()
+            onMetered()
+        } else if (pending?.isActive != true) pending = scope.launch { delay(settle); onUnmetered() }
+    }
+
+    /** There is no default network. */
+    @Synchronized fun lost() {
+        pending?.cancel()
+        pending = null
+    }
+}
+
 /** An answer from `/upload/big`: the HTTP status and the JSON the bridge sent. */
 class Reply(val status: Int, val json: JSONObject) {
     val ok: Boolean get() = status in 200..299
@@ -232,7 +259,7 @@ data class UploadView(
 )
 
 /**
- * One big upload. **Every change to it goes through the seven commands below**, each taken under one lock, and at most one
+ * One big upload. **Every change to it goes through the commands below**, each taken under one lock, and at most one
  * [run] works on it at a time (the way the bridge's own upload has one place for every change): nothing else starts, stops
  * or reads the file's state, so two overlapping taps, a reconnect and a re-picked file can't make two runs share one stream.
  *
@@ -246,6 +273,9 @@ data class UploadView(
  * | Unreadable                   | runs  | -                   | -        | asks the bridge | -          | runs, checked | -          |
  * | CancelPending                | runs  | runs (asks again)   | -        | asks again     | -           | -             | asks again |
  * | Done, Cancelled              | -     | -                   | -        | -              | -           | -             | -          |
+ *
+ * The network has two more: `unmetered` starts a run from AskMobile only (never a paused or cancelled upload), and `metered`
+ * stops the chunk under way unless mobile data was allowed.
  *
  * "Checked": the file is read again and compared with the hash taken when it was picked; a different file is refused, is
  * never sent, and the upload stays "Unreadable" (pick it again) until the right one comes.
@@ -276,6 +306,8 @@ class BigUpload(
     /** The person allowed this upload on mobile data. */
     @Volatile var mobileOk = false
         private set
+    /** The network turned metered: look before sending each further piece of the chunk under way. */
+    @Volatile private var lookOut = false
     @Volatile private var stop = Stop.None
     @Volatile var phase = UploadPhase.Interrupted
         private set
@@ -362,6 +394,18 @@ class BigUpload(
         }
     }
 
+    /** The connection no longer costs money: a wait for mobile data goes on by itself. Nothing else does. */
+    fun unmetered() {
+        synchronized(lock) {
+            lookOut = false
+            if (phase != UploadPhase.AskMobile || job.cancelRequested || net.metered()) return
+            if (running) again = true else launchLocked()
+        }
+    }
+
+    /** The connection costs money now: a chunk already going out must not finish on it (see [bytesIn]). */
+    fun metered() { lookOut = true }
+
     /** The file was picked again (after a kill, or after the wrong one): it will be checked against the hash before a byte goes out. */
     fun repick(src: UploadSource) {
         synchronized(lock) {
@@ -393,7 +437,7 @@ class BigUpload(
         } finally {
             synchronized(lock) {
                 running = false
-                val go = (again && phase == UploadPhase.Paused) || (phase == UploadPhase.AskMobile && mobileOk)
+                val go = (again && (phase == UploadPhase.Paused || phase == UploadPhase.AskMobile)) || (phase == UploadPhase.AskMobile && mobileOk)
                 again = false
                 if (go) launchLocked()
             }
@@ -483,7 +527,8 @@ class BigUpload(
             } catch (h: Halt) {
                 when (h.kind) {
                     Kind.Pause -> { rate = 0; set(UploadPhase.Paused) }
-                    Kind.Mobile -> { rate = 0; set(UploadPhase.AskMobile) }
+                    // What the bridge has, not what was in the chunk that was stopped: the question says how much is left.
+                    Kind.Mobile -> { rate = 0; sent = if (job.id.isEmpty()) 0 else offset; set(UploadPhase.AskMobile) }
                     Kind.Cancel -> cancelFlow()
                     Kind.Unreadable -> lose(h.text)
                     Kind.Fail, Kind.Restart -> fail(h.text)
@@ -597,6 +642,8 @@ class BigUpload(
 
     private fun bytesIn(at: Long, inChunk: Long, n: Int) {
         streamAt += n
+        // An IOException ends the call; [retrying]'s gate then asks about mobile data.
+        if (lookOut && !mobileOk && net.metered()) throw IOException("On mobile data.")
         sent = at + inChunk
         val now = clock()
         if (sampleAt == 0L) { sampleAt = now; sampleBytes = sent }
@@ -790,6 +837,10 @@ class UploadManager(
     fun repick(key: String, source: UploadSource) { up(key)?.repick(source) }
     fun cancel(key: String) { up(key)?.cancel() }
 
+    /** The phone's connection stopped costing money, or started to: every upload hears it ([NetworkWatch]). */
+    fun unmetered() { synchronized(this) { ups.values.toList() }.forEach { it.unmetered() } }
+    fun metered() { synchronized(this) { ups.values.toList() }.forEach { it.metered() } }
+
     /** [bridge] is connected again: cancels it never confirmed are asked once more. */
     fun bridgeBack(bridge: String) { synchronized(this) { ups.values.filter { it.job.bridge == bridge } }.forEach { it.bridgeBack() } }
 
@@ -821,7 +872,7 @@ object UploadText {
         UploadPhase.Finishing -> "The bridge is putting the file together…"
         UploadPhase.Waiting -> "No connection at ${size(v.sent)} of ${size(v.total)}. Waiting to carry on…"
         UploadPhase.Paused -> "Paused at ${size(v.sent)} of ${size(v.total)}"
-        UploadPhase.AskMobile -> "On mobile data. Send ${size(v.total)} anyway?"
+        UploadPhase.AskMobile -> "On mobile data. Send ${size(maxOf(0, v.total - v.sent))} anyway?"
         UploadPhase.Cancelling -> "Cancelling… waiting for the bridge to confirm"
         UploadPhase.CancelPending -> "Not cancelled yet: the bridge can't be reached. It asks again when it is back."
         UploadPhase.Interrupted -> "Stopped when the app closed. Resume?"

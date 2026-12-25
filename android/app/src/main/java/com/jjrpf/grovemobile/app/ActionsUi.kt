@@ -47,14 +47,11 @@ fun RunBanner(client: BridgeClient) {
     val res = r.result
     val buzzLong = rememberBuzzLong()
     LaunchedEffect(r.id, res != null) { if (res != null) buzzLong() }
-    val (text, color) = when {
-        res != null -> (res.out.ifBlank { if (res.ok) "Done." else "grove refused it." }) to (if (res.ok) Ok else Bad)
-        r.lost -> "${r.label}: the connection dropped. grove may still be working: check the board." to Warn
-        else -> "${r.label}…" to Warn
-    }
+    val (heading, text) = runBanner(r)
+    val color = if (res == null) Warn else if (res.ok) Ok else Bad
     Row(Modifier.fillMaxWidth().padding(vertical = 6.dp).background(Panel, RoundedCornerShape(16.dp)).padding(start = 14.dp, top = 10.dp, bottom = 10.dp, end = 6.dp), verticalAlignment = Alignment.Top) {
         Column(Modifier.weight(1f)) {
-            Text(r.label, color = Quiet, fontSize = 12.sp)
+            heading?.let { Text(it, color = Quiet, fontSize = 12.sp) }
             Text(text, color = color, fontSize = 13.sp)
         }
         if (!r.running) LinkButton("Dismiss") { client.dismissRun(r.id) }

@@ -207,6 +207,16 @@ class ActionLog(private val keep: Int = 20) {
     val latest get() = runs.firstOrNull()
 }
 
+/** The banner's words for a run: a small heading, only over grove's answer (the other lines name the action themselves), and the text. */
+fun runBanner(r: ActionRun): Pair<String?, String> {
+    val res = r.result
+    return when {
+        res != null -> r.label to res.out.ifBlank { if (res.ok) "Done." else "grove refused it." }
+        r.lost -> null to "${r.label}: the connection dropped. grove may still be working: check the board."
+        else -> null to "${r.label}…"
+    }
+}
+
 /** What each action is called while it runs and when it is done. */
 fun actionLabel(action: String, subject: String): String {
     val verb = when (action) {

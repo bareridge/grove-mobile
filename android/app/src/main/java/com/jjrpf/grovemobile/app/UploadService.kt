@@ -9,6 +9,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.IBinder
 import android.os.ParcelFileDescriptor
@@ -106,8 +108,23 @@ object UploadHub {
                 onActive = { on -> if (on) UploadService.start(app) },
             )
             manager = m
+            watchNetwork(app, m)
             return m
         }
+    }
+
+    /**
+     * Follows the app's default network for as long as the process lives. Through a VPN that is the VPN's network,
+     * whose metered flag Android takes from the network under it (unless the VPN calls itself metered).
+     */
+    private fun watchNetwork(app: Context, m: UploadManager) {
+        val watch = NetworkWatch(scope, m::metered, m::unmetered)
+        try {
+            app.getSystemService(ConnectivityManager::class.java)?.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+                override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) = watch.changed(!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED))
+                override fun onLost(network: Network) = watch.lost()
+            })
+        } catch (e: Exception) { /* no callback: the upload still waits for the tap */ }
     }
 }
 
