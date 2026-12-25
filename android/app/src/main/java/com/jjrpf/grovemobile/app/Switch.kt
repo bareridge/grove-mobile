@@ -12,6 +12,15 @@ data class SwitchEvent(val at: Double, val event: String, val from: String, val 
 /** A Desk's or worktree's timeline. [target] is `<repo>/<folder>` or `desk`; [owner] the agent that has it now (`""` if unknown). */
 data class SwitchThread(val target: String, val owner: String, val phase: String, val events: List<SwitchEvent>)
 
+/** One machine's part of the "Agent switches" row and sheet. [name] heads its section ("" on a bridge's own page); [send] puts a grove action on that machine. */
+class SwitchesOn(
+    val bridge: String,
+    val name: String,
+    val groves: List<GroveInfo>,
+    val reads: Map<String, SwitchRead>,
+    val send: (action: String, subject: String, frame: (id: String) -> String) -> Unit,
+)
+
 /** `switch`: a grove's threads, or [error] (an older grove has no `grove timeline`). */
 data class SwitchRead(val grove: String, val threads: List<SwitchThread>, val error: String)
 

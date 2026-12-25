@@ -223,19 +223,24 @@ class BridgeClient(val bridge: Bridge, private val http: OkHttpClient, private v
                 socket = ws
                 val why = try { ended.await() } finally { ws.cancel() }
                 connFlow.value = Conn.Offline(why)
-                if (previewFlow.value is PreviewState.Asking || previewId.isNotEmpty()) { previewId = ""; previewFlow.value = PreviewState.Missing("Offline: $why") }
-                if (usageFlow.value == UsageState.Asking) usageFlow.value = UsageState.Missing("Offline: $why")
                 secretsFlow.value = emptyList() // what was waiting can no longer be answered from here
                 secretFileLimitFlow.value = 0
                 inboxWatched = false
                 inboxFlow.value = null
                 switchFlow.value = emptyMap()
                 outbox?.disconnected()
-                publish { log.connectionLost() }
+                unanswered(why)
                 delay(wait)
                 wait = (wait * 2).coerceAtMost(30_000L)
             }
         }
+    }
+
+    /** What was asked on a connection that is gone won't be answered on the next: the bridge answers only the socket that asked. */
+    private fun unanswered(why: String) {
+        if (previewFlow.value is PreviewState.Asking || previewId.isNotEmpty()) { previewId = ""; previewFlow.value = PreviewState.Missing("Offline: $why") }
+        if (usageFlow.value == UsageState.Asking) usageFlow.value = UsageState.Missing("Offline: $why")
+        publish { log.connectionLost() }
     }
 
     /** Sends one message; false when there is no open connection (the caller shows that). */
@@ -344,5 +349,7 @@ class BridgeClient(val bridge: Bridge, private val http: OkHttpClient, private v
         job = null
         socket?.cancel()
         socket = null
+        // The cancelled job never reaches its own clean-up (leaving the app lands here): without this a run stays "…" for good.
+        unanswered("the app was in the background")
     }
 }

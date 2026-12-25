@@ -107,11 +107,18 @@ private fun BulkDialog(seen: Collection<String>, onNo: () -> Unit, onYes: (from:
     )
 }
 
+/** [client]'s machine for the row and sheet: what it has read, and where its hand-overs go. */
+internal fun switchesOn(client: BridgeClient, name: String, groves: List<GroveInfo>, reads: Map<String, SwitchRead>) =
+    SwitchesOn(client.bridge.id, name, groves, reads) { action, subject, frame ->
+        val id = client.newId()
+        if (!client.act(id, action, subject, frame(id))) client.notOnline()
+    }
+
 /** The Grove page's entry: shown only where a grove answered with its timeline, so an older bridge or grove shows nothing. */
 @Composable
-fun SwitchesRow(reads: Map<String, SwitchRead>, onClick: () -> Unit) {
-    if (reads.values.none { it.error.isEmpty() }) return
-    val n = Switches.count(reads.values)
+fun SwitchesRow(reads: Collection<SwitchRead>, onClick: () -> Unit) {
+    if (reads.none { it.error.isEmpty() }) return
+    val n = Switches.count(reads)
     GroupCard {
         BoardRow(onClick = onClick, avatar = null) {
             RowName("Agent switches")
@@ -120,38 +127,38 @@ fun SwitchesRow(reads: Map<String, SwitchRead>, onClick: () -> Unit) {
     }
 }
 
-/** Every grove's timelines in one sheet, with handing the Desk, or every limited session, over to another agent. */
+/** Every grove's timelines in one sheet, a section per machine, with handing that machine's Desk, or every limited session on it, over to another agent. */
 @Composable
-fun SwitchesSheet(client: BridgeClient, groves: List<GroveInfo>, onClose: () -> Unit) {
-    val reads by client.switches.collectAsState()
-    var desk by remember { mutableStateOf<String?>(null) }
-    var bulk by remember { mutableStateOf<String?>(null) }
-    val seen = Switches.seenIn(reads.values)
-    val shown = groves.filter { it.error.isEmpty() }.ifEmpty { listOf(GroveInfo("", "", "", "", true)) }
-    desk?.let { gid ->
-        HandOverDialog("the Desk", Switches.desk(reads[gid])?.owner.orEmpty(), seen, onNo = { desk = null }) { to, account, model ->
-            val id = client.newId()
-            if (!client.act(id, "switch", "the Desk", GroveDo.switch(id, gid, "", "", to, account, model, desk = true))) client.notOnline()
+fun SwitchesSheet(machines: List<SwitchesOn>, onClose: () -> Unit) {
+    // The machine is kept with the dialog, so a hand-over goes to the one it was asked on.
+    var desk by remember { mutableStateOf<Pair<SwitchesOn, String>?>(null) }
+    var bulk by remember { mutableStateOf<Pair<SwitchesOn, String>?>(null) }
+    desk?.let { (on, gid) ->
+        HandOverDialog("the Desk", Switches.desk(on.reads[gid])?.owner.orEmpty(), Switches.seenIn(on.reads.values), onNo = { desk = null }) { to, account, model ->
+            on.send("switch", "the Desk") { id -> GroveDo.switch(id, gid, "", "", to, account, model, desk = true) }
             desk = null; onClose()
         }
     }
-    bulk?.let { gid ->
-        BulkDialog(seen, onNo = { bulk = null }) { from, to, limited, account ->
-            val id = client.newId()
-            if (!client.act(id, "switch-bulk", "", GroveDo.switchBulk(id, gid, from, to, limited, account))) client.notOnline()
+    bulk?.let { (on, gid) ->
+        BulkDialog(Switches.seenIn(on.reads.values), onNo = { bulk = null }) { from, to, limited, account ->
+            on.send("switch-bulk", "") { id -> GroveDo.switchBulk(id, gid, from, to, limited, account) }
             bulk = null; onClose()
         }
     }
     GroveSheet(onClose) {
         SheetTitle("Agent switches", "One timeline per Desk or worktree, across agents and accounts. grove never blocks a switch; it says why when it refuses.")
-        shown.forEach { gv ->
-            val read = reads[gv.id]
-            if (shown.size > 1) Text(gv.name, color = OnBg, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 14.dp))
-            read?.error?.takeIf { it.isNotEmpty() }?.let { Note(it) }
-            read?.threads?.forEach { SwitchTimeline(it, it.target) }
-            if (read != null && read.error.isEmpty()) {
-                PillButton("Hand the Desk to another agent…", { desk = gv.id }, Modifier.fillMaxWidth().padding(top = 12.dp))
-                PillButton("Hand over every limited session…", { bulk = gv.id }, Modifier.fillMaxWidth().padding(top = 8.dp))
+        machines.forEach { on ->
+            if (on.name.isNotEmpty()) Text(on.name, color = OnBg, fontSize = 17.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 18.dp))
+            val shown = on.groves.filter { it.error.isEmpty() }.ifEmpty { listOf(GroveInfo("", "", "", "", true)) }
+            shown.forEach { gv ->
+                val read = on.reads[gv.id]
+                if (shown.size > 1) Text(gv.name, color = OnBg, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 14.dp))
+                read?.error?.takeIf { it.isNotEmpty() }?.let { Note(it) }
+                read?.threads?.forEach { SwitchTimeline(it, it.target) }
+                if (read != null && read.error.isEmpty()) {
+                    PillButton("Hand the Desk to another agent…", { desk = on to gv.id }, Modifier.fillMaxWidth().padding(top = 12.dp))
+                    PillButton("Hand over every limited session…", { bulk = on to gv.id }, Modifier.fillMaxWidth().padding(top = 8.dp))
+                }
             }
         }
         PillButton("Close", onClose, Modifier.fillMaxWidth().padding(top = 12.dp))

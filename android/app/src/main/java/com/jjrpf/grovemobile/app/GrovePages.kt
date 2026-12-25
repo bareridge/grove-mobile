@@ -204,10 +204,10 @@ private fun BoardPage(client: BridgeClient, notify: NotifyController, secrets: S
         if (hasInbox && !Inbox.needsAttention(inbox)) {
             item(key = "inbox-row") { InboxCard(inbox) { openInbox?.invoke(InboxFocus(listOf(client.bridge.id))) } }
         }
-        item(key = "switches-row") { SwitchesRow(switchReads) { switching = true } }
+        item(key = "switches-row") { SwitchesRow(switchReads.values) { switching = true } }
         item(key = "notifications-row") { NotificationsRow(notify, conn is Conn.Online, onNotifications) }
     }
-    if (switching) SwitchesSheet(client, g?.groves.orEmpty(), onClose = { switching = false })
+    if (switching) SwitchesSheet(listOf(switchesOn(client, "", g?.groves.orEmpty(), switchReads)), onClose = { switching = false })
     if (pruneNeeded.value) {
         ConfirmDialog(
             "Prune finished worktrees?", "Removes each done and reviewed worktree, one at a time, as grove remove does. grove refuses any that aren't merged and clean.", "Remove them", danger = true,
@@ -215,7 +215,7 @@ private fun BoardPage(client: BridgeClient, notify: NotifyController, secrets: S
                 pruneNeeded.value = false
                 val targets = g?.groves.orEmpty().map { it.id }.ifEmpty { listOf("") }
                 var sent = true
-                targets.forEach { gid -> val id = client.newId(); sent = client.act(id, "prune", "finished worktrees", GroveDo.prune(id, gid)) && sent }
+                targets.forEach { gid -> val id = client.newId(); sent = client.act(id, "prune", "", GroveDo.prune(id, gid)) && sent }
                 if (!sent) client.notOnline()
             },
             onNo = { pruneNeeded.value = false },

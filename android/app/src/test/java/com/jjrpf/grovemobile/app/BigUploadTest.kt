@@ -4,6 +4,8 @@ package com.jjrpf.grovemobile.app
 
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
@@ -399,6 +401,90 @@ class BigUploadTest {
         u.allowMobile()
         r.idle()
         assertEquals(UploadPhase.Done, r.last.phase)
+    }
+
+    @Test fun `a wait for mobile data goes on by itself once the network is unmetered, and says how much is left`() = runTest {
+        val r = BigRig(this)
+        var gone = false
+        r.bridge.hook = { label, _ -> if (label == "put" && r.bridge.puts == 2 && !gone) { gone = true; r.metered = true }; null }
+        val u = r.upload()
+        go(r, u)
+        assertEquals(UploadPhase.AskMobile, r.last.phase)
+        val left = r.data.size - r.bridge.ups.values.single().data.size()
+        assertEquals("On mobile data. Send ${UploadText.size(left.toLong())} anyway?", UploadText.line(r.last))
+        u.unmetered() // the gate still says metered: nothing goes
+        r.idle()
+        assertEquals(UploadPhase.AskMobile, r.last.phase)
+        r.metered = false
+        u.unmetered()
+        r.idle()
+        assertEquals(UploadPhase.Done, r.last.phase)
+        assertFalse(u.mobileOk) // going on over Wi-Fi is not a yes to mobile data
+        assertArrayEquals(r.data, r.bridge.placed())
+    }
+
+    @Test fun `an unmetered network leaves a paused or cancelled upload as it was`() = runTest {
+        val r = BigRig(this)
+        lateinit var u: BigUpload
+        r.bridge.hook = { label, _ -> if (label == "put" && r.bridge.puts == 1) u.pause(); null }
+        u = r.upload()
+        go(r, u)
+        assertEquals(UploadPhase.Paused, r.last.phase)
+        val calls = r.bridge.calls.size
+        u.unmetered()
+        r.idle()
+        assertEquals(UploadPhase.Paused, r.last.phase)
+        assertEquals(calls, r.bridge.calls.size)
+
+        val m = BigRig(this, metered = true)
+        val c = m.upload()
+        go(m, c)
+        c.cancel()
+        m.idle()
+        assertEquals(UploadPhase.Cancelled, m.last.phase)
+        m.metered = false
+        c.unmetered()
+        m.idle()
+        assertEquals(UploadPhase.Cancelled, m.last.phase)
+        assertEquals(0, m.bridge.calls.count { it == "start" })
+    }
+
+    @Test fun `a network that turns metered stops the chunk under way`() = runTest {
+        val r = BigRig(this, bridge = BigBridge(chunk = 128 * 1024))
+        lateinit var u: BigUpload
+        var gone = false
+        r.bridge.hook = { label, _ -> if (label == "put" && !gone) { gone = true; r.metered = true; u.metered() }; null }
+        u = r.upload()
+        go(r, u)
+        assertEquals(UploadPhase.AskMobile, r.last.phase)
+        assertEquals(1, r.bridge.calls.count { it == "put" })
+        r.metered = false
+        u.unmetered()
+        r.idle()
+        assertEquals(UploadPhase.Done, r.last.phase)
+        assertArrayEquals(r.data, r.bridge.placed())
+    }
+
+    @Test fun `unmetered must hold for a moment, and metered is heard at once`() = runTest {
+        var metered = 0
+        var unmetered = 0
+        val watch = NetworkWatch(this, { metered++ }, { unmetered++ }, settle = 2_000)
+        watch.changed(false)
+        advanceTimeBy(1_500)
+        watch.changed(true) // the Wi-Fi flickered
+        advanceUntilIdle()
+        assertEquals(1, metered)
+        assertEquals(0, unmetered)
+        watch.changed(false)
+        advanceTimeBy(1_500)
+        watch.lost()
+        advanceUntilIdle()
+        assertEquals(0, unmetered)
+        watch.changed(false)
+        advanceTimeBy(1_500)
+        watch.changed(false) // more news of the same network doesn't start the wait over
+        advanceTimeBy(600)
+        assertEquals(1, unmetered)
     }
 
     @Test fun `going from Wi-Fi to mobile data in the middle stops at the next chunk and asks`() = runTest {
