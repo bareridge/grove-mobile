@@ -423,6 +423,27 @@ class BigUploadTest {
         assertArrayEquals(r.data, r.bridge.placed())
     }
 
+    @Test fun `after a kill, the mobile data question still says only what is left`() = runTest {
+        val r = BigRig(this, metered = true)
+        val job = began(r).copy(acked = 100_000)
+        val u = r.upload(job)
+        u.restored()
+        u.resume()
+        r.idle()
+        assertEquals(UploadPhase.AskMobile, r.last.phase)
+        assertEquals("On mobile data. Send ${UploadText.size(200_000)} anyway?", UploadText.line(r.last))
+        assertTrue(r.bridge.calls.isEmpty())
+        assertEquals(100_000L, UploadJob.fromJson(job.toJson())!!.acked)
+    }
+
+    @Test fun `a network that turns metered after the last chunk doesn't ask, the finish sends no file bytes`() = runTest {
+        val r = BigRig(this)
+        r.bridge.hook = { label, _ -> if (label == "put" && r.bridge.puts == 4) r.metered = true; null }
+        go(r, r.upload())
+        assertEquals(UploadPhase.Done, r.last.phase)
+        assertArrayEquals(r.data, r.bridge.placed())
+    }
+
     @Test fun `an unmetered network leaves a paused or cancelled upload as it was`() = runTest {
         val r = BigRig(this)
         lateinit var u: BigUpload

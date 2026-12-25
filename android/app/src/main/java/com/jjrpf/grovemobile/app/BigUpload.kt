@@ -70,9 +70,11 @@ data class UploadJob(
     val cancelRequested: Boolean = false,
     /** Where the bridge put the file, once it is done; kept until the message that uses it is sent. */
     val path: String = "",
+    /** The bytes the bridge last said it has: what is left can be said after a kill, before it is asked again. */
+    val acked: Long = 0,
 ) {
     fun toJson(): JSONObject = JSONObject().put("key", key).put("bridge", bridge).put("pane", pane).put("uri", uri).put("name", name)
-        .put("preview", preview).put("size", size).put("sha256", sha256).put("id", id).put("cancel", cancelRequested).put("path", path)
+        .put("preview", preview).put("size", size).put("sha256", sha256).put("id", id).put("cancel", cancelRequested).put("path", path).put("acked", acked)
 
     companion object {
         fun fromJson(o: JSONObject): UploadJob? {
@@ -80,7 +82,7 @@ data class UploadJob(
             val bridge = o.optString("bridge")
             if (key.isEmpty() || bridge.isEmpty()) return null
             return UploadJob(key, bridge, o.optString("pane"), o.optString("uri"), o.optString("name"), o.optString("preview"), o.optLong("size"),
-                o.optString("sha256"), o.optString("id"), o.optBoolean("cancel", false), o.optString("path"))
+                o.optString("sha256"), o.optString("id"), o.optBoolean("cancel", false), o.optString("path"), o.optLong("acked"))
         }
     }
 }
@@ -259,7 +261,7 @@ data class UploadView(
 )
 
 /**
- * One big upload. **Every change to it goes through the commands below**, each taken under one lock, and at most one
+ * One big upload. **Every change to it goes through the commands below**, each taken under one lock (`metered` only raises a flag), and at most one
  * [run] works on it at a time (the way the bridge's own upload has one place for every change): nothing else starts, stops
  * or reads the file's state, so two overlapping taps, a reconnect and a re-picked file can't make two runs share one stream.
  *
@@ -339,6 +341,7 @@ class BigUpload(
     fun restored() {
         synchronized(lock) {
             recheck = true
+            offset = job.acked.coerceIn(0, job.size)
             if (job.path.isNotEmpty()) { path = job.path; sent = job.size; set(UploadPhase.Done) } else { sent = 0; set(UploadPhase.Interrupted) }
         }
     }
@@ -456,13 +459,24 @@ class BigUpload(
     private fun set(p: UploadPhase) { phase = p; push(true) }
     private fun save() = store.save(job)
 
-    private fun gate(finishing: Boolean = false) {
+    /** The bridge has [at] bytes. Under [lock], so a cancel arriving at the same moment isn't written over. */
+    private fun ack(at: Long) {
+        offset = at
+        sent = at
+        synchronized(lock) {
+            job = job.copy(acked = at)
+            save()
+        }
+    }
+
+    /** Throws when the run has to stop. [finishing]: the finish call, which carries no file bytes and isn't paused. */
+    private fun gate(finishing: Boolean = false, free: Boolean = finishing) {
         when (stop) {
             Stop.Cancel -> throw Halt(Kind.Cancel)
             Stop.Pause -> if (!finishing) throw Halt(Kind.Pause)
             Stop.None -> {}
         }
-        if (!finishing && !mobileOk && net.metered()) throw Halt(Kind.Mobile)
+        if (!free && !mobileOk && net.metered()) throw Halt(Kind.Mobile)
     }
 
     private suspend fun waitFor(ms: Long, finishing: Boolean = false) {
@@ -604,9 +618,8 @@ class BigUpload(
     }
 
     private fun applyState(r: Reply) {
-        offset = r.long("offset", 0).coerceIn(0, job.size)
         r.long("chunk").takeIf { it > 0 }?.let { chunk = it }
-        sent = offset
+        ack(r.long("offset", 0).coerceIn(0, job.size))
     }
 
     private suspend fun begin() {
@@ -678,7 +691,7 @@ class BigUpload(
                         // An answer that doesn't fit: believe the bridge's own count, not it.
                         if (++odd > 3) throw Halt(Kind.Fail, "The bridge's answers don't add up. Try again.")
                         resync()
-                    } else { odd = 0; offset = o; sent = o }
+                    } else { odd = 0; ack(o) }
                 }
                 r.status == 409 -> {
                     // Not where the bridge is (a chunk that got through before the link dropped, or another still being written): go on from its offset.
@@ -686,8 +699,7 @@ class BigUpload(
                     if (o < 0 || o > job.size) throw Halt(Kind.Fail, r.error)
                     if (++odd > 20) throw Halt(Kind.Fail, r.error)
                     if (o == at) waitFor(500)
-                    offset = o
-                    sent = o
+                    ack(o)
                 }
                 r.status == 404 -> {
                     gate()
@@ -705,7 +717,7 @@ class BigUpload(
 
     /** `finish`: true when the file is placed; false when the bridge says bytes are missing (send on from its offset). */
     private suspend fun finish(): Boolean {
-        gate()
+        gate(free = true)
         sent = job.size
         rate = 0
         set(UploadPhase.Finishing)
@@ -787,6 +799,9 @@ class UploadManager(
     private val ups = LinkedHashMap<String, BigUpload>()
     private val flow = kotlinx.coroutines.flow.MutableStateFlow<Map<String, UploadView>>(emptyMap())
     private var active = false
+
+    /** Some upload is at work, so the foreground service should be running. */
+    val busy: Boolean get() = flow.value.values.any { it.phase.active }
 
     /** Every upload the app knows, by key. */
     val views: kotlinx.coroutines.flow.StateFlow<Map<String, UploadView>> = flow
@@ -872,7 +887,7 @@ object UploadText {
         UploadPhase.Finishing -> "The bridge is putting the file together…"
         UploadPhase.Waiting -> "No connection at ${size(v.sent)} of ${size(v.total)}. Waiting to carry on…"
         UploadPhase.Paused -> "Paused at ${size(v.sent)} of ${size(v.total)}"
-        UploadPhase.AskMobile -> "On mobile data. Send ${size(maxOf(0, v.total - v.sent))} anyway?"
+        UploadPhase.AskMobile -> if (v.total > 0 && v.sent >= v.total) "On mobile data. Every byte is there: finish it anyway?" else "On mobile data. Send ${size(maxOf(0, v.total - v.sent))} anyway?"
         UploadPhase.Cancelling -> "Cancelling… waiting for the bridge to confirm"
         UploadPhase.CancelPending -> "Not cancelled yet: the bridge can't be reached. It asks again when it is back."
         UploadPhase.Interrupted -> "Stopped when the app closed. Resume?"
