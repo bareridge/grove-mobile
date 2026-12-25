@@ -82,7 +82,10 @@ fun RowSheet(client: BridgeClient, r: Row, panes: List<Pane>, groveName: String?
     var confirm by remember { mutableStateOf<RowAction?>(null) }
     var picking by remember { mutableStateOf<RowActionKind?>(null) }
     var sharing by remember { mutableStateOf(false) }
+    var handing by remember { mutableStateOf(false) }
     val extensions by client.extensions.collectAsState()
+    val switchRead = client.switches.collectAsState().value[r.grove]
+    SwitchReads(client, listOf(r.grove), r.agentText)
     val uri = LocalUriHandler.current
     val mine = panesOf(r, panes)
     val urgent = urgentPane(mine)
@@ -119,6 +122,11 @@ fun RowSheet(client: BridgeClient, r: Row, panes: List<Pane>, groveName: String?
         }
         else -> {}
     }
+    if (handing) HandOverDialog(r.folder, urgent?.agent.orEmpty(), Switches.seenIn(listOfNotNull(switchRead)) + mine.map { it.agent }, onNo = { handing = false }) { to, account, model ->
+        val id = client.newId()
+        if (!client.act(id, "switch", subject(r), GroveDo.switch(id, r.grove, r.repo, r.folder, to, account, model))) client.notOnline()
+        handing = false; onClose()
+    }
     confirm?.let { a ->
         when (a.kind) {
             RowActionKind.Nudge -> TextPrompt("Nudge on #${r.nudge?.number}", r.nudge?.let(::nudgeDraft).orEmpty(), "Post comment", r.nudge?.let(::nudgeNotice).orEmpty(), onDone = { run(a, it) }, onClose = { confirm = null })
@@ -142,6 +150,8 @@ fun RowSheet(client: BridgeClient, r: Row, panes: List<Pane>, groveName: String?
             if (urgent != null) PillButton("Open agent", { onOpenPane(urgent) }, Modifier.weight(1f), primary = true)
             links.forEach { (label, url) -> PillButton(label, { uri.openUri(url) }, Modifier.weight(1f)) }
         }
+        // Where this grove has a timeline: what already moved this worktree between agents.
+        SwitchTimeline(Switches.threadOf(switchRead, r.repo, r.folder))
         val items = buildList {
             actions.forEach { a ->
                 // Finish, Remove and Nudge ask first (finish and remove change things, a nudge notifies people).
@@ -149,6 +159,9 @@ fun RowSheet(client: BridgeClient, r: Row, panes: List<Pane>, groveName: String?
                 val picks = a.kind == RowActionKind.SwitchAgent || a.kind == RowActionKind.Mode
                 add(Triple(a.label, a.danger) { if (picks) picking = a.kind else if (asks) confirm = a else run(a) })
             }
+            // Only where this grove's timeline was read (an older bridge or grove has no switch); grove checks the rest after the tap.
+            if (urgent != null && r.kind != "review" && r.kind != "main" && switchRead != null && switchRead.error.isEmpty())
+                add(Triple("Hand over to another agent…\nWith a note, across agents or accounts", false) { handing = true })
             if (r.epic.isNotEmpty() && epicsOn) add(Triple("Epic ${r.epic}: its plan", false, onEpic))
             // Only where the bridge runs the share extension; whether watch links are on, it says once asked.
             if (Share.EXTENSION in extensions.orEmpty() && r.kind != "review") add(Triple("Share links…", false) { sharing = true })
@@ -228,7 +241,7 @@ internal fun TextPrompt(title: String, initial: String, ok: String, note: String
 
 /** A row of choices in a sheet: one is picked. Scrolls sideways when there are many. */
 @Composable
-private fun Choices(options: List<Pair<String, String>>, current: String, onPick: (String) -> Unit) {
+internal fun Choices(options: List<Pair<String, String>>, current: String, onPick: (String) -> Unit) {
     Box(Modifier.padding(top = 4.dp).padding(horizontal = 0.dp)) { FilterRow(options, current, start = 0.dp, onPick = onPick) }
 }
 

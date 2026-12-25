@@ -148,6 +148,9 @@ private fun BoardPage(client: BridgeClient, notify: NotifyController, secrets: S
     val looseAgents = if (all) loose.filter { it.agent.isNotEmpty() } else emptyList()
     val looseTerms = if (all && query.isNotBlank()) loose.filter { it.agent.isEmpty() } else emptyList()
     val pruneNeeded = remember { mutableStateOf(false) }
+    val switchReads by client.switches.collectAsState()
+    var switching by remember { mutableStateOf(false) }
+    SwitchReads(client, g?.groves.orEmpty().map { it.id }, rows.joinToString { it.id + it.agentText })
     SearchBox(query, { query = it }, "Search worktrees…")
     FilterRow(BOARD_FILTERS, filter) { filter = it }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 110.dp)) {
@@ -201,8 +204,10 @@ private fun BoardPage(client: BridgeClient, notify: NotifyController, secrets: S
         if (hasInbox && !Inbox.needsAttention(inbox)) {
             item(key = "inbox-row") { InboxCard(inbox) { openInbox?.invoke(InboxFocus(listOf(client.bridge.id))) } }
         }
+        item(key = "switches-row") { SwitchesRow(switchReads) { switching = true } }
         item(key = "notifications-row") { NotificationsRow(notify, conn is Conn.Online, onNotifications) }
     }
+    if (switching) SwitchesSheet(client, g?.groves.orEmpty(), onClose = { switching = false })
     if (pruneNeeded.value) {
         ConfirmDialog(
             "Prune finished worktrees?", "Removes each done and reviewed worktree, one at a time, as grove remove does. grove refuses any that aren't merged and clean.", "Remove them", danger = true,

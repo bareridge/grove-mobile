@@ -109,6 +109,10 @@ class BridgeClient(val bridge: Bridge, private val http: OkHttpClient, private v
     /** The epic plans read so far, by [Epics.keyOf]. */
     val epics: StateFlow<Map<String, Msg.Epic>> = epicsFlow
 
+    private val switchFlow = MutableStateFlow<Map<String, SwitchRead>>(emptyMap())
+    /** The switch timelines read so far (`switch.get`), by the grove asked ("" for none); empty from a bridge that doesn't know them. */
+    val switches: StateFlow<Map<String, SwitchRead>> = switchFlow
+
     private val usageFlow = MutableStateFlow<UsageState?>(null)
     /** This machine's answer to the Usage page's last `usage.summary`, or null before it asked. */
     val usage: StateFlow<UsageState?> = usageFlow
@@ -173,6 +177,7 @@ class BridgeClient(val bridge: Bridge, private val http: OkHttpClient, private v
                         }
                         BigUploads.limitsOf(text)?.let { chat.bigLimits = it.limits }
                         Share.linksOf(text)?.let { shareFlow.value = it; return }
+                        Switches.parse(text)?.let { switchFlow.value = switchFlow.value + (it.grove to it); return }
                         Usage.answerOf(text, usageId)?.let { usageId = ""; usageFlow.value = it; return }
                         Preview.answerOf(text, previewId)?.let { onPreview(it); return }
                         chat.onMessage(text)
@@ -224,6 +229,7 @@ class BridgeClient(val bridge: Bridge, private val http: OkHttpClient, private v
                 secretFileLimitFlow.value = 0
                 inboxWatched = false
                 inboxFlow.value = null
+                switchFlow.value = emptyMap()
                 outbox?.disconnected()
                 publish { log.connectionLost() }
                 delay(wait)
