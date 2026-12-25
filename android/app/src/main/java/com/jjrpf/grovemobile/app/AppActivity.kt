@@ -62,6 +62,8 @@ class AppActivity : FragmentActivity() {
         AppVisible.now = true
         PromptHost.activity = this
         model.start()
+        // An upload that went on by itself while the app was away may have been refused its service then.
+        if (UploadHub.get(applicationContext).busy) UploadService.start(applicationContext)
     }
 
     override fun onStop() {
