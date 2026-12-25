@@ -11,7 +11,7 @@ The bridge's WebSocket and HTTP protocol, the contract any app is built against:
 
 It is three small pieces:
 
-- **grove-bridge** (the Grove Bridge, in [`bareridge/grove`'s bridge](https://github.com/bareridge/grove/tree/v1.2.4-edge.10/bridge), pinned at `v1.2.4-edge.10` in `package.json`): a Bun server on your machine. It talks to herdr's socket API and streams panes with `herdr terminal session observe`.
+- **grove-bridge** (the Grove Bridge, in [`bareridge/grove`'s bridge](https://github.com/bareridge/grove/tree/v1.2.4-edge.92/bridge), pinned at `v1.2.4-edge.92` in `package.json`): a Bun server on your machine. It talks to herdr's socket API and streams panes with `herdr terminal session observe`.
 - **android/**: the app, a native Android app (Kotlin, Jetpack Compose). Its download is `grove-mobile-<version>.apk` on Releases.
 - **web/**: the legacy web app (PWA). It is off unless a bridge is told to serve it (`bun run start:web`, or `GM_WEB_ROOT`), and is kept only as a fallback: the Android app's **Add a bridge** dialog can open a bridge as the web app (**Open as web app (legacy)**). It will be removed.
 
@@ -512,7 +512,7 @@ They appear only on a grove that sends a worktree's `modes` on the board, so a g
 
 ### Agent switches: the timeline, and handing over (native app)
 
-Where a grove has `grove timeline`, a worktree's sheet shows what moved it between agents and accounts (a line per event, such as `failover: claude -> agy`, with grove's own reason when it gave one, and who has it now), and **Hand over to another agent…** carries its session to another agent, optionally on an account and model, with a handoff note (`grove switch`). The Grove page's **Agent switches** row opens every timeline of every grove, including the Desk's, and hands the Desk, or every session at a usage limit, to another agent (`grove switch --from --to`). When both agents are out of usage the thread says so: switch by hand when one has quota. grove never blocks a switch, and what it refuses or warns about comes back as it printed it, in the banner you can dismiss. Failover itself is off unless the grove owner sets `failover` in `config.json`; the app only shows what happened. The row and the menu item appear only where the bridge answers `switch.get` without an error (`v1.2.4-edge.10` or newer, the pinned release), so an older bridge or grove looks exactly as before.
+Where a grove has `grove timeline`, a worktree's sheet shows what moved it between agents and accounts (a line per event, such as `failover: claude -> agy`, with grove's own reason when it gave one, and who has it now), and **Hand over to another agent…** carries its session to another agent, optionally on an account and model, with a handoff note (`grove switch`). The Grove page's **Agent switches** row opens every timeline of every grove, including the Desk's, and hands the Desk, or every session at a usage limit, to another agent (`grove switch --from --to`). When both agents are out of usage the thread says so: switch by hand when one has quota. grove never blocks a switch, and what it refuses or warns about comes back as it printed it, in the banner you can dismiss. Failover itself is off unless the grove owner sets `failover` in `config.json`; the app only shows what happened. The row and the menu item appear only where the bridge answers `switch.get` without an error (`v1.2.4-edge.92` or newer, the pinned release), so an older bridge or grove looks exactly as before.
 
 ### Review a turn's changes (web app)
 
@@ -722,12 +722,12 @@ again first so it never answers a dialog that has changed.
 ## Develop
 
 ```sh
-bun install           # installs the pinned grove-bridge (v1.2.4-edge.10) and test tools
+bun install           # installs the pinned grove-bridge (v1.2.4-edge.92) and test tools
 bun test              # web client, protocol contract and tooling tests
 bun run dev           # local mode with reload
 ```
 
-The bridge daemon lives in [`bareridge/grove`'s bridge](https://github.com/bareridge/grove/tree/v1.2.4-edge.10/bridge) (pinned at `v1.2.4-edge.10` in `package.json`), and the web app loads xterm.js 5.5.0 from jsDelivr.
+The bridge daemon lives in [`bareridge/grove`'s bridge](https://github.com/bareridge/grove/tree/v1.2.4-edge.92/bridge) (pinned at `v1.2.4-edge.92` in `package.json`), and the web app loads xterm.js 5.5.0 from jsDelivr.
 
 ```
 web/
