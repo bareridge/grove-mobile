@@ -27,6 +27,8 @@ data class Settings(
     val haptics: String = "medium",
     /** An ongoing notification while agents work (#76). Off until asked for. */
     val ongoing: Boolean = false,
+    /** Whether the first-time Taildrop Inbox send guide has been dismissed. */
+    val inboxTipSeen: Boolean = false,
 ) {
     fun hidden(bridgeId: String): Set<String> = hiddenGroves[bridgeId].orEmpty()
 
@@ -47,6 +49,7 @@ data class Settings(
         .put("kinds", JSONObject(notifyKinds as Map<*, *>))
         .put("hidden", JSONObject().also { o -> hiddenGroves.forEach { (b, g) -> o.put(b, JSONArray(g.toList())) } })
         .also { if (ongoing) it.put("ongoing", true) }
+        .also { if (inboxTipSeen) it.put("inboxTipSeen", true) }
         .toString()
 
     companion object {
@@ -85,6 +88,7 @@ data class Settings(
                     if (ids.isNullOrEmpty()) null else b to ids
                 }?.toMap().orEmpty(),
                 ongoing = o.opt("ongoing") == true,
+                inboxTipSeen = o.opt("inboxTipSeen") == true,
             )
         }
     }

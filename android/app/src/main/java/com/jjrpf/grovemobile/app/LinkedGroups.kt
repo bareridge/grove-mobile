@@ -115,6 +115,17 @@ object GroupBoard {
     fun notices(members: List<Member>, max: Int = 20): List<OnBridge<Notice>> =
         members.flatMap { m -> m.notices.map { OnBridge(m.bridge, it) } }.sortedByDescending { it.item.at }.take(max)
 
+    /**
+     * The machines in view that answered `switch.get` with a timeline, each with only its own groves' reads, keyed by
+     * bridge in [reads]. A bridge or grove that doesn't know it is left out, so it shows nothing.
+     */
+    fun switches(shown: List<Member>, reads: Map<String, Map<String, SwitchRead>>): List<Pair<Member, Map<String, SwitchRead>>> =
+        shown.mapNotNull { m ->
+            val ids = m.grove?.groves.orEmpty().map { it.id }
+            val mine = reads[m.bridge.id].orEmpty().filterKeys { it in ids }
+            if (mine.values.none { it.error.isEmpty() }) null else m to mine
+        }
+
     /** "2 of 3 online" when one is down, "" when every member is online. */
     fun health(members: List<Member>): String {
         val up = members.count { it.conn == Conn.Online }

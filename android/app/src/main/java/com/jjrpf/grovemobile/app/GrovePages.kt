@@ -27,6 +27,8 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -120,6 +122,10 @@ private fun BoardPage(client: BridgeClient, notify: NotifyController, secrets: S
     val conn by client.conn.collectAsState()
     val recent by client.notices.collectAsState()
     val saved by client.saved.collectAsState()
+    val extensions by client.extensions.collectAsState()
+    val inbox by client.inbox.collectAsState()
+    val hasInbox = Inbox.supported(extensions)
+    val openInbox = LocalOpenInbox.current
     var query by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableStateOf("all") }
     val uri = LocalUriHandler.current
@@ -142,6 +148,9 @@ private fun BoardPage(client: BridgeClient, notify: NotifyController, secrets: S
     val looseAgents = if (all) loose.filter { it.agent.isNotEmpty() } else emptyList()
     val looseTerms = if (all && query.isNotBlank()) loose.filter { it.agent.isEmpty() } else emptyList()
     val pruneNeeded = remember { mutableStateOf(false) }
+    val switchReads by client.switches.collectAsState()
+    var switching by remember { mutableStateOf(false) }
+    SwitchReads(client, g?.groves.orEmpty().map { it.id }, rows.joinToString { it.id + it.agentText })
     SearchBox(query, { query = it }, "Search worktrees…")
     FilterRow(BOARD_FILTERS, filter) { filter = it }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 110.dp)) {
@@ -150,6 +159,9 @@ private fun BoardPage(client: BridgeClient, notify: NotifyController, secrets: S
         item { SecretCards(secrets) }
         // Notifications are on here but the phone blocks them: said at the top, where it is seen.
         item { DeviceProblems(notify, onlyBlocking = true) }
+        if (hasInbox && Inbox.needsAttention(inbox)) {
+            item(key = "inbox-top") { InboxCard(inbox) { openInbox?.invoke(InboxFocus(listOf(client.bridge.id))) } }
+        }
         (conn as? Conn.Offline)?.let { item { Note(it.why, bad = true) } }
         if (conn !is Conn.Online) savedChatsSection(saved, onOpenPane)
         if (conn is Conn.Connecting && g == null) item { Note("Connecting…") }
@@ -179,9 +191,23 @@ private fun BoardPage(client: BridgeClient, notify: NotifyController, secrets: S
             item { EmptyNote(if (query.isNotBlank() || !all) "Nothing matches." else "No worktrees open. Tap New to start work.") }
         }
         if (recent.isNotEmpty()) { item { GroupHeader("Just now") }; item { RecentNotices(recent) } }
-        item(key = "agent-messages") { AgentMessagesCard(notify, conn is Conn.Online, panes, onOpenPane, uri::openUri) }
+        item(key = "agent-messages") {
+            AgentMessagesCard(
+                notify,
+                conn is Conn.Online,
+                panes,
+                onOpenPane,
+                uri::openUri,
+                onOpenInbox = if (hasInbox) ({ file -> openInbox?.invoke(InboxFocus(listOf(client.bridge.id), file)) }) else null,
+            )
+        }
+        if (hasInbox && !Inbox.needsAttention(inbox)) {
+            item(key = "inbox-row") { InboxCard(inbox) { openInbox?.invoke(InboxFocus(listOf(client.bridge.id))) } }
+        }
+        item(key = "switches-row") { SwitchesRow(switchReads.values) { switching = true } }
         item(key = "notifications-row") { NotificationsRow(notify, conn is Conn.Online, onNotifications) }
     }
+    if (switching) SwitchesSheet(listOf(switchesOn(client, "", g?.groves.orEmpty(), switchReads)), onClose = { switching = false })
     if (pruneNeeded.value) {
         ConfirmDialog(
             "Prune finished worktrees?", "Removes each done and reviewed worktree, one at a time, as grove remove does. grove refuses any that aren't merged and clean.", "Remove them", danger = true,
@@ -189,7 +215,7 @@ private fun BoardPage(client: BridgeClient, notify: NotifyController, secrets: S
                 pruneNeeded.value = false
                 val targets = g?.groves.orEmpty().map { it.id }.ifEmpty { listOf("") }
                 var sent = true
-                targets.forEach { gid -> val id = client.newId(); sent = client.act(id, "prune", "finished worktrees", GroveDo.prune(id, gid)) && sent }
+                targets.forEach { gid -> val id = client.newId(); sent = client.act(id, "prune", "", GroveDo.prune(id, gid)) && sent }
                 if (!sent) client.notOnline()
             },
             onNo = { pruneNeeded.value = false },
@@ -248,7 +274,7 @@ internal fun WorktreeRow(r: Row, panes: List<Pane>, nested: Boolean, mark: MarkS
             // The worktree's sheet in a tap you can see; the long-press opens it too.
             val buzz = rememberBuzz()
             Box(
-                Modifier.size(36.dp).clip(androidx.compose.foundation.shape.CircleShape).clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Actions for ${r.folder}") { buzz(); onSheet(r) },
+                Modifier.size(36.dp).clip(androidx.compose.foundation.shape.CircleShape).clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Actions for ${r.folder}") { buzz(); onSheet(r) }.semantics { contentDescription = "Actions for ${r.folder}" },
                 contentAlignment = Alignment.Center,
             ) { Icon(IconKind.More, Quiet, 22.dp) }
         },

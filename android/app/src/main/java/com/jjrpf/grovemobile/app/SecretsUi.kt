@@ -38,6 +38,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -112,6 +113,13 @@ private fun SecretCard(controller: SecretsController, r: PendingSecret, ui: Secr
     // A chosen file's text stands in for a typed value; not saved state either.
     var file by remember(r.id) { mutableStateOf<PickedSecretFile?>(null) }
     var fileProblem by remember(r.id) { mutableStateOf<String?>(null) }
+    // The send in flight, so Cancel can stop its sealing.
+    var sending by remember(r.id) { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    // Leaving the card, or the request lapsing, stops the send and lets the file go (the wipe waits for a send that cannot stop).
+    val fileNow = rememberUpdatedState(file)
+    val sendingNow = rememberUpdatedState(sending)
+    DisposableEffect(r.id) { onDispose { sendingNow.value?.cancel(); fileNow.value?.wipe() } }
+    LaunchedEffect(lapsed) { if (lapsed) { fileNow.value?.let { dropFile(sendingNow.value, it) }; file = null; typed = "" } }
     val vaultUi by controller.vaultUi.collectAsState()
     // Off unless ticked, for this one secret.
     var keep by rememberSaveable(r.id) { mutableStateOf(false) }
@@ -162,21 +170,35 @@ private fun SecretCard(controller: SecretsController, r: PendingSecret, ui: Secr
                 Text("Send only if this matches the one in the agent's terminal. The value is sealed on this phone to that process alone; nothing stores it.", color = Quiet, style = MaterialTheme.typography.bodySmall)
                 val chosen = file
                 if (chosen != null) {
-                    PickedFileRow(chosen) { file = null; typed = "" }
+                    PickedFileRow(chosen, enabled = !ui.busy || ui.progress?.cancellable == true) { dropFile(sending, chosen); file = null; typed = "" }
                 } else {
-                    SecureField(typed, { typed = it }, shown)
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    val onFile: (FileRead) -> Unit = { res ->
+                        when (res) {
+                            is FileRead.Ok -> { file = res.file; typed = res.file.text; fileProblem = null }
+                            is FileRead.Refused -> fileProblem = res.why
+                        }
+                    }
+                    val fieldLabel = r.label.ifEmpty { r.name }.ifEmpty { "Type or paste the value" }
+                    if (r.wantsFile) {
+                        // The asker wants a file: the picker leads, and typing is the second choice.
+                        ChooseFileButton(onFile, Modifier.fillMaxWidth(), enabled = !ui.busy, limit = ui.fileLimit, label = "Choose a file", primary = true)
+                        Text("Or type it instead", color = Quiet, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp))
+                        SecureField(typed, { typed = it }, shown, label = fieldLabel)
                         LinkButton(if (shown) "Hide" else "Show") { shown = !shown }
-                        ChooseFileButton({ res ->
-                            when (res) {
-                                is FileRead.Ok -> { file = res.file; typed = res.file.text; fileProblem = null }
-                                is FileRead.Refused -> fileProblem = res.why
-                            }
-                        }, enabled = !ui.busy)
+                    } else {
+                        SecureField(typed, { typed = it }, shown, label = fieldLabel)
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            LinkButton(if (shown) "Hide" else "Show") { shown = !shown }
+                            ChooseFileButton(onFile, enabled = !ui.busy, limit = ui.fileLimit)
+                        }
                     }
                 }
                 fileProblem?.let { Text(it, color = Bad, style = MaterialTheme.typography.bodySmall) }
-                if (vaultUi.canStore) {
+                // A file the vault can't hold (it takes none, or this one is too big for it) is sent without keeping it, and the card says so.
+                val bytesChosen = chosen?.takeIf { it.isFile }
+                val canKeep = vaultUi.canStore && (bytesChosen == null || (vaultUi.fileLimit > 0 && bytesChosen.size <= vaultUi.fileLimit))
+                if (vaultUi.canStore && !canKeep) Text("The Grove vault on this bridge can't remember this file, so it will only be sent.", color = Quiet, style = MaterialTheme.typography.bodySmall)
+                if (canKeep) {
                     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(keep, role = Role.Checkbox, onValueChange = { keep = it }), verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(keep, onCheckedChange = null)
                         Spacer(Modifier.size(10.dp))
@@ -192,9 +214,14 @@ private fun SecretCard(controller: SecretsController, r: PendingSecret, ui: Secr
                 }
                 if (!ui.registered) Text("Pair this phone first: Settings → Secrets.", color = Bad, style = MaterialTheme.typography.bodySmall)
                 Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    PillButton("Deny", { typed = ""; file = null; scope.launch { controller.deny(r) } }, Modifier.weight(1f), danger = true, enabled = !ui.busy && ui.registered)
-                    PillButton("Send", { scope.launch { if (controller.provide(r, typed, keep && vaultUi.canStore)) { typed = ""; file = null } } }, Modifier.weight(1f), primary = true, enabled = !ui.busy && ui.registered && typed.isNotEmpty())
+                    PillButton("Deny", { typed = ""; file?.let { dropFile(sending, it) }; file = null; scope.launch { controller.deny(r) } }, Modifier.weight(1f), danger = true, enabled = !ui.busy && ui.registered)
+                    PillButton("Send", {
+                        sending = scope.launch { if (controller.provide(r, typed, keep && canKeep, file)) { typed = ""; file = null } }
+                    }, Modifier.weight(1f), primary = true, enabled = !ui.busy && ui.registered && r.id !in ui.unsure && (typed.isNotEmpty() || file?.isFile == true))
                 }
+                // Handed over and not answered, also after a reconnect: no second send until the bridge says what happened.
+                if (r.id in ui.unsure) Text("This may already have arrived: check the agent's terminal. It can't be sent again from here until the bridge answers.", color = Quiet, style = MaterialTheme.typography.bodySmall)
+                ui.progress?.let { SendProgressRow(it) { sending?.cancel() } }
             } else if (r.isVault && !lapsed) {
                 // An agent wants a secret the vault holds: approving unseals it for this one read, then it seals again.
                 Text(if (r.isEnroll) "Approving gives that browser a copy of the vault's key, sealed so only it can open it, to open the vault with its passkey. Your fingerprint opens the key here." else "Approving unseals the Grove vault on ${r.machine.ifEmpty { "the bridge's machine" }} for this one read, then seals it again. The vault's key opens only with your fingerprint.", color = Quiet, style = MaterialTheme.typography.bodySmall)
@@ -333,9 +360,11 @@ internal object ScreenGuard {
  * learn from it (`IME_FLAG_NO_PERSONALIZED_LEARNING`), kept out of autofill. Paste works as in any field.
  */
 @Composable
-internal fun SecureField(value: String, onChange: (String) -> Unit, visible: Boolean, placeholder: String = "Type or paste the value") {
+internal fun SecureField(value: String, onChange: (String) -> Unit, visible: Boolean, placeholder: String = "Type or paste the value", label: String = placeholder) {
     val textColor = OnBg.toArgb()
     val hintColor = Quiet.toArgb()
+    val labelNow = rememberUpdatedState(label)
+    val onChangeNow = rememberUpdatedState(onChange)
     Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).background(Panel2, RoundedCornerShape(16.dp)).padding(horizontal = 16.dp), contentAlignment = Alignment.CenterStart) {
         AndroidView(
             modifier = Modifier.fillMaxWidth(),
@@ -347,13 +376,24 @@ internal fun SecureField(value: String, onChange: (String) -> Unit, visible: Boo
                     setTextColor(textColor)
                     setHintTextColor(hintColor)
                     hint = placeholder
+                    contentDescription = labelNow.value
                     imeOptions = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING or EditorInfo.IME_FLAG_NO_EXTRACT_UI or EditorInfo.IME_ACTION_DONE
                     importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
                     setSingleLine(true)
+                    accessibilityDelegate = object : View.AccessibilityDelegate() {
+                        override fun onInitializeAccessibilityNodeInfo(host: View, info: android.view.accessibility.AccessibilityNodeInfo) {
+                            super.onInitializeAccessibilityNodeInfo(host, info)
+                            info.isPassword = true
+                            info.contentDescription = labelNow.value
+                            if (android.os.Build.VERSION.SDK_INT >= 26) info.hintText = labelNow.value
+                            val len = (host as? EditText)?.text?.length ?: 0
+                            info.text = if (len > 0) "\u2022".repeat(len) else null
+                        }
+                    }
                     addTextChangedListener(object : TextWatcher {
                         override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
                         override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
-                        override fun afterTextChanged(s: Editable?) { onChange(s?.toString().orEmpty()) }
+                        override fun afterTextChanged(s: Editable?) { onChangeNow.value(s?.toString().orEmpty()) }
                     })
                 }
             },
@@ -361,6 +401,8 @@ internal fun SecureField(value: String, onChange: (String) -> Unit, visible: Boo
                 val variation = if (visible) InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD else InputType.TYPE_TEXT_VARIATION_PASSWORD
                 val wanted = InputType.TYPE_CLASS_TEXT or variation or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
                 if (et.inputType != wanted) { et.inputType = wanted; et.setSelection(et.text.length) }
+                if (et.hint?.toString() != placeholder) et.hint = placeholder
+                if (et.contentDescription?.toString() != label) et.contentDescription = label
                 if (et.text.toString() != value) et.setText(value)
             },
         )

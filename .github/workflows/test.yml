@@ -82,6 +82,19 @@ jobs:
       - name: Edge build
         run: GM_CHANNEL=edge gradle -p android --no-daemon assembleDebug
 
+      # The edge debug APK (it installs beside a stable app), published with its checksum so an
+      # agent can try this PR on the virtual phone: `scripts/android/emu.ts install --pr <n>`
+      # (docs/android-emulator.md). Debug-signed, so it is for testing only, kept two weeks.
+      - name: Checksum the debug APK
+        run: cd android/app/build/outputs/apk/debug && sha256sum app-debug.apk > app-debug.apk.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-debug-apk
+          path: |
+            android/app/build/outputs/apk/debug/app-debug.apk
+            android/app/build/outputs/apk/debug/app-debug.apk.sha256
+          retention-days: 14
+
   windows:
     name: Windows (tests)
     runs-on: windows-latest

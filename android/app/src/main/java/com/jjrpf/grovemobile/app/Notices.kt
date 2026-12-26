@@ -212,6 +212,7 @@ sealed class Tap {
     data class Web(val url: String) : Tap()
     data class PaneOf(val bridge: String, val pane: String) : Tap()
     data class BridgeOf(val bridge: String) : Tap()
+    data class InboxOf(val bridge: String, val file: String? = null) : Tap()
 }
 
 /** One notification to post: [key] makes its id (the same thing again replaces it), [channel], what it says and what a tap opens. */
@@ -230,6 +231,7 @@ fun planNotifications(bridge: String, notices: List<Notice>): List<Planned> {
         val s = NoticeText.shown(n, withGrove)
         // An agent message opens its sender's chat (the pane), and only without one its link; a PR opens its page.
         val tap = when {
+            Inbox.isInboxNotice(n) -> Tap.InboxOf(bridge, Inbox.noticeFile(n))
             n.kind == "agent" && s.pane != null -> Tap.PaneOf(bridge, s.pane)
             s.url?.startsWith("https://") == true -> Tap.Web(s.url)
             s.pane != null -> Tap.PaneOf(bridge, s.pane)
@@ -247,7 +249,8 @@ fun planNotifications(bridge: String, notices: List<Notice>): List<Planned> {
         chans.any { Channels.loud(it) } || latest.all { it.kind == "agent" } -> chans.maxByOrNull { Channels.rank(it) }!!
         else -> Channels.UPDATES
     }
-    return out + Planned("$bridge/summary", channel, sum, Tap.BridgeOf(bridge), summary = true, lines = latest.map { it.title })
+    val summaryTap = if (latest.all { Inbox.isInboxNotice(it) }) Tap.InboxOf(bridge, null) else Tap.BridgeOf(bridge)
+    return out + Planned("$bridge/summary", channel, sum, summaryTap, summary = true, lines = latest.map { it.title })
 }
 
 /** What one bridge gave an app woken by a push: whether it could be reached, and what it hadn't seen. */
@@ -325,7 +328,28 @@ data class PushData(val count: Int, val tag: String, val open: String?, val kind
 
 // ---- asking the bridge ------------------------------------------------------------------
 
-class BridgeError(message: String) : Exception(message)
+open class BridgeError(message: String) : Exception(message)
+
+/** A request was handed to the connection and no answer came: it timed out, or the connection dropped after that point. What it carried may still have arrived. */
+class BridgeTimeout(message: String = "The bridge didn't answer.") : BridgeError(message)
+
+/**
+ * How a secret's send ended, the one type that requests, the vault and `together` share, for files and typed values alike:
+ * [NotSent] nothing left the phone (it failed, or was cancelled, before the message was handed to the connection): retry is offered;
+ * [Unknown] it was handed over and no answer came (a timeout, or the connection dropped): it may have arrived, and is never later called sent;
+ * [Sent] the bridge said ok; [Expired] and [Elsewhere] come from the bridge or the clock. [word] is what history records.
+ */
+enum class SendEnd(val word: String) {
+    NotSent("not sent"), Unknown("may have arrived"), Sent("sent"), Expired("expired"), Elsewhere("answered elsewhere");
+
+    companion object {
+        /** How a request that left the bridge's list ended: a send of unknown fate stays unknown; otherwise the clock decides between expired and answered elsewhere. */
+        fun gone(unknown: Boolean, lapsed: Boolean): SendEnd = if (unknown) Unknown else if (lapsed) Expired else Elsewhere
+    }
+}
+
+/** What a send that was handed over and not answered raises: the fate of what it carried is [SendEnd.Unknown]. */
+class SendUnknown(message: String) : BridgeError(message)
 
 /** Numbers the requests sent on one connection and hands each answer (`ok` or `error`, by `id`) to whoever asked. */
 class Calls {
@@ -336,6 +360,10 @@ class Calls {
         val id = ids.getAndIncrement()
         return id to CompletableDeferred<Msg>().also { pending[id] = it }
     }
+
+    /** How many requests wait for an answer, and the id of the newest (for tests of what a connection does to them). */
+    internal fun waiting(): Int = pending.size
+    internal fun lastId(): Int = ids.get() - 1
 
     fun forget(id: Int) {
         pending.remove(id)
@@ -351,13 +379,14 @@ class Calls {
             is Msg.VaultRequested -> m.id
             is Msg.VaultResult -> m.id
             is Msg.SecretsPasskeys -> m.id
+            is Msg.InboxAssigned -> m.id
             else -> null
         } ?: return false
         return pending.remove(id)?.complete(m) ?: false
     }
 
     fun failAll(why: String) {
-        pending.keys.toList().forEach { id -> pending.remove(id)?.complete(Msg.Error(id, why)) }
+        pending.keys.toList().forEach { id -> pending.remove(id)?.complete(Msg.Error(id, why, lost = true)) }
     }
 }
 
@@ -367,4 +396,5 @@ interface Link {
 
     /** Like [call], for a request the bridge answers with a message of its own (the vault's), which is handed back as it is. */
     suspend fun ask(type: String, fields: JSONObject = JSONObject(), timeoutMs: Long = 15_000): Msg = call(type, fields)
+
 }

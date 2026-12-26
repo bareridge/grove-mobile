@@ -143,7 +143,7 @@ private fun VaultBody(bridgeName: String, vault: VaultController, secrets: Secre
 
 /** One remembered name: its value (masked, with Show and Copy) when the bridge can reveal it, a field to change it, and Delete. */
 @Composable
-private fun VaultDetail(name: String, vault: VaultController, ui: VaultUi, offers: VaultOffers, onGone: () -> Unit) {
+internal fun VaultDetail(name: String, vault: VaultController, ui: VaultUi, offers: VaultOffers, onGone: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     // Not rememberSaveable: a value never goes into saved state.
@@ -151,15 +151,65 @@ private fun VaultDetail(name: String, vault: VaultController, ui: VaultUi, offer
     var shown by remember(name) { mutableStateOf(false) }
     var copied by remember(name) { mutableStateOf(false) }
     var confirmDelete by remember(name) { mutableStateOf(false) }
+    // A stored file comes back as bytes held by this one owner until it is saved or dismissed; its text (when it really is text) is shown as a value is.
+    var held by remember(name) { mutableStateOf<PickedSecretFile?>(null) }
+    var heldText by remember(name) { mutableStateOf<String?>(null) }
+    var heldShown by remember(name) { mutableStateOf(false) }
+    var saveJob by remember(name) { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    var revealJob by remember(name) { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    val heldNow = androidx.compose.runtime.rememberUpdatedState(held)
+    val saveJobNow = androidx.compose.runtime.rememberUpdatedState(saveJob)
+    val revealJobNow = androidx.compose.runtime.rememberUpdatedState(revealJob)
+    val take: (Revealed?) -> Unit = { r ->
+        when (r) {
+            is Revealed.Text -> { ed = ed.revealed(r.value); copied = false }
+            is Revealed.File -> { held?.let { dropFile(saveJob, it) }; held = r.file; heldText = r.shown; heldShown = false; copied = false }
+            null -> {}
+        }
+    }
     // One fingerprint to read it, only on a bridge that can.
     LaunchedEffect(name) {
-        if (offers.view) vault.reveal(name)?.let { ed = ed.revealed(it) }
+        if (offers.view) revealJob = scope.launch { take(vault.revealItem(name)) }
     }
-    DisposableEffect(name) { onDispose { ed = VaultEdit() } }
+    // Leaving the page cancels a reveal or save in progress and lets the file go (the wipe waits for the write to stop).
+    DisposableEffect(name) { onDispose { ed = VaultEdit(); revealJobNow.value?.cancel(); saveJobNow.value?.cancel(); heldNow.value?.wipe(); heldText = null } }
+    // The system's save dialog: nothing is written until the person picks a place, and what it makes is cleaned up if the save doesn't finish.
+    val picker = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/octet-stream")) { uri: android.net.Uri? ->
+        val f = held
+        if (uri != null && f != null) {
+            saveJob = scope.launch {
+                val end = vault.saveFile(f, DocumentSink(context.contentResolver, uri))
+                if (end is SaveEnd.Saved) {
+                    dropFile(null, f)
+                    if (held === f) { held = null; heldText = null; heldShown = false; copied = false }
+                }
+            }
+        } else if (uri != null) {
+            scope.launch(kotlinx.coroutines.Dispatchers.IO) { try { DocumentSink(context.contentResolver, uri).delete() } catch (_: Exception) { } }
+        }
+    }
     Text(name, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleMedium)
     if (offers.view) {
         val v = ed.value
-        if (v != null) {
+        val f = held
+        if (f != null) {
+            Text("This is a file: ${f.name}", fontWeight = FontWeight.SemiBold)
+            Text(fileSizeWords(f.size) + if (heldText == null) " · its contents aren't shown" else "", color = Quiet, style = MaterialTheme.typography.bodySmall)
+            heldText?.let { t ->
+                Text(if (heldShown) t else VAULT_MASK, fontFamily = FontFamily.Monospace, softWrap = true)
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                    PillButton(if (heldShown) "Hide" else "Show", { heldShown = !heldShown }, Modifier.weight(1f))
+                    PillButton(if (copied) "Copied" else "Copy", { VaultClip.copy(context, "Grove vault value", t); copied = true }, Modifier.weight(1f))
+                }
+                Text("Copy marks the clipboard sensitive and clears it after $VAULT_CLIP_SECONDS seconds, once this app can see the clipboard again if you switch away.", color = Quiet, style = MaterialTheme.typography.bodySmall)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                PillButton("Save to phone", { picker.launch(safeFilename(f.name)) }, Modifier.weight(1f), primary = true, enabled = !ui.busy)
+                PillButton("Dismiss", { dropFile(saveJob, f); held = null; heldText = null; heldShown = false; copied = false }, Modifier.weight(1f), enabled = !ui.busy || ui.progress?.cancellable == true)
+            }
+            Text("You choose where it goes; nothing is written until you do. It is held in memory only until it is saved or dismissed.", color = Quiet, style = MaterialTheme.typography.bodySmall)
+            ui.progress?.let { SendProgressRow(it) { saveJob?.cancel() } }
+        } else if (v != null) {
             Text(if (shown) v else VAULT_MASK, fontFamily = FontFamily.Monospace, softWrap = true)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                 PillButton(if (shown) "Hide" else "Show", { shown = !shown }, Modifier.weight(1f))
@@ -167,16 +217,18 @@ private fun VaultDetail(name: String, vault: VaultController, ui: VaultUi, offer
             }
             Text("Copy marks the clipboard sensitive and clears it after $VAULT_CLIP_SECONDS seconds, once this app can see the clipboard again if you switch away.", color = Quiet, style = MaterialTheme.typography.bodySmall)
         } else if (ui.busy) {
-            Text("Waiting for your fingerprint…", color = Quiet)
+            val p = ui.progress
+            if (p != null) SendProgressRow(p) { revealJob?.cancel() }
+            else Text("Waiting for your fingerprint…", color = Quiet)
         } else {
-            PillButton("Show the value", { scope.launch { vault.reveal(name)?.let { ed = ed.revealed(it) } } }, Modifier.fillMaxWidth())
+            PillButton("Show the value", { revealJob = scope.launch { take(vault.revealItem(name)) } }, Modifier.fillMaxWidth())
         }
     } else {
         offers.note?.let { Text(it, color = Quiet, style = MaterialTheme.typography.bodySmall) }
     }
     Text(if (offers.view) "Change the value" else "Replace the value", color = Quiet, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 8.dp))
     SecureField(ed.draft, { ed = ed.typed(it) }, shown && offers.view, "New value")
-    PillButton("Save", { val sent = ed.draft; scope.launch { if (vault.save(name, sent)) ed = ed.saved(sent, offers.view) } }, Modifier.fillMaxWidth(), primary = true, enabled = !ui.busy && ed.canSave)
+    PillButton("Save", { val sent = ed.draft; scope.launch { if (vault.save(name, sent)) { held?.let { dropFile(saveJob, it) }; held = null; heldText = null; heldShown = false; copied = false; ed = ed.saved(sent, offers.view) } } }, Modifier.fillMaxWidth(), primary = true, enabled = !ui.busy && ed.canSave)
     PillButton("Delete", { confirmDelete = true }, Modifier.fillMaxWidth(), danger = true, enabled = !ui.busy)
     LinkButton("Back to the list") { onGone() }
     if (confirmDelete) ConfirmDialog(
@@ -187,7 +239,7 @@ private fun VaultDetail(name: String, vault: VaultController, ui: VaultUi, offer
 
 /** Adding a secret: a name (an environment variable's, as typed input requires) and a value. Adding a name already there replaces it, and says so. */
 @Composable
-private fun VaultAdd(vault: VaultController, ui: VaultUi, names: List<String>?, onDone: () -> Unit) {
+internal fun VaultAdd(vault: VaultController, ui: VaultUi, names: List<String>?, onDone: () -> Unit) {
     val scope = rememberCoroutineScope()
     var name by rememberSaveable { mutableStateOf("") }
     // Not rememberSaveable: a typed value never goes into saved state.
@@ -195,11 +247,16 @@ private fun VaultAdd(vault: VaultController, ui: VaultUi, names: List<String>?, 
     var shown by remember { mutableStateOf(false) }
     var file by remember { mutableStateOf<PickedSecretFile?>(null) }
     var fileProblem by remember { mutableStateOf<String?>(null) }
+    var saving by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     val problem = vaultNameProblem(name)
+    // Leaving the form stops the save and lets the file go (the wipe waits for a save that cannot stop).
+    val fileNow = androidx.compose.runtime.rememberUpdatedState(file)
+    val savingNow = androidx.compose.runtime.rememberUpdatedState(saving)
+    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { savingNow.value?.cancel(); fileNow.value?.wipe() } }
     SheetField("Name", name, { name = it.trim() }, "API_TOKEN")
     val chosen = file
     if (chosen != null) {
-        PickedFileRow(chosen) { file = null; value = "" }
+        PickedFileRow(chosen, enabled = !ui.busy || ui.progress?.cancellable == true) { dropFile(saving, chosen); file = null; value = "" }
     } else {
         SecureField(value, { value = it }, shown)
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -209,16 +266,17 @@ private fun VaultAdd(vault: VaultController, ui: VaultUi, names: List<String>?, 
                     is FileRead.Ok -> { file = res.file; value = res.file.text; fileProblem = null }
                     is FileRead.Refused -> fileProblem = res.why
                 }
-            }, enabled = !ui.busy)
+            }, enabled = !ui.busy, limit = ui.fileLimit)
         }
     }
     fileProblem?.let { Text(it, color = Bad, style = MaterialTheme.typography.bodySmall) }
     if (name.isNotEmpty() && problem != null) Text(problem, color = Bad, style = MaterialTheme.typography.bodySmall)
     else if (vaultReplaces(name, names)) Text("$name is already remembered: this replaces its value.", color = Quiet, style = MaterialTheme.typography.bodySmall)
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        PillButton("Cancel", { value = ""; file = null; onDone() }, Modifier.weight(1f))
-        PillButton("Save", { scope.launch { if (vault.save(name, value)) { value = ""; file = null; onDone() } } }, Modifier.weight(1f), primary = true, enabled = !ui.busy && problem == null && value.isNotEmpty())
+        PillButton("Cancel", { value = ""; file?.let { dropFile(saving, it) }; file = null; onDone() }, Modifier.weight(1f), enabled = !ui.busy)
+        PillButton("Save", { saving = scope.launch { if (vault.save(name, value, file)) { value = ""; file?.wipe(); file = null; onDone() } } }, Modifier.weight(1f), primary = true, enabled = !ui.busy && problem == null && (value.isNotEmpty() || file?.isFile == true))
     }
+    ui.progress?.let { SendProgressRow(it) { saving?.cancel() } }
 }
 
 /**

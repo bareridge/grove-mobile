@@ -9,7 +9,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Button
@@ -28,6 +30,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -68,7 +72,7 @@ fun RecentNotices(notices: List<Notice>) {
  * sender's chat, else the link; Mute silences that worktree's messages on this device (the bridge applies it).
  */
 @Composable
-fun AgentMessagesCard(controller: NotifyController, online: Boolean, panes: List<Pane>, onOpenPane: (Pane) -> Unit, openUrl: (String) -> Unit) {
+fun AgentMessagesCard(controller: NotifyController, online: Boolean, panes: List<Pane>, onOpenPane: (Pane) -> Unit, openUrl: (String) -> Unit, onOpenInbox: ((String?) -> Unit)? = null) {
     val ui by controller.ui.collectAsState()
     val scope = rememberCoroutineScope()
     LaunchedEffect(online) { if (online) controller.loadMessages() }
@@ -83,7 +87,9 @@ fun AgentMessagesCard(controller: NotifyController, online: Boolean, panes: List
             if (i > 0) RowDivider(16.dp)
             val pane = n.pane?.let { id -> panes.firstOrNull { it.id == id } }
             val link = n.url?.takeIf { it.startsWith("https://") }
-            Column(Modifier.fillMaxWidth().then(if (pane != null || link != null) Modifier.clickable { if (pane != null) onOpenPane(pane) else openUrl(link!!) } else Modifier).padding(horizontal = 16.dp, vertical = 10.dp)) {
+            val inboxClick: (() -> Unit)? = if (Inbox.isInboxNotice(n) && onOpenInbox != null) ({ onOpenInbox(Inbox.noticeFile(n)) }) else null
+            val rowClick: (() -> Unit)? = inboxClick ?: if (pane != null) ({ onOpenPane(pane) }) else if (link != null) ({ openUrl(link) }) else null
+            Column(Modifier.fillMaxWidth().then(if (rowClick != null) Modifier.clickable(onClick = rowClick) else Modifier).padding(horizontal = 16.dp, vertical = 10.dp)) {
                 Text((if (n.priority == "urgent" || n.priority == "high") "${n.priority.uppercase()} · " else "") + n.title, fontWeight = FontWeight.SemiBold)
                 if (n.body.isNotEmpty()) Text(n.body, color = Quiet, style = MaterialTheme.typography.bodySmall, maxLines = 4)
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -242,16 +248,16 @@ private fun QuietHoursRows(hours: QuietHours?, enabled: Boolean, onChange: (Quie
 private fun TimeRow(label: String, minutes: Int, enabled: Boolean, onChange: (Int) -> Unit) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.weight(1f), color = Quiet)
-        TextButton(onClick = { onChange(QuietHours.step(minutes, -1)) }, enabled = enabled, modifier = Modifier.semantics { contentDescription = "$label half an hour earlier" }) { Text("−") }
+        TextButton(onClick = { onChange(QuietHours.step(minutes, -1)) }, enabled = enabled, modifier = Modifier.semantics { contentDescription = "$label half an hour earlier" }) { Text("−", modifier = Modifier.clearAndSetSemantics {}) }
         Text(QuietHours.clock(minutes), fontWeight = FontWeight.SemiBold)
-        TextButton(onClick = { onChange(QuietHours.step(minutes, 1)) }, enabled = enabled, modifier = Modifier.semantics { contentDescription = "$label half an hour later" }) { Text("+") }
+        TextButton(onClick = { onChange(QuietHours.step(minutes, 1)) }, enabled = enabled, modifier = Modifier.semantics { contentDescription = "$label half an hour later" }) { Text("+", modifier = Modifier.clearAndSetSemantics {}) }
     }
 }
 
 @Composable
-private fun ToggleRow(label: String, checked: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+internal fun ToggleRow(label: String, checked: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = onChange), verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.weight(1f))
-        Switch(checked, onChange, enabled = enabled)
+        Switch(checked, onCheckedChange = null, enabled = enabled)
     }
 }

@@ -6,6 +6,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -25,9 +26,11 @@ import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.nativeKeyCode
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
@@ -174,6 +177,7 @@ private fun KeyGrid(armed: StickyKey?, more: Boolean, onKey: (BarKey) -> Unit) {
                             k.label, color = if (on) MaterialTheme.colorScheme.onPrimary else OnBg, maxLines = 1,
                             fontSize = if (k.label.length > 3) 13.sp else 16.sp, fontWeight = FontWeight.SemiBold,
                             fontFamily = if (k.text != null) FontFamily.Monospace else null,
+                            modifier = Modifier.clearAndSetSemantics {},
                         )
                     }
                 }
@@ -191,7 +195,10 @@ private fun ModeToggle(mode: InputMode, onMode: (InputMode) -> Unit) {
     Column(
         Modifier.height(44.dp).clip(shape).background(Panel, shape).border(1.dp, Line, shape)
             .clickable(role = Role.Switch, onClickLabel = if (next == InputMode.Direct) "Type key by key" else "Write, then send") { buzz(); onMode(next) }
-            .semantics { contentDescription = if (mode == InputMode.Direct) "Typing: direct, each key as typed" else "Typing: composed, sent on Send" }
+            .semantics {
+                contentDescription = if (mode == InputMode.Direct) "Typing: direct, each key as typed" else "Typing: composed, sent on Send"
+                stateDescription = if (mode == InputMode.Direct) "Direct" else "Composed"
+            }
             .padding(horizontal = 12.dp),
         verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -207,10 +214,10 @@ private fun EnterToggle(on: Boolean, onChange: (Boolean) -> Unit) {
     Box(
         Modifier.size(44.dp).clip(CircleShape).background(if (on) Accent.copy(alpha = 0.16f) else Color.Transparent, CircleShape)
             .border(1.dp, if (on) Accent.copy(alpha = 0.7f) else OnBg.copy(alpha = 0.14f), CircleShape)
-            .clickable(role = Role.Switch) { buzz(); onChange(!on) }
-            .semantics { selected = on; contentDescription = if (on) "Enter after sending: on" else "Enter after sending: off, the text is only typed" },
+            .toggleable(on, role = Role.Switch, onValueChange = { buzz(); onChange(it) })
+            .semantics { contentDescription = "Enter after sending"; stateDescription = if (on) "On" else "Off, the text is only typed" },
         contentAlignment = Alignment.Center,
-    ) { Text("⏎", color = if (on) Accent else Quiet, fontSize = 18.sp, fontWeight = FontWeight.Bold) }
+    ) { Text("⏎", color = if (on) Accent else Quiet, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clearAndSetSemantics {}) }
 }
 
 /**
@@ -338,7 +345,7 @@ private fun Terminal(link: PaneLink, modifier: Modifier) {
         val rows = ((constraints.maxHeight - 2 * padPx) / cell.height).toInt()
         LaunchedEffect(cols, rows) { link.resize(cols, rows) }
         val lines = remember(rev) { screenText(link.screen) }
-        Text(lines, style = TermText, softWrap = false, color = TermFg, modifier = Modifier.padding(6.dp))
+        Text(lines, style = TermText, softWrap = false, color = TermFg, modifier = Modifier.padding(6.dp).then(if (lines.text.isBlank()) Modifier.semantics { contentDescription = "Terminal" } else Modifier))
     }
 }
 

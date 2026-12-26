@@ -125,4 +125,17 @@ class LinkedGroupsTest {
         assertTrue(GroupBoard.startOrder(bridges, emptyList(), "").map { it.id } == listOf("b1", "b2", "b3"))
         assertFalse(LinkedGroup("x", "x", listOf("b1")).usable)
     }
+
+    @Test fun `agent switches show each machine in view that answers, with only its own groves' reads`() {
+        val read = SwitchRead("local", emptyList(), "")
+        fun member(b: Bridge) = Member(b, Conn.Online, board(), emptyList())
+        val members = listOf(member(desk), member(box), member(lab))
+        // the Desk answers, the box runs an older grove, the lab's bridge doesn't know switch.get
+        val reads = mapOf("b1" to mapOf("local" to read, "hidden" to SwitchRead("hidden", emptyList(), "")), "b2" to mapOf("local" to SwitchRead("local", emptyList(), "unknown command")))
+        val all = GroupBoard.switches(GroupBoard.inView(members, ""), reads)
+        assertEquals(listOf("b1" to setOf("local")), all.map { (m, r) -> m.bridge.id to r.keys })
+        assertTrue(GroupBoard.switches(GroupBoard.inView(members, "b2"), reads).isEmpty())
+        val both = GroupBoard.switches(members, reads + ("b3" to mapOf("local" to read)))
+        assertEquals(listOf("b1", "b3"), both.map { it.first.bridge.id })
+    }
 }

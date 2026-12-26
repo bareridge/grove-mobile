@@ -99,6 +99,7 @@ private fun GroupHome(group: LinkedGroup, clients: List<BridgeClient>, members: 
     var epicOpen by remember { mutableStateOf<OnBridge<EpicRef>?>(null) }
     var starting by remember { mutableStateOf(false) }
     var pruning by remember { mutableStateOf(false) }
+    var switching by remember { mutableStateOf(false) }
     val uri = LocalUriHandler.current
     val clientOf = { b: Bridge -> clients.first { it.bridge.id == b.id } }
     val groveOf = { b: Bridge, id: String -> members.firstOrNull { it.bridge.id == b.id }?.grove?.groves?.firstOrNull { it.id == id } }
@@ -125,6 +126,12 @@ private fun GroupHome(group: LinkedGroup, clients: List<BridgeClient>, members: 
     val recent = GroupBoard.notices(shown)
     // Each machine's waiting secret requests, collected so the page follows them.
     val pendingSecrets = members.associate { m -> m.bridge.id to key(m.bridge.id) { model.secrets(m.bridge).ui.collectAsState().value.pending } }
+    val inboxSupported = members.associate { m -> m.bridge.id to key(m.bridge.id) { Inbox.supported(clientOf(m.bridge).extensions.collectAsState().value) } }
+    val inboxSnapshots = members.associate { m -> m.bridge.id to key(m.bridge.id) { clientOf(m.bridge).inbox.collectAsState().value } }
+    val shownInbox = shown.filter { inboxSupported[it.bridge.id] == true }.map { it.bridge to inboxSnapshots[it.bridge.id] }
+    val openInbox = LocalOpenInbox.current
+    val switchReads = members.associate { m -> m.bridge.id to key(m.bridge.id) { clientOf(m.bridge).switches.collectAsState().value } }
+    val switches = GroupBoard.switches(shown, switchReads)
     val health = GroupBoard.health(members)
     // The bar has the pages and New; the header keeps only the cog for Settings.
     val tools: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {
@@ -139,6 +146,7 @@ private fun GroupHome(group: LinkedGroup, clients: List<BridgeClient>, members: 
             Nav.USAGE -> UsageScreen(model, UsageFocus(), onBack = { page = Nav.GROVE }, embedded = true)
             Nav.SETTINGS -> SettingsScreen(model, onBack = { page = Nav.GROVE }, embedded = true, backButton = true)
             else -> {
+            members.forEach { m -> key(m.bridge.id) { SwitchReads(clientOf(m.bridge), m.grove?.groves.orEmpty().map { it.id }, m.grove?.rows.orEmpty().joinToString { it.id + it.agentText }) } }
             LargeHeader(group.name, health.ifEmpty { "${members.size} machines" }, noteBad = health.isNotEmpty(), onNote = onBack, tools = tools)
             FilterRow(listOf("" to "All machines") + members.map { it.bridge.id to GroupBoard.machineLabel(it) }, machine, marks = machineMarks) { machine = it }
             SearchBox(query, { query = it }, "Search worktrees…")
@@ -149,6 +157,9 @@ private fun GroupHome(group: LinkedGroup, clients: List<BridgeClient>, members: 
                 // An agent asking for a secret waits on a fingerprint: first on the page, as on a bridge's own page.
                 SecretSelect.forGroup(members, shown) { b -> pendingSecrets[b.id].orEmpty() }.forEach { (b, _) ->
                     item(key = "secrets-${b.id}") { SecretCards(model.secrets(b), mark = if (members.size > 1) machineMarks[b.id] else null) }
+                }
+                if (shownInbox.isNotEmpty() && shownInbox.any { Inbox.needsAttention(it.second) }) {
+                    item(key = "group-inbox-top") { GroupInboxCard(shownInbox) { openInbox?.invoke(InboxFocus(shownInbox.map { it.first.id })) } }
                 }
                 GroupBoard.downNotes(shown).forEach { n -> item { Note(n, bad = true) } }
                 shown.forEach { m ->
@@ -195,6 +206,10 @@ private fun GroupHome(group: LinkedGroup, clients: List<BridgeClient>, members: 
                     item { EmptyNote(if (query.isNotBlank() || !all) "Nothing matches." else "No worktrees open. Tap + to start work.") }
                 }
                 if (recent.isNotEmpty()) { item { GroupHeader("Just now") }; item { RecentNotices(recent.map { it.item }) } }
+                if (shownInbox.isNotEmpty() && shownInbox.none { Inbox.needsAttention(it.second) }) {
+                    item(key = "group-inbox-row") { GroupInboxCard(shownInbox) { openInbox?.invoke(InboxFocus(shownInbox.map { it.first.id })) } }
+                }
+                item(key = "switches-row") { SwitchesRow(switches.flatMap { it.second.values }) { switching = true } }
             }
             }
           }
@@ -209,6 +224,7 @@ private fun GroupHome(group: LinkedGroup, clients: List<BridgeClient>, members: 
             handoffOn = Handoffs.offered(s.item, info), onContinue = { sheet = null; continuing = s })
     }
     continuing?.let { s -> ContinueSheet(clientOf(s.bridge), s.item, start, onClose = { continuing = null }) }
+    if (switching) SwitchesSheet(switches.map { (m, reads) -> switchesOn(clientOf(m.bridge), m.bridge.name, m.grove?.groves.orEmpty(), reads) }, onClose = { switching = false })
     if (starting) {
         // The machine picked first, then the group's others, then every other bridge.
         val order = GroupBoard.startOrder(bridges, members, machine)
@@ -224,7 +240,7 @@ private fun GroupHome(group: LinkedGroup, clients: List<BridgeClient>, members: 
                     val c = clientOf(m.bridge)
                     val targets = m.grove?.groves.orEmpty().map { it.id }.ifEmpty { listOf("") }
                     var sent = true
-                    targets.forEach { gid -> val id = c.newId(); sent = c.act(id, "prune", "finished worktrees", GroveDo.prune(id, gid)) && sent }
+                    targets.forEach { gid -> val id = c.newId(); sent = c.act(id, "prune", "", GroveDo.prune(id, gid)) && sent }
                     if (!sent) c.notOnline()
                 }
             },

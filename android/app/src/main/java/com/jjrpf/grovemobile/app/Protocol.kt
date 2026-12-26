@@ -75,29 +75,40 @@ sealed class Msg {
     data class Session(val view: SessionView, val version: String) : Msg()
     data class Grove(val state: GroveState) : Msg()
     data class Event(val event: AppEvent) : Msg()
-    data class Error(val id: Int?, val message: String) : Msg()
+    /** [lost]: not the bridge's answer but the connection's end, so a request already handed over has an unknown fate. */
+    data class Error(val id: Int?, val message: String, val lost: Boolean = false) : Msg()
     data class Ok(val id: Int?, val push: Boolean, val notify: NotifyInfo? = null, val notices: List<Notice> = emptyList()) : Msg()
     data class Notices(val notices: List<Notice>) : Msg()
     data class Epic(val epic: String, val grove: String, val plan: EpicPlan?, val error: String) : Msg()
     data class Update(val result: UpdateResult) : Msg()
     data class Version(val version: String) : Msg()
-    data class SecretsPending(val requests: List<PendingSecret>) : Msg()
+    /** [files]/[fileMax]: the bridge takes files as secrets, and the most bytes a one-off file may be (null: it didn't say, which for `files` means 64 KiB). */
+    data class SecretsPending(val requests: List<PendingSecret>, val files: Boolean = false, val fileMax: Long? = null) : Msg()
     /** `secrets.passkeys`: the passkeys registered from a desktop browser. Answers a request, by `id`. */
     data class SecretsPasskeys(val id: Int?, val passkeys: List<Passkey>) : Msg()
     /** `vault.status`: whether the vault's binary is there and whether the vault was set up here. Answers a request, by `id`. */
     /** [together]: the bridge takes a `store` that carries the waiting typed-input request, under one signature. [reveal]: it takes the `reveal` op, so a phone can read a value back to itself. */
-    data class VaultStatus(val id: Int?, val installed: Boolean, val setup: Boolean, val together: Boolean = false, val reveal: Boolean = false) : Msg()
+    data class VaultStatus(val id: Int?, val installed: Boolean, val setup: Boolean, val together: Boolean = false, val reveal: Boolean = false,
+        /** [files]: the vault remembers files; [vaultFileMax]: the most bytes of one (null: it didn't say, which for `files` means 64 KiB). */
+        val files: Boolean = false, val vaultFileMax: Long? = null) : Msg()
     /** `vault.requested`: the request a phone opened (null when the bridge's one didn't hold what is needed to answer it). */
     data class VaultRequested(val id: Int?, val request: PendingSecret?) : Msg()
     /** `vault.result`: how an unseal ended. A plain value never comes here; a `setup` brings the new key and a `reveal` the [value], each sealed to the phone's one-time key. */
-    data class VaultResult(val id: Int?, val request: String, val op: String, val ok: Boolean, val name: String, val names: List<String>, val key: String, val error: String, val provided: Boolean = false, val value: String = "", val seal: String = "") : Msg()
+    data class VaultResult(val id: Int?, val request: String, val op: String, val ok: Boolean, val name: String, val names: List<String>, val key: String, val error: String, val provided: Boolean = false, val value: String = "", val seal: String = "",
+        /** `file` (with its [filename]) when a `reveal` value is a stored file: its sealed bytes are the file, not text. */
+        val kind: String = "", val filename: String = "") : Msg()
     /** `bridge`: which extensions it runs; null from a bridge that doesn't say. */
     data class BridgeInfo(val extensions: List<String>?) : Msg()
+    data class Inbox(val id: Int?, val snapshot: InboxSnapshot) : Msg()
+    data class InboxAssigned(val id: Int?, val assigned: InboxAssignedFile) : Msg()
 }
 
 private fun JSONObject.str(k: String): String = if (isNull(k)) "" else optString(k, "")
 private fun JSONObject.int(k: String): Int = if (isNull(k)) 0 else optInt(k, 0)
 private fun JSONObject.bool(k: String): Boolean = !isNull(k) && optBoolean(k, false)
+
+/** A byte limit the bridge told: a whole number above zero, else null (then the limit for a bridge that said only `files: true` applies). */
+private fun JSONObject.told(k: String): Long? = (opt(k) as? Number)?.toLong()?.takeIf { it > 0 }
 private fun JSONObject.obj(k: String): JSONObject? = if (isNull(k)) null else optJSONObject(k)
 private inline fun <T> JSONArray?.mapObjects(f: (JSONObject) -> T): List<T> {
     if (this == null) return emptyList()
@@ -154,13 +165,15 @@ fun parseMessage(text: String): Msg? {
         "ok" -> Msg.Ok(if (m.isNull("id")) null else m.optInt("id"), m.bool("push"), parseNotifyInfo(m), m.optJSONArray("notices").mapObjects { it }.mapNotNull(::parseNotice))
         "notices" -> Msg.Notices(m.optJSONArray("notices").mapObjects { it }.mapNotNull(::parseNotice))
         "update" -> Msg.Update(describeUpdate(m.bool("updated"), m.str("reason"), m.str("version"), m.str("from"), m.str("to"), m.bool("restart"), m.str("channel")))
-        "secrets.pending" -> Msg.SecretsPending(parsePendingSecrets(m))
+        "secrets.pending" -> Msg.SecretsPending(parsePendingSecrets(m), m.bool("files"), m.told("fileMax"))
         "secrets.passkeys" -> Msg.SecretsPasskeys(callId(m), parsePasskeys(m))
-        "vault.status" -> Msg.VaultStatus(callId(m), m.bool("installed"), m.bool("setup"), m.bool("together"), m.bool("reveal"))
+        "vault.status" -> Msg.VaultStatus(callId(m), m.bool("installed"), m.bool("setup"), m.bool("together"), m.bool("reveal"), m.bool("files"), m.told("vaultFileMax"))
         "vault.requested" -> Msg.VaultRequested(callId(m), m.obj("request")?.let(::parsePendingSecret))
         "vault.result" -> Msg.VaultResult(callId(m), m.str("request"), m.str("op"), m.bool("ok"), m.str("name"),
-            m.optJSONArray("names")?.let { a -> (0 until a.length()).map { a.optString(it) }.filter { it.isNotEmpty() } } ?: emptyList(), m.str("key"), m.str("error"), m.bool("provided"), m.str("value"), m.str("seal"))
+            m.optJSONArray("names")?.let { a -> (0 until a.length()).map { a.optString(it) }.filter { it.isNotEmpty() } } ?: emptyList(), m.str("key"), m.str("error"), m.bool("provided"), m.str("value"), m.str("seal"), m.str("kind"), m.str("filename"))
         "bridge" -> Msg.BridgeInfo(m.obj("bridge")?.optJSONArray("extensions")?.let { a -> (0 until a.length()).map { a.optString(it) } })
+        "inbox" -> Inbox.parseSnapshot(m)?.let { Msg.Inbox(callId(m), it) }
+        "inbox.assigned" -> Inbox.parseAssigned(m)?.let { Msg.InboxAssigned(callId(m), it) }
         "version" -> m.str("version").takeIf { it.isNotEmpty() }?.let { Msg.Version(it) }
         else -> null
     }

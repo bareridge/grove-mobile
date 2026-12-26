@@ -29,6 +29,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -45,14 +47,11 @@ fun RunBanner(client: BridgeClient) {
     val res = r.result
     val buzzLong = rememberBuzzLong()
     LaunchedEffect(r.id, res != null) { if (res != null) buzzLong() }
-    val (text, color) = when {
-        res != null -> (res.out.ifBlank { if (res.ok) "Done." else "grove refused it." }) to (if (res.ok) Ok else Bad)
-        r.lost -> "${r.label}: the connection dropped. grove may still be working: check the board." to Warn
-        else -> "${r.label}…" to Warn
-    }
+    val (heading, text) = runBanner(r)
+    val color = if (res == null) Warn else if (res.ok) Ok else Bad
     Row(Modifier.fillMaxWidth().padding(vertical = 6.dp).background(Panel, RoundedCornerShape(16.dp)).padding(start = 14.dp, top = 10.dp, bottom = 10.dp, end = 6.dp), verticalAlignment = Alignment.Top) {
         Column(Modifier.weight(1f)) {
-            Text(r.label, color = Quiet, fontSize = 12.sp)
+            heading?.let { Text(it, color = Quiet, fontSize = 12.sp) }
             Text(text, color = color, fontSize = 13.sp)
         }
         if (!r.running) LinkButton("Dismiss") { client.dismissRun(r.id) }
@@ -80,7 +79,10 @@ fun RowSheet(client: BridgeClient, r: Row, panes: List<Pane>, groveName: String?
     var confirm by remember { mutableStateOf<RowAction?>(null) }
     var picking by remember { mutableStateOf<RowActionKind?>(null) }
     var sharing by remember { mutableStateOf(false) }
+    var handing by remember { mutableStateOf(false) }
     val extensions by client.extensions.collectAsState()
+    val switchRead = client.switches.collectAsState().value[r.grove]
+    SwitchReads(client, listOf(r.grove), r.agentText)
     val uri = LocalUriHandler.current
     val mine = panesOf(r, panes)
     val urgent = urgentPane(mine)
@@ -117,6 +119,11 @@ fun RowSheet(client: BridgeClient, r: Row, panes: List<Pane>, groveName: String?
         }
         else -> {}
     }
+    if (handing) HandOverDialog(r.folder, urgent?.agent.orEmpty(), Switches.seenIn(listOfNotNull(switchRead)) + mine.map { it.agent }, onNo = { handing = false }) { to, account, model ->
+        val id = client.newId()
+        if (!client.act(id, "switch", subject(r), GroveDo.switch(id, r.grove, r.repo, r.folder, to, account, model))) client.notOnline()
+        handing = false; onClose()
+    }
     confirm?.let { a ->
         when (a.kind) {
             RowActionKind.Nudge -> TextPrompt("Nudge on #${r.nudge?.number}", r.nudge?.let(::nudgeDraft).orEmpty(), "Post comment", r.nudge?.let(::nudgeNotice).orEmpty(), onDone = { run(a, it) }, onClose = { confirm = null })
@@ -140,6 +147,8 @@ fun RowSheet(client: BridgeClient, r: Row, panes: List<Pane>, groveName: String?
             if (urgent != null) PillButton("Open agent", { onOpenPane(urgent) }, Modifier.weight(1f), primary = true)
             links.forEach { (label, url) -> PillButton(label, { uri.openUri(url) }, Modifier.weight(1f)) }
         }
+        // Where this grove has a timeline: what already moved this worktree between agents.
+        SwitchTimeline(Switches.threadOf(switchRead, r.repo, r.folder))
         val items = buildList {
             actions.forEach { a ->
                 // Finish, Remove and Nudge ask first (finish and remove change things, a nudge notifies people).
@@ -147,6 +156,9 @@ fun RowSheet(client: BridgeClient, r: Row, panes: List<Pane>, groveName: String?
                 val picks = a.kind == RowActionKind.SwitchAgent || a.kind == RowActionKind.Mode
                 add(Triple(a.label, a.danger) { if (picks) picking = a.kind else if (asks) confirm = a else run(a) })
             }
+            // Only where this grove's timeline was read (an older bridge or grove has no switch); grove checks the rest after the tap.
+            if (urgent != null && r.kind != "review" && r.kind != "main" && switchRead != null && switchRead.error.isEmpty())
+                add(Triple("Hand over to another agent…\nWith a note, across agents or accounts", false) { handing = true })
             if (r.epic.isNotEmpty() && epicsOn) add(Triple("Epic ${r.epic}: its plan", false, onEpic))
             // Only where the bridge runs the share extension; whether watch links are on, it says once asked.
             if (Share.EXTENSION in extensions.orEmpty() && r.kind != "review") add(Triple("Share links…", false) { sharing = true })
@@ -169,7 +181,7 @@ fun RowSheet(client: BridgeClient, r: Row, panes: List<Pane>, groveName: String?
 
 /** Switch agent: pick the other agent, optionally its model, then confirm. Sent as grove switch-agent, never forced. */
 @Composable
-private fun SwitchAgentDialog(folder: String, current: String, onNo: () -> Unit, onYes: (agent: String, model: String) -> Unit) {
+internal fun SwitchAgentDialog(folder: String, current: String, onNo: () -> Unit, onYes: (agent: String, model: String) -> Unit) {
     val targets = switchTargets(current)
     var agent by remember { mutableStateOf(targets.firstOrNull()?.id.orEmpty()) }
     var model by remember { mutableStateOf("") }
@@ -179,7 +191,7 @@ private fun SwitchAgentDialog(folder: String, current: String, onNo: () -> Unit,
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Choices(targets.map { it.id to it.label }, agent) { agent = it }
-                OutlinedTextField(model, { model = it }, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("Model (optional)") })
+                OutlinedTextField(model, { model = it }, modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Model (optional)" }, singleLine = true, label = { Text("Model (optional)") })
                 Text(switchAgentBody(folder, agent, model), color = Quiet, style = MaterialTheme.typography.bodySmall)
             }
         },
@@ -208,14 +220,14 @@ private fun ModeDialog(folder: String, current: String, onNo: () -> Unit, onYes:
 }
 
 @Composable
-private fun TextPrompt(title: String, initial: String, ok: String, note: String, onDone: (String) -> Unit, onClose: () -> Unit) {
+internal fun TextPrompt(title: String, initial: String, ok: String, note: String, onDone: (String) -> Unit, onClose: () -> Unit) {
     var text by remember { mutableStateOf(initial) }
     AlertDialog(
         onDismissRequest = onClose, containerColor = Panel, shape = RoundedCornerShape(22.dp),
         title = { Text(title, color = OnBg, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(text, { text = it }, modifier = Modifier.fillMaxWidth(), minLines = 3)
+                OutlinedTextField(text, { text = it }, modifier = Modifier.fillMaxWidth().semantics { contentDescription = title }, minLines = 3)
                 Text(note, color = Quiet, style = MaterialTheme.typography.bodySmall)
             }
         },
@@ -226,7 +238,7 @@ private fun TextPrompt(title: String, initial: String, ok: String, note: String,
 
 /** A row of choices in a sheet: one is picked. Scrolls sideways when there are many. */
 @Composable
-private fun Choices(options: List<Pair<String, String>>, current: String, onPick: (String) -> Unit) {
+internal fun Choices(options: List<Pair<String, String>>, current: String, onPick: (String) -> Unit) {
     Box(Modifier.padding(top = 4.dp).padding(horizontal = 0.dp)) { FilterRow(options, current, start = 0.dp, onPick = onPick) }
 }
 

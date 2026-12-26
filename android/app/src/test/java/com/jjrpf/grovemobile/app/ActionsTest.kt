@@ -1,6 +1,10 @@
 package com.jjrpf.grovemobile.app
 
 import org.json.JSONObject
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
+import okhttp3.OkHttpClient
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -96,6 +100,34 @@ class ActionsTest {
         assertTrue(log.latest!!.lost); assertNull(log.latest!!.result); assertFalse(log.latest!!.running)
         log.answered(GroveResult("1", "new-ticket", "", true, "started")) // grove finished after all
         assertEquals("started", log.latest!!.result!!.out)
+    }
+
+    @Test fun `the banner names a running action once`() {
+        val log = ActionLog()
+        log.started("1", "prune", actionLabel("prune", ""))
+        assertEquals(null to "Pruning finished worktrees…", runBanner(log.latest!!))
+        log.connectionLost()
+        assertEquals(null to "Pruning finished worktrees: the connection dropped. grove may still be working: check the board.", runBanner(log.latest!!))
+        log.answered(GroveResult("1", "prune", "", true, "Removed 2 of 2."))
+        assertEquals("Pruning finished worktrees" to "Removed 2 of 2.", runBanner(log.latest!!))
+    }
+
+    @Test fun `leaving the app doesn't leave an action running for good`() {
+        // A bridge that takes the connection and never answers: the app is left while grove works.
+        java.net.ServerSocket(0).use { server ->
+            val scope = CoroutineScope(Dispatchers.Unconfined)
+            val client = BridgeClient(Bridge("b1", "Lab-PC", "http://127.0.0.1:${server.localPort}"), OkHttpClient(), scope)
+            client.start()
+            val id = client.newId()
+            assertTrue(client.act(id, "prune", "", GroveDo.prune(id, "")))
+            assertTrue(client.runs.value.single().running)
+            client.stop()
+            assertTrue(client.runs.value.single().lost)
+            client.start()
+            assertFalse(client.runs.value.single().running)
+            client.stop()
+            scope.cancel()
+        }
     }
 
     @Test fun `an answer nobody asked for here is still shown, and the log is bounded`() {

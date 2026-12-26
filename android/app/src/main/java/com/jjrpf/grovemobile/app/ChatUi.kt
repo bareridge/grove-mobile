@@ -65,7 +65,13 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withLink
@@ -133,7 +139,17 @@ fun ChatScreen(client: BridgeClient, pane: Pane, onTerminal: () -> Unit, draft: 
     } catch (_: Exception) { null }
     fun stamp() = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US).format(java.util.Date())
     fun attachUri(u: Uri, name: String) {
-        chat.attach(name, preview = if (AttachNames.isImage(name)) u.toString() else "") { context.contentResolver.openInputStream(u)?.use { it.readBytes() } }
+        // A big file is read again after a kill when the picker allows keeping the permission; if not, the app asks for the file once more.
+        if (AndroidSource.sizeOf(context, u) > BigUploads.SMALL_MAX) {
+            try { context.contentResolver.takePersistableUriPermission(u, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) {}
+        }
+        chat.attachPicked(name, if (AttachNames.isImage(name)) u.toString() else "", u.toString(), AndroidSource(context, u))
+    }
+    // After a kill, an upload's file may have to be picked again; it must be the same one.
+    var repicking by remember { mutableStateOf(-1) }
+    val repick = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { u: Uri? ->
+        val id = repicking; repicking = -1
+        if (u != null && id >= 0) chat.repickAttachment(id, AndroidSource(context, u))
     }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris: List<Uri> ->
         for (u in uris) attachUri(u, nameOf(u) ?: "file")
@@ -198,7 +214,7 @@ fun ChatScreen(client: BridgeClient, pane: Pane, onTerminal: () -> Unit, draft: 
                 }
             }
             st.prompt?.let { p -> item(key = "prompt") { PromptCard(p, onChoose = chat::choose, onKeys = chat::keys) } }
-            if (working) item(key = "working") { Row(verticalAlignment = Alignment.CenterVertically) { CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = Accent); Spacer(Modifier.width(8.dp)); Text("Working…", color = Quiet) } }
+            if (working) item(key = "working") { Row(Modifier.semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically) { CircularProgressIndicator(Modifier.size(16.dp).clearAndSetSemantics {}, strokeWidth = 2.dp, color = Accent); Spacer(Modifier.width(8.dp)); Text("Working…", color = Quiet) } }
         }
         Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().onSizeChanged { dockHeight = with(density) { it.height.toDp() } }) {
         Box(Modifier.matchParentSize().backdropBlur(backdrop, androidx.compose.ui.graphics.RectangleShape, Panel2.copy(alpha = Palette.PROMPT_BAR_TINT), opaque = true))
@@ -207,8 +223,15 @@ fun ChatScreen(client: BridgeClient, pane: Pane, onTerminal: () -> Unit, draft: 
             // A request waiting behind the closed sheet: one tap brings it back.
             if (mySecrets.isNotEmpty() && !secretsOpen) PillButton("Secret request", { secretsOpen = true }, Modifier.fillMaxWidth(), primary = true)
             if (attachments.isNotEmpty()) {
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for (a in attachments) AttachmentChip(a) { chat.removeAttachment(a.id) }
+                if (attachments.any { it.upload == null }) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (a in attachments) if (a.upload == null) AttachmentChip(a) { chat.removeAttachment(a.id) }
+                }
+                for (a in attachments) a.upload?.let { v ->
+                    UploadCard(
+                        a, v,
+                        onPause = { chat.pauseAttachment(a.id) }, onResume = { chat.resumeAttachment(a.id) }, onMobile = { chat.allowMobile(a.id) },
+                        onPick = { repicking = a.id; repick.launch("*/*") }, onCancel = { chat.removeAttachment(a.id) },
+                    )
                 }
             }
             st.meta?.let { m -> if (m.model.isNotEmpty() || m.context > 0) ChatStrip(modelName(m.model), contextPercent(m), onModel = { sheet = "model" }, onUsage = { sheet = "usage" }, modelBusy = working) }
@@ -291,7 +314,7 @@ internal fun metaLine(m: ChatMeta): String = listOfNotNull(m.model.ifEmpty { nul
 internal fun tokens(n: Long): String = if (n >= 1_000_000) String.format(java.util.Locale.US, "%.1fM", n / 1e6) else if (n >= 1000) "${(n + 50) / 1000}.${((n + 50) % 1000) / 100}k".replace(Regex("\\.0k"), "k") else n.toString()
 
 @Composable
-private fun AttachmentChip(a: Attachment, onRemove: () -> Unit) {
+internal fun AttachmentChip(a: Attachment, onRemove: () -> Unit) {
     val context = LocalContext.current
     // A small decoded copy for the thumbnail, never the full picture.
     val thumb by androidx.compose.runtime.produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, a.preview) {
@@ -300,9 +323,48 @@ private fun AttachmentChip(a: Attachment, onRemove: () -> Unit) {
     val failed = a.state == Attachment.State.Failed
     Row(Modifier.height(if (thumb != null) 56.dp else 36.dp).border(1.dp, OnBg.copy(alpha = 0.14f), RoundedCornerShape(18.dp)).padding(start = if (thumb != null) 4.dp else 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         thumb?.let { Image(it, "Preview of ${a.name}", Modifier.size(48.dp).clip(RoundedCornerShape(14.dp)), contentScale = androidx.compose.ui.layout.ContentScale.Crop); Spacer(Modifier.width(8.dp)) }
-        if (a.state == Attachment.State.Uploading) { CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 2.dp, color = Accent); Spacer(Modifier.width(6.dp)) }
+        if (a.state == Attachment.State.Uploading) {
+            CircularProgressIndicator(Modifier.size(12.dp).semantics { contentDescription = "Uploading ${a.name}"; stateDescription = "In progress" }, strokeWidth = 2.dp, color = Accent)
+            Spacer(Modifier.width(6.dp))
+        }
         Text(if (failed) "${a.name}: ${a.error}" else a.name, color = if (failed) Bad else MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.bodySmall, maxLines = 1, modifier = Modifier.widthIn(max = 180.dp))
-        Box(Modifier.size(28.dp).clip(androidx.compose.foundation.shape.CircleShape).clickable(onClick = onRemove), contentAlignment = Alignment.Center) { Text("✕", color = Quiet) }
+        Box(
+            Modifier.size(28.dp).clip(androidx.compose.foundation.shape.CircleShape)
+                .clickable(role = Role.Button, onClickLabel = "Remove ${a.name}", onClick = onRemove)
+                .semantics { contentDescription = "Remove ${a.name}" },
+            contentAlignment = Alignment.Center,
+        ) { Text("✕", color = Quiet, modifier = Modifier.clearAndSetSemantics {}) }
+    }
+}
+
+/** A big upload: how far it is, how fast, and what can be done with it. A cancel shows as one only once the bridge has said so. */
+@Composable
+internal fun UploadCard(a: Attachment, v: UploadView, onPause: () -> Unit, onResume: () -> Unit, onMobile: () -> Unit, onPick: () -> Unit, onCancel: () -> Unit) {
+    val bad = v.phase == UploadPhase.Failed || v.phase == UploadPhase.CancelPending
+    val status = UploadText.line(v).substringBefore('\n')
+    val pct = UploadText.percent(v)
+    val progressState = if (status.contains("%")) status else "$pct%, $status"
+    Column(Modifier.fillMaxWidth().border(1.dp, OnBg.copy(alpha = 0.14f), RoundedCornerShape(18.dp)).padding(horizontal = 12.dp, vertical = 8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(v.name, color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.bodyMedium, maxLines = 1, modifier = Modifier.weight(1f))
+            if (v.phase != UploadPhase.Cancelling) TextButton(onCancel, Modifier.heightIn(min = 48.dp)) { Text(if (v.phase == UploadPhase.Done) "Remove" else "Cancel", color = Quiet) }
+        }
+        if (v.phase == UploadPhase.Sending || v.phase == UploadPhase.Hashing || v.phase == UploadPhase.Paused || v.phase == UploadPhase.Unreadable || v.phase == UploadPhase.Waiting || v.phase == UploadPhase.AskMobile || v.phase == UploadPhase.Interrupted)
+            LinearProgressIndicator(progress = { pct / 100f }, Modifier.fillMaxWidth().semantics { contentDescription = "Upload ${v.name}"; stateDescription = progressState }, color = Accent)
+        else if (v.phase == UploadPhase.Starting || v.phase == UploadPhase.Finishing || v.phase == UploadPhase.Cancelling)
+            LinearProgressIndicator(Modifier.fillMaxWidth().semantics { contentDescription = "Upload ${v.name}"; stateDescription = status }, color = Accent)
+        Text(UploadText.line(v), color = if (bad) Bad else Quiet, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            when (v.phase) {
+                UploadPhase.Hashing, UploadPhase.Starting, UploadPhase.Sending, UploadPhase.Waiting -> TextButton(onPause, Modifier.heightIn(min = 48.dp)) { Text("Pause", color = Accent) }
+                UploadPhase.Unreadable -> TextButton(onPick, Modifier.heightIn(min = 48.dp)) { Text("Pick the file again", color = Accent) }
+                UploadPhase.AskMobile -> TextButton(onMobile, Modifier.heightIn(min = 48.dp)) { Text("Send on mobile data", color = Accent) }
+                UploadPhase.Paused, UploadPhase.Interrupted, UploadPhase.Failed, UploadPhase.CancelPending ->
+                    if (v.needsFile && v.phase != UploadPhase.CancelPending) TextButton(onPick, Modifier.heightIn(min = 48.dp)) { Text("Pick the file again", color = Accent) }
+                    else TextButton(onResume, Modifier.heightIn(min = 48.dp)) { Text(if (v.phase == UploadPhase.Failed || v.phase == UploadPhase.CancelPending) "Try again" else "Resume", color = Accent) }
+                else -> {}
+            }
+        }
     }
 }
 
@@ -343,7 +405,7 @@ private fun UserBubble(text: String, queued: Boolean = false) {
 private fun Folded(title: String, content: @Composable () -> Unit) {
     var open by rememberSaveable { mutableStateOf(false) }
     Column {
-        Text((if (open) "▾ " else "▸ ") + title, color = Quiet, style = MaterialTheme.typography.labelLarge, modifier = Modifier.clickable { open = !open }.padding(vertical = 2.dp))
+        Text((if (open) "▾ " else "▸ ") + title, color = Quiet, style = MaterialTheme.typography.labelLarge, modifier = Modifier.clickable(role = Role.Button) { open = !open }.semantics { stateDescription = if (open) "Expanded" else "Collapsed" }.padding(vertical = 2.dp))
         if (open) content()
     }
 }
@@ -353,7 +415,7 @@ private fun ToolRow(it: ChatItem, running: Boolean) {
     var open by rememberSaveable(it.id) { mutableStateOf(false) }
     val hasMore = it.detail.isNotEmpty() || it.resultText.isNotEmpty()
     val (mark, color) = when (it.resultOk) { true -> "✓" to Accent; false -> "✕" to Bad; null -> (if (running) "…" else "·") to Quiet }
-    Column(Modifier.fillMaxWidth().background(Surface, RoundedCornerShape(8.dp)).clickable(enabled = hasMore) { open = !open }.padding(10.dp)) {
+    Column(Modifier.fillMaxWidth().background(Surface, RoundedCornerShape(8.dp)).clickable(enabled = hasMore) { open = !open }.then(if (hasMore) Modifier.semantics { stateDescription = if (open) "Expanded" else "Collapsed" } else Modifier).padding(10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(it.tool.ifEmpty { "tool" }, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.width(8.dp))
@@ -381,7 +443,7 @@ private fun CardView(c: ChatCard) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             if (c.title.isNotEmpty()) Text(c.title, fontWeight = FontWeight.SemiBold)
             if (c.sub.isNotEmpty()) Text(c.sub, color = Quiet, style = MaterialTheme.typography.bodySmall)
-            c.pct?.let { LinearProgressIndicator(progress = { it / 100f }, Modifier.fillMaxWidth(), color = if (it >= 90) Bad else if (it >= 70) Warn else Accent) }
+            c.pct?.let { LinearProgressIndicator(progress = { it / 100f }, Modifier.fillMaxWidth().semantics { contentDescription = c.title.ifEmpty { "Progress" }; stateDescription = "$it%" }, color = if (it >= 90) Bad else if (it >= 70) Warn else Accent) }
             for ((k, v) in c.rows) Row { Text(k, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall); Text(v, color = Quiet, style = MaterialTheme.typography.bodySmall) }
             if (c.text.isNotEmpty()) CodeText(c.text)
         }
@@ -390,7 +452,7 @@ private fun CardView(c: ChatCard) {
 
 /** A permission ask or question on the agent's screen: its choices as buttons, or arrow keys when they couldn't be read. */
 @Composable
-private fun PromptCard(p: ScreenPrompt, onChoose: (PromptOption) -> Unit, onKeys: (List<String>) -> Unit) {
+internal fun PromptCard(p: ScreenPrompt, onChoose: (PromptOption) -> Unit, onKeys: (List<String>) -> Unit) {
     Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Surface)) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (p.context.isNotEmpty()) SelectionContainer { Text(p.context, fontFamily = FontFamily.Monospace, fontSize = 12.sp) }
@@ -398,7 +460,11 @@ private fun PromptCard(p: ScreenPrompt, onChoose: (PromptOption) -> Unit, onKeys
                 for (o in p.options) OutlinedButton(onClick = { onChoose(o) }, Modifier.fillMaxWidth()) { Text(o.label, fontWeight = if (o.index == p.selected) FontWeight.Bold else FontWeight.Normal) }
             } else {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    for ((label, key) in listOf("↑" to "up", "↓" to "down", "Enter" to "enter")) OutlinedButton(onClick = { onKeys(listOf(key)) }) { Text(label) }
+                    for ((label, key, desc) in listOf(Triple("↑", "up", "Up"), Triple("↓", "down", "Down"), Triple("Enter", "enter", "Enter"))) {
+                        OutlinedButton(onClick = { onKeys(listOf(key)) }, modifier = if (label != desc) Modifier.semantics { contentDescription = desc } else Modifier) {
+                            Text(label, modifier = if (label != desc) Modifier.clearAndSetSemantics {} else Modifier)
+                        }
+                    }
                 }
             }
             Text("To answer in your own words, write below. Photos and files go along.", color = Quiet, style = MaterialTheme.typography.bodySmall)
@@ -450,7 +516,7 @@ internal fun UsageSheet(meta: ChatMeta?, onCompact: () -> Unit, onOpenUsage: () 
         val window = meta?.let { maxOf(1_000_000L, it.context) } ?: 1_000_000L
         SheetTitle("Usage", if (meta != null && meta.context > 0) "Context: ${tokens(meta.context)} of ${tokens(window)} tokens ($pct%)" else "No usage yet in this conversation.")
         val color = if (pct >= 90) Bad else if (pct >= 70) Warn else Accent
-        Box(Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)).background(Panel2)) { Box(Modifier.fillMaxWidth(pct / 100f).fillMaxHeight().background(color)) }
+        Box(Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)).background(Panel2).semantics { contentDescription = "Context usage"; stateDescription = "$pct%"; progressBarRangeInfo = ProgressBarRangeInfo(pct / 100f, 0f..1f) }) { Box(Modifier.fillMaxWidth(pct / 100f).fillMaxHeight().background(color)) }
         if (meta != null) {
             SheetKv("Model", modelName(meta.model))
             meta.totals?.let { t ->
