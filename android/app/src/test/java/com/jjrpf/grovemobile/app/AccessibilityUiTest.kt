@@ -268,7 +268,7 @@ class AccessibilityUiTest {
                         FilterSet("Worktrees", BOARD_FILTERS, "all") {},
                     ))
                     GroupCard {
-                        WorktreeRow(sampleRow(), listOf(samplePane()), nested = false, mark = null, markName = null, epic = {}, onOpenPane = {}, onSheet = {})
+                        WorktreeRow(sampleRow().copy(epic = "GH-10"), listOf(samplePane()), nested = false, mark = null, markName = null, epic = {}, onOpenPane = {}, onSheet = {})
                         RowDivider()
                         PaneCard(listOf(samplePane()), "b1", onOpen = {})
                     }
