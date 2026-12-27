@@ -95,7 +95,7 @@ fun GroveHome(client: BridgeClient, notify: NotifyController, secrets: SecretsCo
                         LargeHeader("Repos", note, noteBad = conn is Conn.Offline, onNote = { reposOpen = false }) { ToolButton("Back", { reposOpen = false }) { Icon(IconKind.Back, OnBg) } }
                         ReposPage(client, g?.groves.orEmpty())
                     } else SettingsScreen(model, embedded = true, onRepos = { reposOpen = true }, notify = notify, online = conn is Conn.Online, groves = g?.groves.orEmpty(), startOn = settingsStart, onBack = { page = Nav.GROVE }, backButton = true)
-                else -> BoardPage(client, header, model, notify, secrets, g, panes, onOpenPane, onSheet = { sheet = it }, onEpic = { epicOpen = it }, onNotifications = { settingsStart = NOTIFICATIONS; page = Nav.SETTINGS })
+                else -> BoardPage(client, header, notify, secrets, g, panes, onOpenPane, onSheet = { sheet = it }, onEpic = { epicOpen = it }, onNotifications = { settingsStart = NOTIFICATIONS; page = Nav.SETTINGS })
             }
         }
         FloatingTabBar(tabs, page, { if (it == Nav.NEW) starting = true else { settingsStart = ""; page = it } }, Modifier.align(Alignment.BottomCenter), backdrop)
@@ -115,7 +115,7 @@ internal fun groveColorOf(i: Int, info: GroveInfo): Color {
 }
 
 @Composable
-private fun BoardPage(client: BridgeClient, header: HeaderInfo, model: AppModel, notify: NotifyController, secrets: SecretsController, g: GroveState?, panes: List<Pane>, onOpenPane: (Pane) -> Unit, onSheet: (Row) -> Unit, onEpic: (EpicRef) -> Unit, onNotifications: () -> Unit) {
+private fun BoardPage(client: BridgeClient, header: HeaderInfo, notify: NotifyController, secrets: SecretsController, g: GroveState?, panes: List<Pane>, onOpenPane: (Pane) -> Unit, onSheet: (Row) -> Unit, onEpic: (EpicRef) -> Unit, onNotifications: () -> Unit) {
     val conn by client.conn.collectAsState()
     val recent by client.notices.collectAsState()
     val saved by client.saved.collectAsState()
@@ -148,8 +148,7 @@ private fun BoardPage(client: BridgeClient, header: HeaderInfo, model: AppModel,
     val switchReads by client.switches.collectAsState()
     var switching by remember { mutableStateOf(false) }
     SwitchReads(client, g?.groves.orEmpty().map { it.id }, rows.joinToString { it.id + it.agentText })
-    val settings by model.settings.collectAsState()
-    ListHeader(header, query, { query = it }, "Search worktrees…", listOf(FilterSet("Worktrees", BOARD_FILTERS, filter) { filter = it }))
+    ListHeader(header, query, { query = it }, "Search worktrees…", listOf(FilterSet(BOARD_FILTERS, filter) { filter = it }))
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 110.dp)) {
         item { RunBanner(client) }
         // An agent asking for a secret waits on a fingerprint: first on the page.
@@ -203,7 +202,6 @@ private fun BoardPage(client: BridgeClient, header: HeaderInfo, model: AppModel,
         }
         item(key = "switches-row") { SwitchesRow(switchReads.values) { switching = true } }
         item(key = "notifications-row") { NotificationsRow(notify, conn is Conn.Online, onNotifications) }
-        item(key = "looks") { LookPicker(settings, update = model::updateSettings) }
     }
     if (switching) SwitchesSheet(listOf(switchesOn(client, "", g?.groves.orEmpty(), switchReads)), onClose = { switching = false })
     if (pruneNeeded.value) {
@@ -231,7 +229,7 @@ internal fun androidx.compose.foundation.lazy.LazyListScope.reviewItems(reviews:
                 BoardRow(onClick = { if (r.url.isNotEmpty()) open(r.url) }, avatar = null, end = { SmallChip(if (r.draft) "draft" else "Review", accent = !r.draft) }) {
                     val name = "${r.repo} #${r.number}"
                     val sub = r.title + if (r.author.isNotEmpty()) " · ${r.author}" else ""
-                    if (LocalListLook.current.rows.classic) { RowName(name); RowSub(sub) } else RowWords(name, sub)
+                    RowWords(name, sub)
                 }
             }
         }
@@ -241,17 +239,16 @@ internal fun androidx.compose.foundation.lazy.LazyListScope.reviewItems(reviews:
 @Composable
 internal fun PaneCard(panes: List<Pane>, bridgeId: String, mark: MarkStyle? = null, markName: String? = null, onOpen: (Pane) -> Unit) = GroupCard {
     val naming = LocalAgents.current
-    val look = LocalListLook.current.rows
     var editing by remember { mutableStateOf<Pane?>(null) }
     panes.forEachIndexed { i, p ->
         if (i > 0) RowDivider()
         // An agent is called by its session's title, its workspace or its folder, or the name given it here; long-press names or pins it.
         val label = if (p.agent.isEmpty()) p.name else naming.book.label(bridgeId, p)
-        BoardRow(onClick = { onOpen(p) }, onLong = if (p.agent.isNotEmpty()) ({ editing = p }) else null, avatar = { if (mark != null) MachineSquare(mark, markName, look.avatar) else Avatar(p.name.ifEmpty { "?" }, look.avatar, term = p.agent.isEmpty()) }, end = {
-            if (p.status == "blocked" && p.agent.isNotEmpty()) { if (look.classic) NeedsChip() else NeedsDot() } else if (p.status == "working") WorkingSpinner()
+        BoardRow(onClick = { onOpen(p) }, onLong = if (p.agent.isNotEmpty()) ({ editing = p }) else null, avatar = { if (mark != null) MachineSquare(mark, markName, ROW_SQUARE) else Avatar(p.name.ifEmpty { "?" }, term = p.agent.isEmpty()) }, end = {
+            if (p.status == "blocked" && p.agent.isNotEmpty()) NeedsDot() else if (p.status == "working") WorkingSpinner()
         }) {
             val sub = if (p.agent.isEmpty()) p.workspace else agentSubline(p, label)
-            if (look.classic) { RowName(label); RowSub(sub) } else RowWords(label, sub)
+            RowWords(label, sub)
         }
     }
     editing?.let { AgentDialog(bridgeId, it) { editing = null } }
@@ -261,39 +258,24 @@ internal fun PaneCard(panes: List<Pane>, bridgeId: String, mark: MarkStyle? = nu
 internal fun WorktreeRow(r: Row, panes: List<Pane>, nested: Boolean, mark: MarkStyle?, markName: String?, epic: (() -> Unit)?, onOpenPane: (Pane) -> Unit, onSheet: (Row) -> Unit) {
     val mine = panesOf(r, panes)
     val chip = prChip(r.pr)
-    val look = LocalListLook.current.rows
-    val square = if (nested) look.nestedAvatar else look.avatar
+    val square = if (nested) 30.dp else ROW_SQUARE
     BoardRow(
         onClick = { urgentPane(mine)?.let(onOpenPane) ?: onSheet(r) }, onLong = { onSheet(r) }, nested = nested,
         // Where more than one machine (or grove) shares the page, the square says which; else the repo's letter.
         avatar = { if (mark != null) MachineSquare(mark, markName, square) else Avatar(r.repo.ifEmpty { "?" }, size = square) },
         end = {
             val blocked = r.agentTop == "blocked" || r.needsYou
-            if (!look.classic) {
-                if (chip != null) SmallChip(chip.text, chip.tone)
-                if (blocked) NeedsDot() else if (r.agentTop == "working") WorkingSpinner()
-            } else if (chip != null || blocked || r.agentTop == "working") Column(horizontalAlignment = Alignment.End, verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(5.dp)) {
-                if (chip != null) SmallChip(chip.text, chip.tone)
-                if (blocked) NeedsChip() else if (r.agentTop == "working") WorkingSpinner()
-            }
-            // The worktree's sheet in a tap you can see; the long-press opens it too (and alone, on a one-line row).
+            if (chip != null) SmallChip(chip.text, chip.tone)
+            if (blocked) NeedsDot() else if (r.agentTop == "working") WorkingSpinner()
+            // The worktree's sheet in a tap you can see; the long-press opens it too.
             val buzz = rememberBuzz()
-            if (look != RowLook.Line) Box(
+            Box(
                 Modifier.size(36.dp).clip(androidx.compose.foundation.shape.CircleShape).clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Actions for ${r.folder}") { buzz(); onSheet(r) }.semantics { contentDescription = "Actions for ${r.folder}" },
                 contentAlignment = Alignment.Center,
             ) { Icon(IconKind.More, Quiet, 22.dp) }
         },
     ) {
-        val agent = urgentPane(mine)?.agent.orEmpty()
-        if (!look.classic) RowWords(r.folder, slimSubline(r, agent), brief = r.repo, tag = epic?.let { { SmallChip(r.epic, accent = true, onClick = it) } })
-        else {
-          Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
-            Box(Modifier.weight(1f, fill = false)) { RowName(r.folder) }
-            if (epic != null) SmallChip(r.epic, accent = true, onClick = epic)
-          }
-          RowSub(rowSubline(r, agent))
-          RowSummary(r.summary)
-        }
+        RowWords(r.folder, rowSubline(r, urgentPane(mine)?.agent.orEmpty()), tag = epic?.let { { SmallChip(r.epic, accent = true, onClick = it) } })
     }
 }
 
@@ -313,7 +295,7 @@ private fun TicketsPage(client: BridgeClient, g: GroveState?, header: HeaderInfo
     val sources = ticketSources(l?.tickets.orEmpty())
     if (sources.isNotEmpty() && sources.none { it.first == source }) source = "all"
     val onBoard = g?.rows.orEmpty().filter { it.ticket.isNotEmpty() }.associateBy { ticketAt(it.grove, it.repo, it.ticket) }
-    ListHeader(header, query, { query = it }, "Search tickets…", listOf(FilterSet("Tickets", sources, source) { source = it }))
+    ListHeader(header, query, { query = it }, "Search tickets…", listOf(FilterSet(sources, source) { source = it }))
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 110.dp)) {
         item { RunBanner(client) }
         if (l == null) item { EmptyNote("Reading the trackers…") }
@@ -350,10 +332,10 @@ private fun TicketsPage(client: BridgeClient, g: GroveState?, header: HeaderInfo
 private fun NotificationsRow(notify: NotifyController, online: Boolean, onClick: () -> Unit) {
     val ui by notify.ui.collectAsState()
     LaunchedEffect(online) { if (online) notify.refresh() }
-    GroupCard {
+    Box(Modifier.padding(top = 12.dp)) { GroupCard {
         BoardRow(onClick = onClick, avatar = null) {
             RowName("Notifications")
             RowSub(notifyStatus(ui, true))
         }
-    }
+    } }
 }
