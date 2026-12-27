@@ -89,7 +89,6 @@ fun GroupRoot(model: AppModel, group: LinkedGroup, bridges: List<Bridge>, settin
 
 @Composable
 private fun GroupHome(group: LinkedGroup, clients: List<BridgeClient>, members: List<Member>, bridges: List<Bridge>, start: StartWhere, onOpenPane: (Bridge, Pane) -> Unit, model: AppModel, onBack: () -> Unit) {
-    val settings by model.settings.collectAsState()
     var page by rememberSaveable { mutableStateOf(Nav.GROVE) }
     BackHandler(enabled = page != Nav.GROVE) { page = Nav.GROVE }
     var machine by rememberSaveable { mutableStateOf("") }
@@ -151,8 +150,8 @@ private fun GroupHome(group: LinkedGroup, clients: List<BridgeClient>, members: 
             ListHeader(
                 HeaderInfo(group.name, health.ifEmpty { "${members.size} machines" }, health.isNotEmpty(), onBack, tools), query, { query = it }, "Search worktrees…",
                 listOf(
-                    FilterSet("Machine", listOf("" to "All machines") + members.map { it.bridge.id to GroupBoard.machineLabel(it) }, machine, machineMarks) { machine = it },
-                    FilterSet("Worktrees", BOARD_FILTERS, filter) { filter = it },
+                    FilterSet(listOf("" to "All machines") + members.map { it.bridge.id to GroupBoard.machineLabel(it) }, machine, machineMarks) { machine = it },
+                    FilterSet(BOARD_FILTERS, filter) { filter = it },
                 ),
             )
             LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 110.dp)) {
@@ -214,7 +213,6 @@ private fun GroupHome(group: LinkedGroup, clients: List<BridgeClient>, members: 
                     item(key = "group-inbox-row") { GroupInboxCard(shownInbox) { openInbox?.invoke(InboxFocus(shownInbox.map { it.first.id })) } }
                 }
                 item(key = "switches-row") { SwitchesRow(switches.flatMap { it.second.values }) { switching = true } }
-                item(key = "looks") { LookPicker(settings, update = model::updateSettings) }
             }
             }
           }

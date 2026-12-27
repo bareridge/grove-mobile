@@ -29,9 +29,6 @@ data class Settings(
     val ongoing: Boolean = false,
     /** Whether the first-time Taildrop Inbox send guide has been dismissed. */
     val inboxTipSeen: Boolean = false,
-    /** The list layouts being tried; only an edge or debug build follows them ([ListLook.of]). */
-    val headerLook: HeaderLook = HeaderLook.Bar,
-    val rowLook: RowLook = RowLook.Slim,
 ) {
     fun hidden(bridgeId: String): Set<String> = hiddenGroves[bridgeId].orEmpty()
 
@@ -53,8 +50,6 @@ data class Settings(
         .put("hidden", JSONObject().also { o -> hiddenGroves.forEach { (b, g) -> o.put(b, JSONArray(g.toList())) } })
         .also { if (ongoing) it.put("ongoing", true) }
         .also { if (inboxTipSeen) it.put("inboxTipSeen", true) }
-        .put("headerLook", headerLook.key)
-        .put("rowLook", rowLook.key)
         .toString()
 
     companion object {
@@ -94,8 +89,6 @@ data class Settings(
                 }?.toMap().orEmpty(),
                 ongoing = o.opt("ongoing") == true,
                 inboxTipSeen = o.opt("inboxTipSeen") == true,
-                headerLook = HeaderLook.of(o.optString("headerLook")),
-                rowLook = RowLook.of(o.optString("rowLook")),
             )
         }
     }
