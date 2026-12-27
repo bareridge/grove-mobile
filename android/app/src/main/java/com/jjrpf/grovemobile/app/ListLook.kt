@@ -65,7 +65,7 @@ enum class HeaderLook(val key: String, val label: String) {
 }
 
 /** The rows of a list, with their sizes. */
-enum class RowLook(val key: String, val label: String, val avatar: Dp, val nestedAvatar: Dp, val padV: Dp, val padH: Dp, val name: Float, val minHeight: Dp) {
+enum class RowLook(val key: String, val label: String, val avatar: Dp, val nestedAvatar: Dp, val padV: Dp, val padH: Dp, val nameSize: Float, val minHeight: Dp) {
     Classic("classic", "Old", 46.dp, 36.dp, 12.dp, 16.dp, 17f, 0.dp),
     Slim("slim", "Two lines", 36.dp, 30.dp, 8.dp, 14.dp, 16f, 0.dp),
     Line("line", "One line", 26.dp, 22.dp, 6.dp, 14.dp, 15.5f, 44.dp);
@@ -244,7 +244,7 @@ private fun FilterLine(sets: List<FilterSet>) {
 @Composable
 internal fun RowWords(name: String, sub: String, tag: (@Composable () -> Unit)? = null) {
     val look = LocalListLook.current.rows
-    val title: @Composable (Modifier) -> Unit = { m -> Text(name, fontSize = look.name.sp, fontWeight = FontWeight.Bold, color = OnBg, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = m) }
+    val title: @Composable (Modifier) -> Unit = { m -> Text(name, fontSize = look.nameSize.sp, fontWeight = FontWeight.Bold, color = OnBg, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = m) }
     if (look == RowLook.Line) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         title(Modifier.weight(2f, fill = false))
         tag?.invoke()
