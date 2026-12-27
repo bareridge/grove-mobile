@@ -104,13 +104,20 @@ fun avatarColor(name: String): Long {
 
 fun avatarLetter(name: String): String = name.trim().take(1).uppercase().ifEmpty { "?" }
 
-/** The line under a worktree's name: repo, ticket with its status, then the agent's state. */
+/**
+ * The line under a worktree's name: its repo, what its agent does, and what it is about. Left out as noise: an idle
+ * agent, and a ticket whose key the folder's name already starts with (its status is in the sheet).
+ */
 fun rowSubline(r: Row, agentKind: String = ""): String = buildList {
     add(r.repo)
-    if (r.ticket.isNotEmpty()) add(r.ticket + if (r.ticketStatus.isNotEmpty()) " · ${r.ticketStatus}" else "")
-    if (r.agentTop.isNotEmpty() && r.agentTop != "-" && r.agentText.isNotEmpty()) add(r.agentText)
-    else if (r.agentTop.isEmpty() && r.agent.isNotEmpty() && r.agent != "-") add(r.agent)
+    if (r.ticket.isNotEmpty() && r.folder != r.ticket && !r.folder.startsWith("${r.ticket}-")) add(r.ticket)
+    when {
+        r.agentTop == "idle" || r.agentTop == "-" -> {}
+        r.agentTop.isNotEmpty() -> add(r.agentText)
+        r.agent != "-" -> add(r.agent)
+    }
     modeOf(r, agentKind)?.let { add("${modeLabel(it.mode)} mode") }
+    add(r.summary)
 }.filter { it.isNotEmpty() }.joinToString(" · ")
 
 /** The pane to open for a row: the most urgent one of its workspace (blocked, done, working, idle, then the rest). */

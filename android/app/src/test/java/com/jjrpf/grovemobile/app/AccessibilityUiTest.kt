@@ -6,16 +6,20 @@ import android.view.ViewGroup
 import android.widget.EditText
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.CoroutineScope
@@ -255,6 +259,36 @@ class AccessibilityUiTest {
             GroupCard {
                 WorktreeRow(sampleRow(), listOf(samplePane()), nested = false, mark = null, markName = null, epic = null, onOpenPane = {}, onSheet = {})
             }
+        }
+    }
+
+    @Test fun aListsHeaderAndRowsAreAccessible() {
+        val info = HeaderInfo("Grove", "Desk", false, {}, tools = { ToolButton("Settings", {}) { Icon(IconKind.Gear, OnBg) } })
+        for (query in listOf("", "find")) renderAndAudit("ListHeader '$query'") {
+            Column {
+                ListHeader(info, query, {}, "Search worktrees…", listOf(FilterSet(listOf("" to "All machines", "b1" to "Desk"), "b1") {}, FilterSet(BOARD_FILTERS, "all") {}))
+                GroupCard {
+                    WorktreeRow(sampleRow().copy(epic = "GH-10"), listOf(samplePane()), nested = false, mark = null, markName = null, epic = {}, onOpenPane = {}, onSheet = {})
+                    RowDivider()
+                    PaneCard(listOf(samplePane()), "b1", onOpen = {})
+                }
+            }
+        }
+    }
+
+    @Test fun aSheetTooTallForTheScreenStopsBelowItsTop() {
+        var tall = 0
+        var short = 0
+        compose.setContent {
+            androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.requiredSize(100.dp, 400.dp)) {
+                Column(androidx.compose.ui.Modifier.belowTop { 50 }.onSizeChanged { tall = it.height }) { androidx.compose.foundation.layout.Spacer(androidx.compose.ui.Modifier.height(900.dp)) }
+                Column(androidx.compose.ui.Modifier.belowTop { 50 }.onSizeChanged { short = it.height }) { androidx.compose.foundation.layout.Spacer(androidx.compose.ui.Modifier.height(30.dp)) }
+            }
+        }
+        compose.waitForIdle()
+        with(compose.density) {
+            assertEquals(400.dp.roundToPx() - 50, tall)
+            assertEquals(30.dp.roundToPx(), short)
         }
     }
 

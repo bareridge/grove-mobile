@@ -147,10 +147,13 @@ private fun GroupHome(group: LinkedGroup, clients: List<BridgeClient>, members: 
             Nav.SETTINGS -> SettingsScreen(model, onBack = { page = Nav.GROVE }, embedded = true, backButton = true)
             else -> {
             members.forEach { m -> key(m.bridge.id) { SwitchReads(clientOf(m.bridge), m.grove?.groves.orEmpty().map { it.id }, m.grove?.rows.orEmpty().joinToString { it.id + it.agentText }) } }
-            LargeHeader(group.name, health.ifEmpty { "${members.size} machines" }, noteBad = health.isNotEmpty(), onNote = onBack, tools = tools)
-            FilterRow(listOf("" to "All machines") + members.map { it.bridge.id to GroupBoard.machineLabel(it) }, machine, marks = machineMarks) { machine = it }
-            SearchBox(query, { query = it }, "Search worktrees…")
-            FilterRow(BOARD_FILTERS, filter) { filter = it }
+            ListHeader(
+                HeaderInfo(group.name, health.ifEmpty { "${members.size} machines" }, health.isNotEmpty(), onBack, tools), query, { query = it }, "Search worktrees…",
+                listOf(
+                    FilterSet(listOf("" to "All machines") + members.map { it.bridge.id to GroupBoard.machineLabel(it) }, machine, machineMarks) { machine = it },
+                    FilterSet(BOARD_FILTERS, filter) { filter = it },
+                ),
+            )
             LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 110.dp)) {
                 // What each machine's last action is doing, from this phone.
                 shown.forEach { m -> item(key = "run-${m.bridge.id}") { RunBanner(clientOf(m.bridge)) } }

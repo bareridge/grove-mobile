@@ -82,9 +82,12 @@ class BoardTest {
         assertEquals("?", avatarLetter(""))
     }
 
-    @Test fun `the line under the name is repo, ticket with status, then the agent`() {
+    @Test fun `the line under the name is the repo, a ticket the name lacks, the agent and the summary`() {
         val r = row("a", agentTop = "working").copy(ticket = "GH-5", ticketStatus = "open", agentText = "working 3m")
-        assertEquals("demo · GH-5 · open · working 3m", rowSubline(r))
+        assertEquals("demo · GH-5 · working 3m", rowSubline(r))
+        assertEquals("demo · working 3m · Make it short", rowSubline(r.copy(folder = "GH-5-ShortName", summary = "Make it short")))
+        assertEquals("another ticket's key is not this one", "demo · GH-5 · working 3m", rowSubline(r.copy(folder = "GH-55-Other")))
+        assertEquals("demo", rowSubline(row("a", agentTop = "idle").copy(agentText = "idle (2)")))
         assertEquals("demo", rowSubline(row("a")))
         assertEquals("demo", rowSubline(row("a", agentTop = "-")))
     }

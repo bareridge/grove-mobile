@@ -37,6 +37,9 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.ui.layout.layout
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.heightIn
@@ -171,26 +174,6 @@ fun ToolButton(description: String, onClick: () -> Unit, icon: @Composable () ->
     ) { icon() }
 }
 
-/** The pill search box (web's .search). */
-@Composable
-fun SearchBox(value: String, onChange: (String) -> Unit, placeholder: String) {
-    Row(
-        Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 4.dp).height(46.dp).background(Panel, RoundedCornerShape(23.dp)).padding(horizontal = 16.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(IconKind.Search, Quiet, 20.dp)
-        Spacer(Modifier.width(10.dp))
-        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-            if (value.isEmpty()) Text(placeholder, color = Quiet, fontSize = 16.sp, maxLines = 1, modifier = Modifier.clearAndSetSemantics {})
-            BasicTextField(
-                value, onChange, singleLine = true, textStyle = TextStyle(color = OnBg, fontSize = 16.sp), cursorBrush = SolidColor(Accent),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = {}),
-                modifier = Modifier.fillMaxWidth().semantics { contentDescription = placeholder },
-            )
-        }
-    }
-}
-
 /** The filter chips under the search box (web's .filters): one is pressed. */
 @Composable
 fun FilterRow(chips: List<Pair<String, String>>, current: String, start: Dp = 22.dp, marks: Map<String, MarkStyle> = emptyMap(), onPick: (String) -> Unit) {
@@ -218,7 +201,7 @@ fun FilterRow(chips: List<Pair<String, String>>, current: String, start: Dp = 22
 /** A group's title above its card (web's .group): small, bold, muted; [action] sits on the right (Prune). */
 @Composable
 fun GroupHeader(text: String, grove: String? = null, groveColor: Color? = null, action: (@Composable () -> Unit)? = null) {
-    Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 4.dp, top = 18.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 4.dp, top = 12.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Quiet)
         if (grove != null) { Spacer(Modifier.width(8.dp)); GroveBadge(grove, groveColor ?: Quiet) }
         if (action != null) { Spacer(Modifier.weight(1f)); action() }
@@ -231,9 +214,12 @@ fun GroupCard(content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(Panel), content = content)
 }
 
+/** The square at the start of a row; an epic's nested step has a smaller one. */
+internal val ROW_SQUARE = 36.dp
+
 /** The hairline between two rows, inset past the avatar. */
 @Composable
-fun RowDivider(start: Dp = 70.dp) {
+fun RowDivider(start: Dp = 14.dp + ROW_SQUARE + 12.dp) {
     Box(Modifier.fillMaxWidth().padding(start = start, end = 16.dp).height(1.dp).background(Line))
 }
 
@@ -245,8 +231,8 @@ fun BoardRow(onClick: () -> Unit, onLong: (() -> Unit)? = null, nested: Boolean 
     val buzzLong = rememberBuzzLong()
     Row(
         Modifier.fillMaxWidth()
-            .combinedClickable(onClick = { buzz(); onClick() }, onLongClick = onLong?.let { { buzzLong(); it() } })
-            .padding(start = if (nested) 40.dp else 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
+            .combinedClickable(onClick = { buzz(); onClick() }, onLongClick = onLong?.let { { buzzLong(); it() } }, onLongClickLabel = onLong?.let { "More actions" })
+            .padding(start = if (nested) 40.dp else 14.dp, end = 14.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         avatar?.invoke()
@@ -255,9 +241,9 @@ fun BoardRow(onClick: () -> Unit, onLong: (() -> Unit)? = null, nested: Boolean 
     }
 }
 
-/** The repo's coloured letter (web's .avatar); [size] 46 by default, 36 for a nested step. */
+/** The repo's coloured letter (web's .avatar); [size] is a row's by default. */
 @Composable
-fun Avatar(name: String, size: Dp = 46.dp, term: Boolean = false) {
+fun Avatar(name: String, size: Dp = ROW_SQUARE, term: Boolean = false) {
     val shape = RoundedCornerShape(if (size >= 46.dp) 13.dp else 11.dp)
     Box(
         Modifier.size(size).clip(shape).background(if (term) Panel2 else Color(avatarColor(name))).clearAndSetSemantics {},
@@ -276,16 +262,6 @@ fun RowName(text: String) = Text(text, fontSize = 17.sp, fontWeight = FontWeight
 fun RowSub(text: String) {
     if (text.isNotEmpty()) Text(text, fontSize = 13.5.sp, color = Quiet, maxLines = 1, overflow = TextOverflow.Ellipsis)
 }
-
-@Composable
-fun RowSummary(text: String) {
-    if (text.isNotEmpty()) Text(text, fontSize = 13.sp, color = Quiet, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
-}
-
-/** The big amber "Needs you" chip (web's .chip). */
-@Composable
-fun NeedsChip(text: String = "Needs you") =
-    Text(text, color = Warn, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, modifier = Modifier.background(Warn.copy(alpha = 0.16f), RoundedCornerShape(12.dp)).padding(horizontal = 11.dp, vertical = 5.dp))
 
 /** The small chip (web's .chip.small): PR state, epic, status, Started. */
 @Composable
@@ -388,17 +364,26 @@ fun FloatingTabBar(tabs: List<TabSpec>, current: String, onPick: (String) -> Uni
 
 // ---- Bottom sheets ----
 
-/** A bottom sheet (web's .sheet-card): rounded top, panel colour, scrolls when tall. */
+/** A bottom sheet (web's .sheet-card): rounded top, panel colour, scrolls when tall; a tall one stops below the status bar. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun GroveSheet(onClose: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    val statusBar = WindowInsets.statusBars
     ModalBottomSheet(
         onDismissRequest = onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp), containerColor = Panel, scrimColor = Color.Black.copy(alpha = 0.6f),
         dragHandle = null,
+        // The column pads for the navigation bar itself, so the sheet's own height is the column's.
+        contentWindowInsets = { WindowInsets(0) },
     ) {
-        Column(Modifier.imePadding().verticalScroll(rememberScrollState()).padding(start = 18.dp, end = 18.dp, top = 18.dp, bottom = 20.dp).navigationBarsPadding(), content = content)
+        Column(Modifier.belowTop { statusBar.getTop(this) + 12.dp.roundToPx() }.imePadding().verticalScroll(rememberScrollState()).padding(start = 18.dp, end = 18.dp, top = 18.dp, bottom = 20.dp).navigationBarsPadding(), content = content)
     }
+}
+
+/** Leaves at least [gap] of the height on offer free, so what is at the bottom of the screen never reaches its top. */
+internal fun Modifier.belowTop(gap: androidx.compose.ui.unit.Density.() -> Int): Modifier = layout { measurable, c ->
+    val p = measurable.measure(if (c.hasBoundedHeight) { val max = (c.maxHeight - gap()).coerceAtLeast(0); c.copy(minHeight = minOf(c.minHeight, max), maxHeight = max) } else c)
+    layout(p.width, p.height) { p.place(0, 0) }
 }
 
 @Composable
@@ -460,7 +445,7 @@ fun SheetField(label: String, value: String, onChange: (String) -> Unit, placeho
 
 // ---- Icons (drawn, so the app needs no icon library) ----
 
-enum class IconKind { Plus, Gear, Search, Leaf, Ticket, Repos, Back, Inbox, Clip, Copy, Check, Usage, More }
+enum class IconKind { Plus, Gear, Search, Leaf, Ticket, Repos, Back, Inbox, Clip, Copy, Check, Usage, More, Close }
 
 @Composable
 fun Icon(kind: IconKind, tint: Color, size: Dp = 26.dp) {
@@ -473,6 +458,7 @@ private fun DrawScope.drawIcon(kind: IconKind, tint: Color) {
     fun p(x: Float, y: Float) = Offset(x * s, y * s)
     when (kind) {
         IconKind.More -> { drawCircle(tint, 1.6f * s, p(5f, 12f)); drawCircle(tint, 1.6f * s, p(12f, 12f)); drawCircle(tint, 1.6f * s, p(19f, 12f)) }
+        IconKind.Close -> { drawLine(tint, p(6f, 6f), p(18f, 18f), 1.7f * s, StrokeCap.Round); drawLine(tint, p(18f, 6f), p(6f, 18f), 1.7f * s, StrokeCap.Round) }
         IconKind.Plus -> { drawLine(tint, p(12f, 5f), p(12f, 19f), 1.7f * s, StrokeCap.Round); drawLine(tint, p(5f, 12f), p(19f, 12f), 1.7f * s, StrokeCap.Round) }
         IconKind.Back -> drawPath(Path().apply { moveTo(14.5f * s, 5.5f * s); lineTo(8f * s, 12f * s); lineTo(14.5f * s, 18.5f * s) }, tint, style = stroke)
         IconKind.Search -> { drawCircle(tint, 6.5f * s, p(11f, 11f), style = stroke); drawLine(tint, p(16f, 16f), p(20.5f, 20.5f), 1.7f * s, StrokeCap.Round) }
