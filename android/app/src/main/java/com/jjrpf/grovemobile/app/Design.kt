@@ -218,7 +218,8 @@ fun FilterRow(chips: List<Pair<String, String>>, current: String, start: Dp = 22
 /** A group's title above its card (web's .group): small, bold, muted; [action] sits on the right (Prune). */
 @Composable
 fun GroupHeader(text: String, grove: String? = null, groveColor: Color? = null, action: (@Composable () -> Unit)? = null) {
-    Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 4.dp, top = 18.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+    val thin = !LocalListLook.current.rows.classic
+    Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 4.dp, top = if (thin) 12.dp else 18.dp, bottom = if (thin) 6.dp else 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Quiet)
         if (grove != null) { Spacer(Modifier.width(8.dp)); GroveBadge(grove, groveColor ?: Quiet) }
         if (action != null) { Spacer(Modifier.weight(1f)); action() }
@@ -233,7 +234,7 @@ fun GroupCard(content: @Composable ColumnScope.() -> Unit) {
 
 /** The hairline between two rows, inset past the avatar. */
 @Composable
-fun RowDivider(start: Dp = 70.dp) {
+fun RowDivider(start: Dp = LocalListLook.current.rows.let { if (it.classic) 70.dp else it.padH + it.avatar + 12.dp }) {
     Box(Modifier.fillMaxWidth().padding(start = start, end = 16.dp).height(1.dp).background(Line))
 }
 
@@ -243,10 +244,12 @@ fun RowDivider(start: Dp = 70.dp) {
 fun BoardRow(onClick: () -> Unit, onLong: (() -> Unit)? = null, nested: Boolean = false, avatar: (@Composable () -> Unit)?, end: (@Composable RowScope.() -> Unit)? = null, main: @Composable ColumnScope.() -> Unit) {
     val buzz = rememberBuzz()
     val buzzLong = rememberBuzzLong()
+    val look = LocalListLook.current.rows
     Row(
         Modifier.fillMaxWidth()
-            .combinedClickable(onClick = { buzz(); onClick() }, onLongClick = onLong?.let { { buzzLong(); it() } })
-            .padding(start = if (nested) 40.dp else 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
+            .combinedClickable(onClick = { buzz(); onClick() }, onLongClick = onLong?.let { { buzzLong(); it() } }, onLongClickLabel = onLong?.let { "More actions" })
+            .heightIn(min = look.minHeight)
+            .padding(start = if (nested) 40.dp else look.padH, end = look.padH, top = look.padV, bottom = look.padV),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         avatar?.invoke()
@@ -460,7 +463,7 @@ fun SheetField(label: String, value: String, onChange: (String) -> Unit, placeho
 
 // ---- Icons (drawn, so the app needs no icon library) ----
 
-enum class IconKind { Plus, Gear, Search, Leaf, Ticket, Repos, Back, Inbox, Clip, Copy, Check, Usage, More }
+enum class IconKind { Plus, Gear, Search, Leaf, Ticket, Repos, Back, Inbox, Clip, Copy, Check, Usage, More, Close, Down }
 
 @Composable
 fun Icon(kind: IconKind, tint: Color, size: Dp = 26.dp) {
@@ -473,6 +476,8 @@ private fun DrawScope.drawIcon(kind: IconKind, tint: Color) {
     fun p(x: Float, y: Float) = Offset(x * s, y * s)
     when (kind) {
         IconKind.More -> { drawCircle(tint, 1.6f * s, p(5f, 12f)); drawCircle(tint, 1.6f * s, p(12f, 12f)); drawCircle(tint, 1.6f * s, p(19f, 12f)) }
+        IconKind.Close -> { drawLine(tint, p(6f, 6f), p(18f, 18f), 1.7f * s, StrokeCap.Round); drawLine(tint, p(18f, 6f), p(6f, 18f), 1.7f * s, StrokeCap.Round) }
+        IconKind.Down -> drawPath(Path().apply { moveTo(6f * s, 9.5f * s); lineTo(12f * s, 15.5f * s); lineTo(18f * s, 9.5f * s) }, tint, style = stroke)
         IconKind.Plus -> { drawLine(tint, p(12f, 5f), p(12f, 19f), 1.7f * s, StrokeCap.Round); drawLine(tint, p(5f, 12f), p(19f, 12f), 1.7f * s, StrokeCap.Round) }
         IconKind.Back -> drawPath(Path().apply { moveTo(14.5f * s, 5.5f * s); lineTo(8f * s, 12f * s); lineTo(14.5f * s, 18.5f * s) }, tint, style = stroke)
         IconKind.Search -> { drawCircle(tint, 6.5f * s, p(11f, 11f), style = stroke); drawLine(tint, p(16f, 16f), p(20.5f, 20.5f), 1.7f * s, StrokeCap.Round) }

@@ -113,6 +113,7 @@ fun SettingsScreen(
                     buzzPreview(view, k)
                 }
             }
+            item(key = "looks") { LookPicker(settings, update = model::updateSettings) }
 
             item { Heading("Secrets") }
             item { Text("Let an agent get a password or key from 1Password, only after you approve it here with your fingerprint. The app never sees the secret.", color = quiet, style = MaterialTheme.typography.bodySmall) }

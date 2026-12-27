@@ -258,6 +258,26 @@ class AccessibilityUiTest {
         }
     }
 
+    @Test fun everyListLookIsAccessible() {
+        val info = HeaderInfo("Grove", "Desk", false, {}, tools = { ToolButton("Settings", {}) { Icon(IconKind.Gear, OnBg) } })
+        for (h in HeaderLook.entries) for (r in RowLook.entries) for (query in listOf("", "find")) renderAndAudit("ListHeader $h $r '$query'") {
+            androidx.compose.runtime.CompositionLocalProvider(LocalListLook provides ListLook(h, r)) {
+                Column {
+                    ListHeader(info, query, {}, "Search worktrees…", listOf(
+                        FilterSet("Machine", listOf("" to "All machines", "b1" to "Desk"), "b1") {},
+                        FilterSet("Worktrees", BOARD_FILTERS, "all") {},
+                    ))
+                    GroupCard {
+                        WorktreeRow(sampleRow().copy(epic = "GH-10"), listOf(samplePane()), nested = false, mark = null, markName = null, epic = {}, onOpenPane = {}, onSheet = {})
+                        RowDivider()
+                        PaneCard(listOf(samplePane()), "b1", onOpen = {})
+                    }
+                }
+            }
+        }
+        renderAndAudit("LookPicker") { LookPicker(Settings(), trying = true) {} }
+    }
+
     @Test fun chatAndTerminalScreensAreAccessible() {
         val b = sampleBridge()
         val client = sampleClient(b)
