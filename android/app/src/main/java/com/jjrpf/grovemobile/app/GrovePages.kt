@@ -285,7 +285,7 @@ internal fun WorktreeRow(r: Row, panes: List<Pane>, nested: Boolean, mark: MarkS
         },
     ) {
         val agent = urgentPane(mine)?.agent.orEmpty()
-        if (!look.classic) RowWords(r.folder, slimSubline(r, agent), tag = epic?.let { { SmallChip(r.epic, accent = true, onClick = it) } })
+        if (!look.classic) RowWords(r.folder, slimSubline(r, agent), brief = r.repo, tag = epic?.let { { SmallChip(r.epic, accent = true, onClick = it) } })
         else {
           Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
             Box(Modifier.weight(1f, fill = false)) { RowName(r.folder) }

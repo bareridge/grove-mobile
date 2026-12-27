@@ -126,7 +126,7 @@ internal fun ListHeader(info: HeaderInfo, query: String, onQuery: (String) -> Un
                     Icon(IconKind.Search, Quiet, 18.dp)
                     Spacer(Modifier.width(8.dp))
                     // The box also says where this is: the machine's name, in red while it is away.
-                    SearchInput(query, onQuery, placeholder, hint = info.note, hintBad = info.noteBad, modifier = Modifier.weight(1f))
+                    SearchInput(query, onQuery, placeholder, hint = if (info.noteBad) info.note else "Search ${info.note}", hintBad = info.noteBad, modifier = Modifier.weight(1f))
                     if (query.isNotEmpty()) ToolButton("Clear the search", { onQuery("") }) { Icon(IconKind.Close, Quiet, 18.dp) }
                     FilterButton(shown)
                 }
@@ -147,7 +147,7 @@ private fun TitleLine(info: HeaderInfo, query: String, onQuery: (String) -> Unit
         if (open) {
             BackHandler(onBack = close)
             val focus = remember { FocusRequester() }
-            // Only the tap on the search button brings the keyboard up, not coming back to a page that has a search.
+            // Opening the search brings the keyboard up; a page that only still has a search in it doesn't.
             LaunchedEffect(searching) { if (searching) runCatching { focus.requestFocus() } }
             Row(Modifier.weight(1f).height(40.dp).background(Panel, RoundedCornerShape(20.dp)).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(IconKind.Search, Quiet, 18.dp)
@@ -215,10 +215,10 @@ private fun FilterButton(sets: List<FilterSet>) {
 
 /** Every filter in one line of small chips that scrolls sideways, a hairline between two choices. */
 @Composable
-private fun FilterLine(sets: List<FilterSet>) {
+private fun FilterLine(sets: List<FilterSet>, start: Dp = 16.dp) {
     if (sets.isEmpty()) return
     val buzz = rememberBuzz()
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(start = start, end = 16.dp, bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
         sets.forEachIndexed { i, s ->
             if (i > 0) Box(Modifier.width(1.dp).height(18.dp).background(Line))
             s.chips.forEach { (k, label) ->
@@ -239,31 +239,32 @@ private fun FilterLine(sets: List<FilterSet>) {
 
 /**
  * The words of a thin row: the name and the line about it, under each other or side by side. The name stays on one
- * line; [tag] (an epic's chip) sits beside it.
+ * line; [tag] (an epic's chip) sits beside it. [brief] is all a one-line row says besides the name, when [sub] is too long for it.
  */
 @Composable
-internal fun RowWords(name: String, sub: String, tag: (@Composable () -> Unit)? = null) {
+internal fun RowWords(name: String, sub: String, brief: String? = null, tag: (@Composable () -> Unit)? = null) {
     val look = LocalListLook.current.rows
     val title: @Composable (Modifier) -> Unit = { m -> Text(name, fontSize = look.nameSize.sp, fontWeight = FontWeight.Bold, color = OnBg, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = m) }
     if (look == RowLook.Line) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         title(Modifier.weight(2f, fill = false))
         tag?.invoke()
-        if (sub.isNotEmpty()) Text(sub, fontSize = 13.sp, color = Quiet, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+        if (brief != null) Text(brief, fontSize = 13.sp, color = Quiet, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 90.dp))
+        else if (sub.isNotEmpty()) Text(sub, fontSize = 13.sp, color = Quiet, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
     } else {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) { title(Modifier.weight(1f, fill = false)); tag?.invoke() }
         if (sub.isNotEmpty()) Text(sub, fontSize = 13.sp, color = Quiet, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
-/** The small amber dot a thin row has instead of the "Needs you" chip: the group's title already says it in words. */
+/** The small amber dot a thin row has instead of the "Needs you" chip; a screen reader hears the words. */
 @Composable
 internal fun NeedsDot() = Box(Modifier.size(9.dp).background(Warn, CircleShape).semantics { contentDescription = "Needs you" })
 
-/** The line about a worktree in a thin row: its repo, what its agent does, and what it is about. The ticket is left out where the name has it. */
+/** The line about a worktree in a thin row: its repo, what its agent does, and what it is about. The ticket is left out where the name has it, and so is an idle agent. */
 fun slimSubline(r: Row, agentKind: String = ""): String = buildList {
     add(r.repo)
-    if (r.ticket.isNotEmpty() && !r.folder.startsWith(r.ticket)) add(r.ticket)
-    if (r.agentTop.isNotEmpty() && r.agentTop != "-" && r.agentText.isNotEmpty()) add(r.agentText)
+    if (r.ticket.isNotEmpty() && r.folder != r.ticket && !r.folder.startsWith("${r.ticket}-")) add(r.ticket)
+    if (r.agentTop.isNotEmpty() && r.agentTop != "-" && r.agentText.isNotEmpty()) { if (r.agentText != "idle") add(r.agentText) }
     else if (r.agentTop.isEmpty() && r.agent.isNotEmpty() && r.agent != "-") add(r.agent)
     modeOf(r, agentKind)?.let { add("${modeLabel(it.mode)} mode") }
     add(r.summary)
@@ -275,7 +276,7 @@ fun slimSubline(r: Row, agentKind: String = ""): String = buildList {
 @Composable
 internal fun LookPicker(settings: Settings, trying: Boolean = ListLook.TRYING, update: ((Settings) -> Settings) -> Unit) {
     if (!trying) return
-    Column(Modifier.fillMaxWidth().padding(top = 18.dp).background(Panel, RoundedCornerShape(16.dp)).padding(vertical = 12.dp)) {
+    Column(Modifier.fillMaxWidth().padding(top = 18.dp).background(Panel, RoundedCornerShape(16.dp)).padding(top = 12.dp, bottom = 6.dp)) {
         Text("Try the list layouts", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = OnBg, modifier = Modifier.padding(start = 16.dp, bottom = 8.dp))
         LookChoice("Top", HeaderLook.entries.map { it.key to it.label }, settings.headerLook.key) { k -> update { it.copy(headerLook = HeaderLook.of(k)) } }
         LookChoice("Rows", RowLook.entries.map { it.key to it.label }, settings.rowLook.key) { k -> update { it.copy(rowLook = RowLook.of(k)) } }
@@ -285,7 +286,7 @@ internal fun LookPicker(settings: Settings, trying: Boolean = ListLook.TRYING, u
 @Composable
 private fun LookChoice(label: String, options: List<Pair<String, String>>, current: String, onPick: (String) -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(label, fontSize = 13.sp, color = Quiet, modifier = Modifier.width(58.dp).padding(start = 16.dp, bottom = 10.dp))
-        FilterRow(options, current, start = 8.dp, onPick = onPick)
+        Text(label, fontSize = 13.sp, color = Quiet, modifier = Modifier.width(54.dp).padding(start = 16.dp, bottom = 4.dp))
+        FilterLine(listOf(FilterSet(label, options, current, onPick = onPick)), start = 4.dp)
     }
 }

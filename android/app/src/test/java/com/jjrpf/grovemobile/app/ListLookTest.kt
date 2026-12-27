@@ -29,6 +29,8 @@ class ListLookTest {
         val r = Row("1", "g", "demo", "GH-5-ShortName", "ticket", "", "Make it short", "GH-5", "", false, null, null, agentTop = "working", agentText = "working 3m", ticketStatus = "open")
         assertEquals("demo · working 3m · Make it short", slimSubline(r))
         assertEquals("demo · GH-5 · working 3m · Make it short", slimSubline(r.copy(folder = "quick-ShortName")))
+        assertEquals("another ticket's key is not this one", "demo · GH-5 · working 3m · Make it short", slimSubline(r.copy(folder = "GH-55-Other")))
+        assertEquals("demo · Make it short", slimSubline(r.copy(agentTop = "idle", agentText = "idle")))
         assertEquals("demo", slimSubline(r.copy(agentTop = "-", summary = "")))
     }
 }
