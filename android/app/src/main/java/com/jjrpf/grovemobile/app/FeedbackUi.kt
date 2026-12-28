@@ -3,7 +3,6 @@ package com.jjrpf.grovemobile.app
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.Build
-import android.view.ViewGroup
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -24,7 +23,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -35,12 +33,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
-import androidx.compose.ui.window.DialogWindowProvider
 import java.io.ByteArrayOutputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -80,21 +74,12 @@ internal fun FeedbackScreen(model: AppModel) {
         extensions.any { it != null } -> Feedback.UPDATE
         else -> "Not connected to a bridge yet. Your report is kept on the phone."
     }
-    // A Dialog window receives zero navigation-bar insets on Android even when full-screen, so read them from the main window here.
-    val bars = WindowInsets.systemBars
-    Dialog(onDismissRequest = { Shots.report = false }, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-        // Left to itself the dialog's window reaches under the navigation bar without being told so, and the last buttons
-        // can't be tapped. Filling the screen, it gets the same coordinates as the main window whose insets we pad for.
-        val view = LocalView.current
-        SideEffect {
-            (view.parent as? DialogWindowProvider)?.window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-        }
+    FullScreenDialog(onDismissRequest = { Shots.report = false }) {
         FeedbackContent(
             ui, facts, why, bridges = able.map { it.bridge.id to it.bridge.name }, bridge = client?.bridge?.id.orEmpty(), onBridge = { picked = it },
             picture = controller::picture, onEdit = controller::edit, onFlatten = controller::flatten, onRemove = controller::remove,
             onTake = { Shots.start() }, onSend = { textOnly -> client?.let { controller.send(it, facts, textOnly) } },
             onDiscard = controller::discard, onOpen = { uri.openUri(it) }, onClose = { Shots.report = false },
-            bars = bars,
         )
     }
 }

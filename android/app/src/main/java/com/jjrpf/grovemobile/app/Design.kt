@@ -381,6 +381,79 @@ internal fun Modifier.belowTop(gap: androidx.compose.ui.unit.Density.() -> Int):
     layout(p.width, p.height) { p.place(0, 0) }
 }
 
+/**
+ * A full-screen dialog window that sits edge-to-edge under the system bars with real insets, instead of
+ * Compose's floating `Dialog` window whose `navigationBarsPadding()` reads zero while reaching under the bar.
+ */
+@Composable
+internal fun FullScreenDialog(onDismissRequest: () -> Unit, content: @Composable () -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val parent = androidx.compose.runtime.rememberCompositionContext()
+    val dark = Pal.dark
+    val currentOnDismiss by androidx.compose.runtime.rememberUpdatedState(onDismissRequest)
+    val currentContent by androidx.compose.runtime.rememberUpdatedState(content)
+    val host = remember(context) {
+        val dialog = androidx.activity.ComponentDialog(context, com.jjrpf.grovemobile.R.style.FullScreenDialog)
+        dialog.setCanceledOnTouchOutside(false)
+        dialog.onBackPressedDispatcher.addCallback(object : androidx.activity.OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() { currentOnDismiss() }
+        })
+        val composeView = androidx.compose.ui.platform.ComposeView(context).apply {
+            setParentCompositionContext(parent)
+            setContent {
+                CompositionLocalProvider(androidx.activity.compose.LocalOnBackPressedDispatcherOwner provides dialog) {
+                    currentContent()
+                }
+            }
+        }
+        val win = dialog.window
+        val root: android.view.View = if (win != null) {
+            object : android.widget.FrameLayout(context), androidx.compose.ui.window.DialogWindowProvider {
+                override val window: android.view.Window = win
+            }.apply {
+                addView(
+                    composeView,
+                    android.widget.FrameLayout.LayoutParams(
+                        android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                        android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                    ),
+                )
+            }
+        } else {
+            composeView
+        }
+        dialog.setContentView(root)
+        win?.let { w ->
+            androidx.core.view.WindowCompat.setDecorFitsSystemWindows(w, false)
+            w.setLayout(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT)
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+                w.attributes = w.attributes.apply {
+                    layoutInDisplayCutoutMode = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                        android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                    } else {
+                        android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                    }
+                }
+            }
+        }
+        dialog to composeView
+    }
+    androidx.compose.runtime.SideEffect {
+        host.first.window?.let { w ->
+            val ctrl = androidx.core.view.WindowCompat.getInsetsController(w, w.decorView)
+            ctrl.isAppearanceLightStatusBars = !dark
+            ctrl.isAppearanceLightNavigationBars = !dark
+        }
+    }
+    androidx.compose.runtime.DisposableEffect(host) {
+        host.first.show()
+        onDispose {
+            host.second.disposeComposition()
+            host.first.dismiss()
+        }
+    }
+}
+
 @Composable
 fun SheetTitle(title: CharSequence, hint: CharSequence = "") {
     Text(title, fontSize = 22.sp, fontWeight = FontWeight.Bold, color = OnBg)
