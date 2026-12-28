@@ -178,7 +178,16 @@ class ShotUiTest {
         screen = name
         names = p
         draw++
-        repeat(40) { compose.mainClock.advanceTimeBy(50) }
+        settle()
+    }
+
+    /** With the test's clock held, a change is only heard once the main looper has passed it on; a sheet then slides in. */
+    private fun settle() {
+        repeat(40) {
+            Snapshot.sendApplyNotifications()
+            shadowOf(Looper.getMainLooper()).idle()
+            compose.mainClock.advanceTimeBy(50)
+        }
     }
 
     /** What a screen reader could be told, from every window. */
@@ -239,6 +248,7 @@ class ShotUiTest {
         val a = Private(0)
         show("Text", a)
         assertTrue(heard().contains(a.repo))
+        assertTrue(drawn(picture()))
         val first = picture()
         show("Text", Private(3))
         assertFalse(first.sameAs(picture()))
@@ -250,10 +260,7 @@ class ShotUiTest {
         val a = Private(0)
         show("Text", a)
         compose.runOnUiThread { Shots.start() }
-        // With the test's clock held, the change is only heard once the main looper has passed it on.
-        Snapshot.sendApplyNotifications()
-        shadowOf(Looper.getMainLooper()).idle()
-        repeat(10) { compose.mainClock.advanceTimeBy(50) }
+        settle()
         val said = heard()
         for (word in a.words) assertFalse("still says '$word':\n$said", said.contains(word, ignoreCase = true))
         assertTrue(said.contains("Usage"))
