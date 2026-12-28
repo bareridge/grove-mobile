@@ -109,7 +109,7 @@ internal class ShotCamera(private val activity: Activity, private val taken: () 
             text = "≡"
             textSize = 22f
             setTextColor(Color.WHITE)
-            setBackgroundColor(0xCC000000.toInt())
+            setBackgroundColor(Color.argb(204, 0, 0, 0))
             gravity = Gravity.CENTER
             minWidth = dp(48)
             minHeight = dp(32)
