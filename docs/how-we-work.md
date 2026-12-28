@@ -439,3 +439,12 @@ The native app shows the switch timeline and hands sessions over. Decisions made
 - **A linked group has the same row (#96)**, one for the machines in view, its sheet with a named section per machine that answers, as the group's Inbox card is one for them all. The dialog keeps the machine it was opened on, so a hand-over can't go to another one.
 - **An answer goes only to the connection that asked (#96).** The bridge doesn't replay a `grove.result`, so when the app drops its connections (leaving the screen) a run still waiting is marked as possibly still working, not left at "…". Reading the board is how the person finds out.
 - **Tested on the JVM** against grove's shared vector, with the group's sheet under Robolectric.
+
+## One sheet for every agent (#106)
+
+A pinned agent used to open a small name-and-pin box while the same agent in its worktree's row opened the whole sheet, so pinning an agent took its actions away. Decisions, so they aren't undone:
+- **One sheet.** Every agent has it, behind a long-press and **⋯** (on rows and in the pane header). In a worktree it is the worktree's sheet; with none, it offers only what needs no worktree. Rename and Pin are entries of it, and Rename asks for the name only. A plain terminal has nothing to name or pin.
+- **Listed once.** A pinned agent in a worktree is that worktree's row under Pinned, not a second row of its own: the worktree is what carries the PR chip and the needs-you dot. An epic branch takes its steps into Pinned, so they stay under it; a pinned step leaves its branch.
+- **Pins outrank the filter chips, not the search**, as before. When every finished worktree is pinned, Prune moves to the Pinned header rather than vanish.
+- **Unpin clears the worktree.** A worktree can have several agents; unpinning its row unpins all of them, so it can't stay in Pinned by one left behind. Rename and Pin act on the pinned one, else the most urgent.
+- **Plain Kotlin.** Who is listed where and what a sheet offers are `Listing.kt`, tested on the JVM; ordering the page by use (#107) builds on it.

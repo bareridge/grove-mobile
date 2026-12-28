@@ -74,11 +74,25 @@ class LinkedGroupsTest {
             Member(desk, Conn.Online, board(row("a"), row("n", needsYou = true)), emptyList()),
             Member(box, Conn.Online, board(row("a"), row("d", state = "done")), emptyList()),
         )
-        val groups = GroupBoard.groups(members, "all", "")
-        assertEquals(listOf("needs", "active", "done"), groups.map { it.first })
-        assertEquals(listOf("b1" to "a", "b2" to "a"), groups.first { it.first == "active" }.second.map { it.bridge.id to it.item.id })
-        assertEquals(listOf("b1"), groups.first { it.first == "needs" }.second.map { it.bridge.id })
-        assertEquals(listOf("b2" to "a"), GroupBoard.groups(GroupBoard.inView(members, "b2"), "all", "").flatMap { it.second }.filter { it.item.state == "" }.map { it.bridge.id to it.item.id })
+        fun groups(of: List<Member>) = GroupBoard.list(of, AgentBook(), "all", "").groups
+        assertEquals(listOf("needs", "active", "done"), groups(members).map { it.first })
+        assertEquals(listOf("b1" to "a", "b2" to "a"), groups(members).first { it.first == "active" }.second.map { it.bridge.id to it.item.id })
+        assertEquals(listOf("b1"), groups(members).first { it.first == "needs" }.second.map { it.bridge.id })
+        assertEquals(listOf("b2" to "a"), groups(GroupBoard.inView(members, "b2")).flatMap { it.second }.filter { it.item.state == "" }.map { it.bridge.id to it.item.id })
+    }
+
+    @Test fun `on a group's page a pinned agent's worktree is listed once, on its own machine`() {
+        val members = listOf(
+            Member(desk, Conn.Online, board(row("a", workspace = "w1")), listOf(pane("w1:p1", "w1"))),
+            Member(box, Conn.Online, board(row("a", workspace = "w1")), listOf(pane("w1:p1", "w1"))),
+        )
+        val book = AgentBook().withPin("b2", members[1].panes[0], true)
+        val list = GroupBoard.list(members, book, "all", "")
+        assertEquals(listOf("b2" to "a"), list.pinned.map { it.bridge.id to it.item.id })
+        assertEquals(listOf("b1" to "a"), list.groups.flatMap { it.second }.map { it.bridge.id to it.item.id })
+        assertTrue(list.pinnedPanes.isEmpty() && list.agents.isEmpty())
+        assertEquals(listOf("b2"), GroupBoard.list(members, book, "done", "").pinned.map { it.bridge.id })
+        assertTrue(GroupBoard.list(members, book, "all", "nothing like it").isEmpty)
     }
 
     @Test fun `a machine chip narrows the page, and one no longer in the group shows them all`() {
@@ -95,11 +109,12 @@ class LinkedGroupsTest {
             Member(box, Conn.Online, board(reviews = listOf(Review("local", "demo", 3, "Fix", "sam", "https://example.test/pr/3"))), listOf(pane("w1:p1", "w1"))),
         )
         // Box's w1:p1 is its own pane, not Desk's: no row on Box claims it.
-        assertEquals(listOf("b1" to "w2:p1", "b2" to "w1:p1"), GroupBoard.loose(members, "").map { it.bridge.id to it.item.id })
+        fun list(book: AgentBook) = GroupBoard.list(members, book, "all", "")
+        assertEquals(listOf("b1" to "w2:p1", "b2" to "w1:p1"), list(AgentBook()).agents.map { it.bridge.id to it.item.id })
         // A pinned agent moves out of the loose ones into Pinned.
         val book = AgentBook().withPin("b2", members[1].panes[0], true)
-        assertEquals(listOf("b1" to "w2:p1"), GroupBoard.loose(members, "", book).map { it.bridge.id to it.item.id })
-        assertEquals(listOf("b2" to "w1:p1"), GroupBoard.pinned(members, "", book).map { it.bridge.id to it.item.id })
+        assertEquals(listOf("b1" to "w2:p1"), list(book).agents.map { it.bridge.id to it.item.id })
+        assertEquals(listOf("b2" to "w1:p1"), list(book).pinnedPanes.map { it.bridge.id to it.item.id })
         assertEquals(listOf("b1"), GroupBoard.reviews(members, "").map { it.bridge.id })
         assertEquals(2, GroupBoard.needsYou(members))
     }

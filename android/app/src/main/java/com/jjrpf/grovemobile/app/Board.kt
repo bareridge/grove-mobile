@@ -43,8 +43,8 @@ fun matchesQuery(r: Row, query: String): Boolean {
 }
 
 /** The rows in view, split into their groups in page order; a group with no rows is left out. */
-fun groupRows(rows: List<Row>, filter: String, query: String): List<Pair<String, List<Row>>> {
-    val shown = rows.filter { matchesFilter(it, filter) && matchesQuery(it, query) }
+fun groupRows(rows: List<Row>, filter: String, query: String, found: (Row) -> Boolean = { matchesQuery(it, query) }): List<Pair<String, List<Row>>> {
+    val shown = rows.filter { matchesFilter(it, filter) && found(it) }
     val (top, under) = nestEpicSteps(shown)
     return BOARD_GROUPS.mapNotNull { (key, _) ->
         val mine = top.filter { groveGroup(it) == key }.flatMap { listOf(it) + under[it.id].orEmpty() }
@@ -108,7 +108,9 @@ fun avatarLetter(name: String): String = name.trim().take(1).uppercase().ifEmpty
  * The line under a worktree's name: its repo, what its agent does, and what it is about. Left out as noise: an idle
  * agent, and a ticket whose key the folder's name already starts with (its status is in the sheet).
  */
-fun rowSubline(r: Row, agentKind: String = ""): String = buildList {
+fun rowSubline(r: Row, agentKind: String = "", name: String? = null): String = buildList {
+    // The name given to its agent comes first: it is what the person looks for.
+    add(name.orEmpty())
     add(r.repo)
     if (r.ticket.isNotEmpty() && r.folder != r.ticket && !r.folder.startsWith("${r.ticket}-")) add(r.ticket)
     when {

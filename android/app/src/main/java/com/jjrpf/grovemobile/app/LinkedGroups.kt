@@ -77,16 +77,20 @@ object GroupBoard {
         if (machine.isEmpty()) members else members.filter { it.bridge.id == machine }.ifEmpty { members }
 
     /**
-     * Every member's rows in the page's groups and order, each with its bridge: a group's rows
-     * are the first member's, then the next one's, in the bridge list's order. Epic steps stay
-     * under their own bridge's integration branch.
+     * Every member's lists ([boardList]) as one page's, each entry with its bridge: the first member's, then the
+     * next one's, in the bridge list's order. Epic steps stay under their own bridge's integration branch.
      */
-    fun groups(members: List<Member>, filter: String, query: String): List<Pair<String, List<OnBridge<Row>>>> {
-        val per = members.map { m -> m.bridge to groupRows(m.grove?.rows.orEmpty(), filter, query).toMap() }
-        return BOARD_GROUPS.mapNotNull { (key, _) ->
-            val rows = per.flatMap { (b, groups) -> groups[key].orEmpty().map { OnBridge(b, it) } }
-            if (rows.isEmpty()) null else key to rows
-        }
+    fun list(members: List<Member>, book: AgentBook, filter: String, query: String): BoardList<OnBridge<Row>, OnBridge<Pane>> {
+        val per = members.map { m -> m.bridge to boardList(m.bridge.id, m.grove?.rows.orEmpty(), m.panes, book, filter, query) }
+        fun <T> all(of: (BoardList<Row, Pane>) -> List<T>) = per.flatMap { (b, l) -> of(l).map { OnBridge(b, it) } }
+        return BoardList(
+            all { it.pinned }, all { it.pinnedPanes },
+            BOARD_GROUPS.mapNotNull { (key, _) ->
+                val rows = all { l -> l.groups.firstOrNull { it.first == key }?.second.orEmpty() }
+                if (rows.isEmpty()) null else key to rows
+            },
+            all { it.agents }, all { it.terminals },
+        )
     }
 
     /** Review requests from every member, the same PR once (from the first bridge that lists it). */
@@ -96,17 +100,6 @@ object GroupBoard {
             .filter { q.isEmpty() || "${it.item.repo} ${it.item.title} ${it.item.author}".contains(q, ignoreCase = true) }
             .distinctBy { it.item.url.ifEmpty { "${it.bridge.id}\u0000${it.item.repo}\u0000${it.item.number}" } }
     }
-
-    /** Panes no worktree claims on their own bridge, each with its bridge. */
-    fun loose(members: List<Member>, query: String, book: AgentBook = AgentBook()): List<OnBridge<Pane>> =
-        members.flatMap { m ->
-            val claimed = m.grove?.rows.orEmpty().flatMap { panesOf(it, m.panes) }.map { it.id }.toSet()
-            m.panes.filter { it.id !in claimed && !(it.agent.isNotEmpty() && book.pinned(m.bridge.id, it)) && paneMatches(it, book.label(m.bridge.id, it), query) }.map { OnBridge(m.bridge, it) }
-        }
-
-    /** The pinned agents on the machines in view, matching the search. */
-    fun pinned(members: List<Member>, query: String, book: AgentBook): List<OnBridge<Pane>> =
-        members.flatMap { m -> m.panes.filter { it.agent.isNotEmpty() && book.pinned(m.bridge.id, it) && paneMatches(it, book.label(m.bridge.id, it), query) }.map { OnBridge(m.bridge, it) } }
 
     /** What needs you on every member, for the Grove tab's badge. */
     fun needsYou(members: List<Member>): Int = members.sumOf { needsYouCount(it.grove?.rows.orEmpty(), it.panes) }

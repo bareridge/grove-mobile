@@ -15,17 +15,14 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -50,27 +47,22 @@ class AgentNaming(val book: AgentBook, val update: ((AgentBook) -> AgentBook) ->
 
 val LocalAgents = compositionLocalOf { AgentNaming(AgentBook()) {} }
 
-/** Long-press on an agent: name it, and pin it to the top of its page. */
+/** The name of an agent, asked from its sheet: blank goes back to the one it gets on its own. */
 @Composable
-fun AgentDialog(bridgeId: String, p: Pane, onClose: () -> Unit) {
+fun RenameDialog(bridgeId: String, p: Pane, onClose: () -> Unit) {
     val naming = LocalAgents.current
     val own = agentLabel(p)
     var name by remember { mutableStateOf(naming.book.label(bridgeId, p)) }
-    var pin by remember { mutableStateOf(naming.book.pinned(bridgeId, p)) }
     AlertDialog(
-        onDismissRequest = onClose,
-        title = { Text("This agent") },
+        onDismissRequest = onClose, containerColor = Panel, shape = RoundedCornerShape(22.dp),
+        title = { Text("Rename agent", color = OnBg) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.semantics { contentDescription = "Name" })
                 Text("Blank uses its own: $own", color = Quiet, style = MaterialTheme.typography.bodySmall)
-                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(pin, role = Role.Switch, onValueChange = { pin = it }), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Pinned at the top", Modifier.weight(1f))
-                    Switch(pin, onCheckedChange = null)
-                }
             }
         },
-        confirmButton = { TextButton(onClick = { naming.update { it.withName(bridgeId, p, name).withPin(bridgeId, p, pin) }; onClose() }) { Text("Save") } },
+        confirmButton = { TextButton(onClick = { naming.update { it.withName(bridgeId, p, name) }; onClose() }) { Text("Save") } },
         dismissButton = { TextButton(onClick = onClose) { Text("Cancel") } },
     )
 }

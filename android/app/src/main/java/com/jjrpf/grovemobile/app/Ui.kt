@@ -140,6 +140,7 @@ private fun BridgeRoot(model: AppModel, client: BridgeClient, notify: NotifyCont
     val g = grove?.without(hiddenGroves)
     var more by remember { mutableStateOf<Row?>(null) }
     var moreContinuing by remember { mutableStateOf<Row?>(null) }
+    var moreAgent by remember { mutableStateOf(false) }
     // The pane as the session has it now; if it vanished, the last we knew, so its screen can say it is gone.
     // With the bridge away and no session yet (the app opened offline), a saved chat opens from the phone's copy.
     val pane = openId?.let { id -> session?.panes?.firstOrNull { it.id == id } ?: last?.takeIf { it.id == id } ?: saved.firstOrNull { it.pane == id }?.toPane() }
@@ -148,9 +149,9 @@ private fun BridgeRoot(model: AppModel, client: BridgeClient, notify: NotifyCont
         BackHandler { openId = null; terminal = false }
         val draft by model.draft.collectAsState()
         val mine = draft?.takeIf { it.bridge == client.bridge.id && it.pane == pane.id }
-        // An agent outside any worktree has no sheet to open.
-        val row = g?.rows?.firstOrNull { r -> panesOf(r, session?.panes.orEmpty()).any { it.id == pane.id } }
-        val onMore: (() -> Unit)? = row?.let { r -> { more = r } }
+        // An agent outside any worktree has a sheet of its own; a plain terminal there has none.
+        val row = rowOf(g?.rows.orEmpty(), session?.panes.orEmpty(), pane.id)
+        val onMore: (() -> Unit)? = row?.let { r -> { more = r } } ?: if (pane.agent.isNotEmpty()) ({ moreAgent = true }) else null
         if (pane.chat && !terminal) ChatScreen(client, pane, onTerminal = { terminal = true }, draft = mine?.text.orEmpty(), onDraftUsed = model::draftUsed, onMore = onMore, secrets = secrets, worktree = SecretSelect.worktreeOf(pane, g?.rows.orEmpty(), session?.panes.orEmpty())) { openId = null }
         else {
             val input by model.input.collectAsState()
@@ -168,6 +169,7 @@ private fun BridgeRoot(model: AppModel, client: BridgeClient, notify: NotifyCont
             RowSheet(client, r, session?.panes.orEmpty(), groveName = info?.name?.takeIf { (g?.groves?.size ?: 0) > 1 }, epicsOn = false, secrets = secrets, onOpenPane = { more = null; openId = it.id; terminal = false },
                 onEpic = {}, onClose = { more = null }, handoffOn = Handoffs.offered(r, info), onContinue = { more = null; moreContinuing = r })
         }
+        if (moreAgent) AgentSheet(client.bridge.id, pane, null, onOpenPane = { moreAgent = false }, onClose = { moreAgent = false })
         moreContinuing?.let { r -> ContinueSheet(client, r, start, onClose = { moreContinuing = null }) }
     } else GroveHome(client, notify, secrets, onOpenPane = { openId = it.id }, hiddenGroves = hiddenGroves, model = model, start = start, onBack = onBack, updater = model.appUpdater)
 }

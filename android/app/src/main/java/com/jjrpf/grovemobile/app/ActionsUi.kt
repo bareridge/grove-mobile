@@ -80,6 +80,7 @@ fun RowSheet(client: BridgeClient, r: Row, panes: List<Pane>, groveName: String?
     var picking by remember { mutableStateOf<RowActionKind?>(null) }
     var sharing by remember { mutableStateOf(false) }
     var handing by remember { mutableStateOf(false) }
+    var renaming by remember { mutableStateOf<Pane?>(null) }
     val extensions by client.extensions.collectAsState()
     val switchRead = client.switches.collectAsState().value[r.grove]
     SwitchReads(client, listOf(r.grove), r.agentText)
@@ -87,7 +88,8 @@ fun RowSheet(client: BridgeClient, r: Row, panes: List<Pane>, groveName: String?
     val mine = panesOf(r, panes)
     val urgent = urgentPane(mine)
     val naming = LocalAgents.current
-    val actions = rowActions(r, urgent != null)
+    val bid = client.bridge.id
+    val named = sheetAgent(bid, mine, naming.book)
     val openUsage = LocalOpenUsage.current
     val openPreview = LocalOpenPreview.current
 
@@ -124,6 +126,7 @@ fun RowSheet(client: BridgeClient, r: Row, panes: List<Pane>, groveName: String?
         if (!client.act(id, "switch", subject(r), GroveDo.switch(id, r.grove, r.repo, r.folder, to, account, model))) client.notOnline()
         handing = false; onClose()
     }
+    renaming?.let { RenameDialog(bid, it) { renaming = null } }
     confirm?.let { a ->
         when (a.kind) {
             RowActionKind.Nudge -> TextPrompt("Nudge on #${r.nudge?.number}", r.nudge?.let(::nudgeDraft).orEmpty(), "Post comment", r.nudge?.let(::nudgeNotice).orEmpty(), onDone = { run(a, it) }, onClose = { confirm = null })
@@ -138,6 +141,7 @@ fun RowSheet(client: BridgeClient, r: Row, panes: List<Pane>, groveName: String?
     GroveSheet(onClose) {
         SheetTitle(r.folder, listOfNotNull(groveName?.let { "In $it" }, r.repo, r.branch.takeIf { it.isNotEmpty() && it != r.folder }).joinToString(" · "))
         if (r.summary.isNotEmpty()) Text(r.summary, color = OnBg, modifier = Modifier.padding(bottom = 6.dp))
+        worktreeName(bid, mine, naming.book)?.let { SheetKv("Name", it) }
         sheetFacts(r, mine).forEach { (k, v) -> SheetKv(k, v) }
         // A secret this worktree's agent is waiting on can be answered from here too.
         secrets?.let { SecretCards(it, "${r.repo}/${r.folder}") }
@@ -149,32 +153,60 @@ fun RowSheet(client: BridgeClient, r: Row, panes: List<Pane>, groveName: String?
         }
         // Where this grove has a timeline: what already moved this worktree between agents.
         SwitchTimeline(Switches.threadOf(switchRead, r.repo, r.folder))
-        val items = buildList {
-            actions.forEach { a ->
-                // Finish, Remove and Nudge ask first (finish and remove change things, a nudge notifies people).
-                val asks = a.kind == RowActionKind.Finish || a.kind == RowActionKind.Remove || a.kind == RowActionKind.Nudge
-                val picks = a.kind == RowActionKind.SwitchAgent || a.kind == RowActionKind.Mode
-                add(Triple(a.label, a.danger) { if (picks) picking = a.kind else if (asks) confirm = a else run(a) })
-            }
+        // What is offered is Listing.kt's; here each entry gets its words and what a tap does.
+        val offers = SheetFeatures(
+            epics = epicsOn,
             // Only where this grove's timeline was read (an older bridge or grove has no switch); grove checks the rest after the tap.
-            if (urgent != null && r.kind != "review" && r.kind != "main" && switchRead != null && switchRead.error.isEmpty())
-                add(Triple("Hand over to another agent…\nWith a note, across agents or accounts", false) { handing = true })
-            if (r.epic.isNotEmpty() && epicsOn) add(Triple("Epic ${r.epic}: its plan", false, onEpic))
+            handOver = switchRead != null && switchRead.error.isEmpty(),
             // Only where the bridge runs the share extension; whether watch links are on, it says once asked.
-            if (Share.EXTENSION in extensions.orEmpty() && r.kind != "review") add(Triple("Share links…", false) { sharing = true })
-            // Its tokens, cache hits and estimated cost, on every machine that ran it.
-            openUsage?.let { open -> add(Triple("Usage: tokens and cost", false) { onClose(); open(UsageFocus(Usage.worktreeOf(r.repo, r.folder), r.folder)) }) }
-            // Its dev servers, and the page of one in the app: the bridge says which ports there are and whether it can show them.
-            if (r.kind != "review") openPreview?.let { open -> add(Triple("Serve\nPreview a dev server in the app", false) { onClose(); open(PreviewFocus(client.bridge.id, r.grove, r.repo, r.folder)) }) }
+            share = Share.EXTENSION in extensions.orEmpty(),
+            usage = openUsage != null,
+            preview = openPreview != null,
             // Only where the row's grove says it has handoff (#48); grove checks the rest after the tap.
-            if (handoffOn) add(Triple("Continue on another machine…", false, onContinue))
-            // Its agent pinned to the top of the Grove page, like any other agent.
-            urgentPane(mine.filter { it.agent.isNotEmpty() })?.let { p ->
-                val on = naming.book.pinned(client.bridge.id, p)
-                add(Triple(if (on) "Unpin its agent" else "Pin its agent to the top", false) { naming.update { it.withPin(client.bridge.id, p, !on) }; onClose() })
+            handoff = handoffOn,
+        )
+        val items = sheetItems(bid, r, mine, naming.book, offers).map<SheetItem, Triple<String, Boolean, () -> Unit>> { item ->
+            when (item.kind) {
+                SheetItemKind.Action -> {
+                    val a = item.action!!
+                    // Finish, Remove and Nudge ask first (finish and remove change things, a nudge notifies people).
+                    val asks = a.kind == RowActionKind.Finish || a.kind == RowActionKind.Remove || a.kind == RowActionKind.Nudge
+                    val picks = a.kind == RowActionKind.SwitchAgent || a.kind == RowActionKind.Mode
+                    Triple(a.label, a.danger) { if (picks) picking = a.kind else if (asks) confirm = a else run(a) }
+                }
+                SheetItemKind.HandOver -> Triple("Hand over to another agent…\nWith a note, across agents or accounts", false) { handing = true }
+                SheetItemKind.Epic -> Triple("Epic ${r.epic}: its plan", false, onEpic)
+                SheetItemKind.Share -> Triple("Share links…", false) { sharing = true }
+                // Its tokens, cache hits and estimated cost, on every machine that ran it.
+                SheetItemKind.Usage -> Triple("Usage: tokens and cost", false) { onClose(); openUsage?.invoke(UsageFocus(Usage.worktreeOf(r.repo, r.folder), r.folder)); Unit }
+                // Its dev servers, and the page of one in the app: the bridge says which ports there are and whether it can show them.
+                SheetItemKind.Serve -> Triple("Serve\nPreview a dev server in the app", false) { onClose(); openPreview?.invoke(PreviewFocus(client.bridge.id, r.grove, r.repo, r.folder)); Unit }
+                SheetItemKind.Continue -> Triple("Continue on another machine…", false, onContinue)
+                SheetItemKind.Rename -> Triple("Rename…", false) { renaming = named }
+                SheetItemKind.Pin, SheetItemKind.Unpin -> Triple(pinLabel(item.kind), false) { naming.update { togglePin(bid, mine, it) }; onClose() }
             }
         }
         SheetMenu(items)
+        PillButton("Close", onClose, Modifier.fillMaxWidth().padding(top = 12.dp))
+    }
+}
+
+private fun pinLabel(kind: SheetItemKind) = if (kind == SheetItemKind.Unpin) "Unpin" else "Pin to the top"
+
+/** The same sheet for an agent in no worktree: its facts, Open, Rename and Pin, and nothing that needs a worktree. */
+@Composable
+fun AgentSheet(bridgeId: String, p: Pane, machine: String?, onOpenPane: (Pane) -> Unit, onClose: () -> Unit) {
+    var renaming by remember { mutableStateOf(false) }
+    val naming = LocalAgents.current
+    if (renaming) RenameDialog(bridgeId, p) { renaming = false }
+    GroveSheet(onClose) {
+        SheetTitle(naming.book.label(bridgeId, p), listOfNotNull(machine?.let { "On $it" }, "No worktree").joinToString(" · "))
+        agentFacts(p, naming.book.nameOf(bridgeId, p)).forEach { (k, v) -> SheetKv(k, v) }
+        PillButton("Open agent", { onOpenPane(p) }, Modifier.fillMaxWidth().padding(top = 14.dp), primary = true)
+        SheetMenu(sheetItems(bridgeId, null, listOf(p), naming.book).map { item ->
+            if (item.kind == SheetItemKind.Rename) Triple("Rename…", false) { renaming = true }
+            else Triple(pinLabel(item.kind), false) { naming.update { togglePin(bridgeId, listOf(p), it) }; onClose() }
+        })
         PillButton("Close", onClose, Modifier.fillMaxWidth().padding(top = 12.dp))
     }
 }
