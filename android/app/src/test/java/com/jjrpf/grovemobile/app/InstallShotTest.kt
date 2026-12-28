@@ -4,23 +4,20 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
-import org.junit.runner.RunWith
-import org.robolectric.RobolectricTestRunner
-import org.robolectric.RuntimeEnvironment
-import org.robolectric.Shadows.shadowOf
 
 /** Install in screenshot mode: nothing is opened, and nothing is left to open by itself afterwards. */
-@RunWith(RobolectricTestRunner::class)
 class InstallShotTest {
     @After fun off() { Shots.end(); Shots.say = {} }
 
     @Test fun `a refused install is not one waiting for permission`() {
-        val app = RuntimeEnvironment.getApplication()
+        var launched = 0
+        // Android doesn't allow it yet: the launch answers false, and the file waits while the person says so.
+        val notAllowed = { _: String -> launched++; false }
         Shots.start()
-        assertNull(AppInstaller.installOrWait(app, "/made-up/app.apk"))
-        assertNull(shadowOf(app).nextStartedActivity)
+        assertNull(AppInstaller.installOrWait("/made-up/app.apk", notAllowed))
+        assertEquals(0, launched)
         Shots.end()
-        // A new install of the app isn't allowed to install yet: the file waits while the person says so.
-        assertEquals("/made-up/app.apk", AppInstaller.installOrWait(app, "/made-up/app.apk"))
+        assertEquals("/made-up/app.apk", AppInstaller.installOrWait("/made-up/app.apk", notAllowed))
+        assertEquals(1, launched)
     }
 }
