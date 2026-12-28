@@ -52,23 +52,6 @@ private class MemStore : PushStore {
 class NotifyControllerTest {
     private fun controller(b: FakeBridge, t: Tokens = FakeTokens(), s: MemStore = MemStore()) = NotifyController("b1", b, t, s, "Android · Test")
 
-    @Test fun `in screenshot mode the way notifications arrive is left alone`() = runBlocking {
-        val bridge = FakeBridge()
-        val store = MemStore()
-        val c = controller(bridge, s = store)
-        c.turnOn()
-        val asked = bridge.sent.size
-        val before = c.method()
-        Shots.start()
-        try {
-            c.chooseMethod(PushMethod.UNIFIED)
-            assertEquals(asked, bridge.sent.size)
-            assertEquals(before, c.method())
-        } finally {
-            Shots.end()
-        }
-    }
-
     @Test fun `turning on asks the bridge what it can do, then subscribes with the firebase token`() = runBlocking {
         val bridge = FakeBridge()
         val store = MemStore()

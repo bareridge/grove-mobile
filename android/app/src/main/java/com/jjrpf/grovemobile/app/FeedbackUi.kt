@@ -10,13 +10,15 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.LinearProgressIndicator
@@ -78,9 +80,11 @@ internal fun FeedbackScreen(model: AppModel) {
         extensions.any { it != null } -> Feedback.UPDATE
         else -> "Not connected to a bridge yet. Your report is kept on the phone."
     }
+    // A Dialog window receives zero navigation-bar insets on Android even when full-screen, so read them from the main window here.
+    val bars = WindowInsets.systemBars
     Dialog(onDismissRequest = { Shots.report = false }, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         // Left to itself the dialog's window reaches under the navigation bar without being told so, and the last buttons
-        // can't be tapped. Filling the screen, it gets the bars' real insets, which the page pads for.
+        // can't be tapped. Filling the screen, it gets the same coordinates as the main window whose insets we pad for.
         val view = LocalView.current
         SideEffect {
             (view.parent as? DialogWindowProvider)?.window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
@@ -90,6 +94,7 @@ internal fun FeedbackScreen(model: AppModel) {
             picture = controller::picture, onEdit = controller::edit, onFlatten = controller::flatten, onRemove = controller::remove,
             onTake = { Shots.start() }, onSend = { textOnly -> client?.let { controller.send(it, facts, textOnly) } },
             onDiscard = controller::discard, onOpen = { uri.openUri(it) }, onClose = { Shots.report = false },
+            bars = bars,
         )
     }
 }
@@ -100,6 +105,7 @@ internal fun FeedbackContent(
     picture: (String) -> ByteArray?, onEdit: ((FeedbackDraft) -> FeedbackDraft) -> Unit, onFlatten: (String, ByteArray) -> Unit, onRemove: (String) -> Unit,
     onTake: () -> Unit, onSend: (Boolean) -> Unit, onDiscard: () -> Unit, onOpen: (String) -> Unit, onClose: () -> Unit,
     startInPreview: Boolean = false,
+    bars: WindowInsets = WindowInsets.systemBars,
 ) {
     val d = ui.draft
     var preview by rememberSaveable { mutableStateOf(startInPreview) }
@@ -108,12 +114,12 @@ internal fun FeedbackContent(
     val name = marking
     if (name != null && name in d.pictures) {
         val png = remember(name) { picture(name) }
-        MarkUp(d.pictures.indexOf(name) + 1, png, onDone = { flat -> if (flat != null) onFlatten(name, flat); marking = null })
+        MarkUp(d.pictures.indexOf(name) + 1, png, onDone = { flat -> if (flat != null) onFlatten(name, flat); marking = null }, bars = bars)
         return
     }
     BackHandler(enabled = preview) { preview = false }
     val status = ui.status
-    Column(Modifier.fillMaxSize().background(Bg).statusBarsPadding().navigationBarsPadding().imePadding()) {
+    Column(Modifier.fillMaxSize().background(Bg).windowInsetsPadding(bars.union(WindowInsets.ime))) {
         LargeHeader(own("Send feedback")) { ToolButton(own("Close"), onClose) { Icon(IconKind.Close, OnBg) } }
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             val filed = ui.filed

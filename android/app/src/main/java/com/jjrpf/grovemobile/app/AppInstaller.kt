@@ -47,8 +47,8 @@ object AppInstaller {
     }
 
     /**
-     * What a tap on Install does. Answers the file to install once Android allows it, when the person was sent to say so;
-     * null otherwise, also when screenshot mode refused the tap, which must never install later by itself.
+     * What a tap on Install does. Returns [filePath] when [launch] did not open the installer (such as
+     * when waiting for install permission); null when screenshot mode refused the tap or the installer opened.
      */
     fun installOrWait(filePath: String, launch: (String) -> Boolean): String? {
         if (Shots.refuse()) return null
