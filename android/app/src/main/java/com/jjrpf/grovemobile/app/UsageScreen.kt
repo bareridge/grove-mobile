@@ -166,7 +166,9 @@ private fun LazyListScope.plans(t: UsageTotals, days: Int, now: Long) {
                 p.split.forEach { s -> RowDivider(16.dp); PlanLines(s, t, days, now) }
                 p.unsplit?.let { r -> RowDivider(16.dp); UsageLine("Not split by plan", Usage.cost(r.usage.costUsd), Usage.detail(r.usage) + machinesNote(r.machines, t)) }
                 p.accounts.forEach { a -> RowDivider(16.dp); AccountLimits(a, now) }
-                p.models.forEach { r -> RowDivider(16.dp); UsageLine(r.name, Usage.cost(r.usage.costUsd), Usage.detail(r.usage)) }
+                // Under the plans a model's row would read as one more plan.
+                if (p.split.isNotEmpty() && p.models.isNotEmpty()) { RowDivider(16.dp); Text("Models, all plans", color = Quiet, fontSize = 13.sp, modifier = Modifier.padding(start = 16.dp, top = 12.dp)) }
+                p.models.forEachIndexed { i, r -> if (i > 0 || p.split.isEmpty()) RowDivider(16.dp); UsageLine(r.name, Usage.cost(r.usage.costUsd), Usage.detail(r.usage)) }
             }
         }
     }
