@@ -11,13 +11,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
@@ -226,7 +222,7 @@ internal fun SendProgressRow(progress: SendProgress, onCancel: () -> Unit) {
         val state = if (f != null) "${(f * 100f).toInt().coerceIn(0, 100)}%" else "In progress"
         if (f != null) androidx.compose.material3.LinearProgressIndicator(progress = { f }, Modifier.fillMaxWidth().semantics { contentDescription = progress.what; stateDescription = state })
         else androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth().semantics { contentDescription = progress.what; stateDescription = state })
-        if (progress.cancellable) LinkButton("Cancel") { onCancel() }
+        if (progress.cancellable) LinkButton(own("Cancel")) { onCancel() }
     }
 }
 
@@ -245,6 +241,6 @@ internal fun PickedFileRow(file: PickedSecretFile, enabled: Boolean = true, onCl
             Text(file.name.ifEmpty { "File" }, fontWeight = FontWeight.SemiBold)
             Text(fileSizeWords(file.size) + " · its contents stay hidden", color = Quiet, style = MaterialTheme.typography.bodySmall)
         }
-        if (enabled) LinkButton("Remove") { onClear() }
+        if (enabled) LinkButton(own("Remove")) { onClear() }
     }
 }

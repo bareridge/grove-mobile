@@ -2,7 +2,6 @@ package com.jjrpf.grovemobile.app
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,9 +16,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -34,11 +31,8 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -49,7 +43,7 @@ import androidx.compose.ui.unit.sp
 // The header and the rows of the Grove and Tickets lists: chosen from several tried in the edge app (docs/how-we-work.md).
 
 /** What a page's header says besides its search and filters. */
-internal class HeaderInfo(val title: String, val note: String, val noteBad: Boolean, val onNote: () -> Unit, val tools: @Composable RowScope.() -> Unit, val banner: @Composable () -> Unit = {})
+internal class HeaderInfo(val title: CharSequence, val note: String, val noteBad: Boolean, val onNote: () -> Unit, val tools: @Composable RowScope.() -> Unit, val banner: @Composable () -> Unit = {})
 
 /** One choice of filter chips, with the squares some of them wear. */
 internal class FilterSet(val chips: List<Pair<String, String>>, val current: String, val marks: Map<String, MarkStyle> = emptyMap(), val onPick: (String) -> Unit)
@@ -79,9 +73,9 @@ private fun TitleLine(info: HeaderInfo, query: String, onQuery: (String) -> Unit
                 Spacer(Modifier.width(8.dp))
                 SearchInput(query, onQuery, placeholder, modifier = Modifier.weight(1f).focusRequester(focus))
             }
-            ToolButton("Close the search", close) { Icon(IconKind.Close, OnBg, 22.dp) }
+            ToolButton(own("Close the search"), close) { Icon(IconKind.Close, OnBg, 22.dp) }
         } else {
-            Row(Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).clickable(onClickLabel = "Back to the bridges", onClick = info.onNote), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).clickable(onClickLabel = own("Back to the bridges"), onClick = info.onNote), verticalAlignment = Alignment.CenterVertically) {
                 Text(info.title, fontSize = 22.sp, fontWeight = FontWeight.Bold, color = OnBg, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                 Text(info.note, color = if (info.noteBad) Bad else Quiet, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 9.dp).weight(1f, fill = false))
             }
@@ -138,4 +132,4 @@ internal fun RowWords(name: String, sub: String, tag: (@Composable () -> Unit)? 
 
 /** The small amber dot of a row that needs a person; a screen reader hears the words. */
 @Composable
-internal fun NeedsDot() = Box(Modifier.size(9.dp).background(Warn, CircleShape).semantics { contentDescription = "Needs you" })
+internal fun NeedsDot() = Box(Modifier.size(9.dp).background(Warn, CircleShape).semantics { contentDescription = own("Needs you") })

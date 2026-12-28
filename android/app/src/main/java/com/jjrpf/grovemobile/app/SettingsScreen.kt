@@ -2,7 +2,6 @@ package com.jjrpf.grovemobile.app
 
 import android.content.Context
 import android.content.pm.PackageManager
-import androidx.compose.foundation.clickable
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
@@ -30,7 +29,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
-import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
@@ -77,59 +75,65 @@ fun SettingsScreen(
     }
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         // Settings opens from the cog in a page's header: Back (and the system Back) goes to Grove.
-        LargeHeader("Settings") { if (backButton) ToolButton("Back", onBack) { Icon(IconKind.Back, OnBg) } }
+        LargeHeader(own("Settings")) { if (backButton) ToolButton(own("Back"), onBack) { Icon(IconKind.Back, OnBg) } }
         val pad = PaddingValues(0.dp)
         LazyColumn(Modifier.padding(pad), contentPadding = PaddingValues(start = 22.dp, end = 22.dp, bottom = if (embedded) 110.dp else 32.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             // Repos sits here now that the bar is Grove, Tickets, Usage and Settings. Only where a bridge's page opened Settings.
             onRepos?.let { open ->
                 item(key = "repos") {
-                    Column(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClickLabel = "Repos", onClick = open).padding(top = 12.dp)) {
-                        Text("Repos", style = MaterialTheme.typography.titleMedium)
-                        Text("Every repo grove knows, its rules, and adding one.", color = quiet, style = MaterialTheme.typography.bodySmall)
+                    Column(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClickLabel = own("Repos"), onClick = open).padding(top = 12.dp)) {
+                        Text(own("Repos"), style = MaterialTheme.typography.titleMedium)
+                        Text(own("Every repo grove knows, its rules, and adding one."), color = quiet, style = MaterialTheme.typography.bodySmall)
                     }
                 }
             }
             // Notifications: one page, with this bridge's controls and the defaults a new device starts with.
             item(key = "notifications") {
                 val ui = notify?.ui?.collectAsState()?.value
-                Column(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClickLabel = "Notifications") { sub = NOTIFICATIONS }.padding(top = 12.dp)) {
-                    Text("Notifications", style = MaterialTheme.typography.titleMedium)
+                Column(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClickLabel = own("Notifications")) { sub = NOTIFICATIONS }.padding(top = 12.dp)) {
+                    Text(own("Notifications"), style = MaterialTheme.typography.titleMedium)
                     Text(notifyStatus(ui, notify != null), color = quiet, style = MaterialTheme.typography.bodySmall)
                 }
             }
             // The Grove vault: one page per bridge to see, change, add and forget what it remembers.
             if (bridges.isNotEmpty()) item(key = "vault") {
-                Column(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClickLabel = "Vault") { sub = VAULT }.padding(top = 12.dp)) {
-                    Text("Vault", style = MaterialTheme.typography.titleMedium)
-                    Text("See, change, add and forget the secrets a bridge remembers.", color = quiet, style = MaterialTheme.typography.bodySmall)
+                Column(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClickLabel = own("Vault")) { sub = VAULT }.padding(top = 12.dp)) {
+                    Text(own("Vault"), style = MaterialTheme.typography.titleMedium)
+                    Text(own("See, change, add and forget the secrets a bridge remembers."), color = quiet, style = MaterialTheme.typography.bodySmall)
                 }
             }
-            item { Heading("Look and feel") }
-            item(key = "theme") { PickerRow("Look", ThemeChoice.entries.map { it.key to it.label }, settings.theme.key) { k -> model.updateSettings { it.copy(theme = ThemeChoice.of(k)) } } }
+            item(key = "feedback") {
+                Column(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClickLabel = own("Send feedback")) { Shots.openReport() }.padding(top = 12.dp)) {
+                    Text(own("Send feedback"), style = MaterialTheme.typography.titleMedium)
+                    Text(own("A problem or an idea, with pictures that don't show your work."), color = quiet, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+            item { Heading(own("Look and feel")) }
+            item(key = "theme") { PickerRow(own("Look"), ThemeChoice.entries.map { it.key to it.label }, settings.theme.key) { k -> model.updateSettings { it.copy(theme = ThemeChoice.of(k)) } } }
             item(key = "haptics") {
                 val view = androidx.compose.ui.platform.LocalView.current
-                PickerRow("Feel: how firmly the phone buzzes", HAPTIC_CHOICES, settings.haptics) { k ->
+                PickerRow(own("Feel: how firmly the phone buzzes"), HAPTIC_CHOICES, settings.haptics) { k ->
                     model.updateSettings { it.copy(haptics = k) }
                     buzzPreview(view, k)
                 }
             }
 
-            item { Heading("Secrets") }
-            item { Text("Let an agent get a password or key from 1Password, only after you approve it here with your fingerprint. The app never sees the secret.", color = quiet, style = MaterialTheme.typography.bodySmall) }
-            if (bridges.isEmpty()) item { Text("Add a bridge first.", color = quiet) }
+            item { Heading(own("Secrets")) }
+            item { Text(own("Let an agent get a password or key from 1Password, only after you approve it here with your fingerprint. The app never sees the secret."), color = quiet, style = MaterialTheme.typography.bodySmall) }
+            if (bridges.isEmpty()) item { Text(own("Add a bridge first."), color = quiet) }
             bridges.forEach { b -> item(key = "secrets-${b.id}") { SecretsSettings(b.name, model.secrets(b)) } }
 
             if (choiceBridges.isNotEmpty()) {
-                item { Heading("Groves shown") }
+                item { Heading(own("Groves shown")) }
                 choiceBridges.forEach { b -> bridgeGroves(model, b, settings, quiet) }
             }
 
-            item { Heading("Updates") }
+            item { Heading(own("Updates")) }
             item { AppUpdateSection(model) }
             if (bridges.isNotEmpty()) {
-                item { Text("Bridges update themselves.", color = quiet, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp)) }
+                item { Text(own("Bridges update themselves."), color = quiet, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp)) }
                 item(key = "check-bridges") {
-                    TextButton(onClick = { bridges.forEach { b -> model.client(b).let { c -> if (c.conn.value == Conn.Online) c.checkForUpdate() } } }) { Text("Check bridges for updates") }
+                    TextButton(onClick = { bridges.forEach { b -> model.client(b).let { c -> if (c.conn.value == Conn.Online) c.checkForUpdate() } } }) { Text(own("Check bridges for updates")) }
                 }
                 // A bridge's own line appears once it has an answer to show.
                 bridges.forEach { b -> item(key = "update-${b.id}") { BridgeUpdate(model.client(b)) } }
@@ -165,12 +169,12 @@ private fun BridgeUpdate(client: BridgeClient) {
 }
 
 @Composable
-private fun Heading(text: String) =
+private fun Heading(text: CharSequence) =
     Text(text, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 20.dp, bottom = 4.dp))
 
 /** A labelled switch whose whole row is the touch target (and what a screen reader reads as one control). */
 @Composable
-private fun Switch(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+private fun Switch(label: CharSequence, checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(checked, role = Role.Switch, onValueChange = onChange), verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.weight(1f))
         androidx.compose.material3.Switch(checked, onCheckedChange = null)
@@ -187,10 +191,10 @@ private val HAPTIC_CHOICES = listOf("off" to "Off", "light" to "Light", "medium"
 
 /** A label with the current choice on one row; a tap lists the others. */
 @Composable
-private fun PickerRow(label: String, options: List<Pair<String, String>>, selected: String, onPick: (String) -> Unit) {
+private fun PickerRow(label: CharSequence, options: List<Pair<String, String>>, selected: String, onPick: (String) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box(Modifier.fillMaxWidth()) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button, onClickLabel = "Change: $label") { open = true }, verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button, onClickLabel = words(own("Change: "), label)) { open = true }, verticalAlignment = Alignment.CenterVertically) {
             Text(label, Modifier.weight(1f))
             Text(options.firstOrNull { it.first == selected }?.second ?: selected, color = MaterialTheme.colorScheme.primary)
         }
@@ -209,19 +213,19 @@ private fun NotificationsSettings(model: AppModel, notify: NotifyController?, on
     val settings by model.settings.collectAsState()
     val quiet = MaterialTheme.colorScheme.onSurfaceVariant
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
-        LargeHeader("Notifications") { ToolButton("Back", back) { Icon(IconKind.Back, OnBg) } }
+        LargeHeader(own("Notifications")) { ToolButton(own("Back"), back) { Icon(IconKind.Back, OnBg) } }
         LazyColumn(contentPadding = PaddingValues(start = 22.dp, end = 22.dp, bottom = if (embedded) 110.dp else 32.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             if (notify != null) item(key = "bridge") { NotifyCard(notify, online, groves) }
-            else item(key = "no-bridge") { Text("Open a bridge to set what it sends this phone.", color = quiet, style = MaterialTheme.typography.bodySmall) }
-            item { Heading("New devices") }
-            item { Text("What a new device is told about to begin with. Each device can still change its own.", color = quiet, style = MaterialTheme.typography.bodySmall) }
+            else item(key = "no-bridge") { Text(own("Open a bridge to set what it sends this phone."), color = quiet, style = MaterialTheme.typography.bodySmall) }
+            item { Heading(own("New devices")) }
+            item { Text(own("What a new device is told about to begin with. Each device can still change its own."), color = quiet, style = MaterialTheme.typography.bodySmall) }
             Settings.NOTICE_KINDS.forEach { kind ->
                 item(key = "kind-$kind") { Switch(Settings.kindLabel(kind), settings.notifyKinds[kind] != false) { on -> model.updateSettings { it.withKind(kind, on) } } }
             }
-            item(key = "quiet") { Switch("Quiet: nothing for now", settings.quiet) { on -> model.updateSettings { it.copy(quiet = on) } } }
-            item { Heading("On this phone") }
-            item(key = "ongoing") { Switch("Ongoing notification while agents work", settings.ongoing) { on -> model.updateSettings { it.copy(ongoing = on) } } }
-            item(key = "ongoing-note") { Text("Counts and the agent that changed last, quietly in the shade, from when this phone last heard from your machines. The Agents widget (add it from the home screen) shows the same, per machine. Needs the phone's notification permission.", color = quiet, style = MaterialTheme.typography.bodySmall) }
+            item(key = "quiet") { Switch(own("Quiet: nothing for now"), settings.quiet) { on -> model.updateSettings { it.copy(quiet = on) } } }
+            item { Heading(own("On this phone")) }
+            item(key = "ongoing") { Switch(own("Ongoing notification while agents work"), settings.ongoing) { on -> model.updateSettings { it.copy(ongoing = on) } } }
+            item(key = "ongoing-note") { Text(own("Counts and the agent that changed last, quietly in the shade, from when this phone last heard from your machines. The Agents widget (add it from the home screen) shows the same, per machine. Needs the phone's notification permission."), color = quiet, style = MaterialTheme.typography.bodySmall) }
         }
     }
 }

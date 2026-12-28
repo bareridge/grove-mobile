@@ -8,8 +8,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -19,8 +17,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -70,13 +66,13 @@ internal fun HandOverDialog(what: String, current: String, seen: Collection<Stri
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Choices(targets.map { it.id to it.label }, to) { to = it }
-                OutlinedTextField(account, { account = it }, modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Account (optional)" }, singleLine = true, label = { Text("Account (optional)") })
-                OutlinedTextField(model, { model = it }, modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Model (optional)" }, singleLine = true, label = { Text("Model (optional)") })
+                OutlinedTextField(account, { account = it }, modifier = Modifier.fillMaxWidth().semantics { contentDescription = own("Account (optional)") }, singleLine = true, label = { Text(own("Account (optional)")) })
+                OutlinedTextField(model, { model = it }, modifier = Modifier.fillMaxWidth().semantics { contentDescription = own("Model (optional)") }, singleLine = true, label = { Text(own("Model (optional)")) })
                 Text("grove waits for the agent to settle, then starts ${agentLabel(to)} with a note of the conversation. It refuses an agent still working or waiting on you. Can take up to 3 minutes.", color = Quiet, style = MaterialTheme.typography.bodySmall)
             }
         },
-        confirmButton = { TextButton(enabled = to.isNotEmpty() && (to != current || account.isNotBlank()), onClick = { onYes(to, account.trim(), model.trim()) }) { Text("Hand over", color = Accent, fontWeight = FontWeight.SemiBold) } },
-        dismissButton = { TextButton(onClick = onNo) { Text("Cancel", color = Quiet) } },
+        confirmButton = { TextButton(enabled = to.isNotEmpty() && (to != current || account.isNotBlank()), onClick = { onYes(to, account.trim(), model.trim()) }) { Text(own("Hand over"), color = Accent, fontWeight = FontWeight.SemiBold) } },
+        dismissButton = { TextButton(onClick = onNo) { Text(own("Cancel"), color = Quiet) } },
     )
 }
 
@@ -90,20 +86,20 @@ private fun BulkDialog(seen: Collection<String>, onNo: () -> Unit, onYes: (from:
     var account by remember { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onNo, containerColor = Panel, shape = RoundedCornerShape(22.dp),
-        title = { Text("Hand over sessions?", color = OnBg, fontWeight = FontWeight.Bold) },
+        title = { Text(own("Hand over sessions?"), color = OnBg, fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("From", color = Quiet, fontSize = 13.sp)
+                Text(own("From"), color = Quiet, fontSize = 13.sp)
                 Choices(agents.map { it.id to it.label }, from) { from = it }
-                Text("To", color = Quiet, fontSize = 13.sp)
+                Text(own("To"), color = Quiet, fontSize = 13.sp)
                 Choices(agents.map { it.id to it.label }, to) { to = it }
                 Choices(listOf("limited" to "Limited only", "all" to "All sessions"), if (limited) "limited" else "all") { limited = it == "limited" }
-                OutlinedTextField(account, { account = it }, modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Account (optional)" }, singleLine = true, label = { Text("Account (optional)") })
+                OutlinedTextField(account, { account = it }, modifier = Modifier.fillMaxWidth().semantics { contentDescription = own("Account (optional)") }, singleLine = true, label = { Text(own("Account (optional)")) })
                 Text("grove hands over each session on ${agentLabel(from)}${if (limited) " that shows a usage limit" else ""} to ${agentLabel(to)}, one result for the lot. Can take up to 5 minutes.", color = Quiet, style = MaterialTheme.typography.bodySmall)
             }
         },
-        confirmButton = { TextButton(enabled = from.isNotEmpty() && to.isNotEmpty() && (from != to || account.isNotBlank()), onClick = { onYes(from, to, limited, account.trim()) }) { Text("Hand over", color = Accent, fontWeight = FontWeight.SemiBold) } },
-        dismissButton = { TextButton(onClick = onNo) { Text("Cancel", color = Quiet) } },
+        confirmButton = { TextButton(enabled = from.isNotEmpty() && to.isNotEmpty() && (from != to || account.isNotBlank()), onClick = { onYes(from, to, limited, account.trim()) }) { Text(own("Hand over"), color = Accent, fontWeight = FontWeight.SemiBold) } },
+        dismissButton = { TextButton(onClick = onNo) { Text(own("Cancel"), color = Quiet) } },
     )
 }
 
@@ -146,7 +142,7 @@ fun SwitchesSheet(machines: List<SwitchesOn>, onClose: () -> Unit) {
         }
     }
     GroveSheet(onClose) {
-        SheetTitle("Agent switches", "One timeline per Desk or worktree, across agents and accounts. grove never blocks a switch; it says why when it refuses.")
+        SheetTitle(own("Agent switches"), "One timeline per Desk or worktree, across agents and accounts. grove never blocks a switch; it says why when it refuses.")
         machines.forEach { on ->
             if (on.name.isNotEmpty()) Text(on.name, color = OnBg, fontSize = 17.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 18.dp))
             val shown = on.groves.filter { it.error.isEmpty() }.ifEmpty { listOf(GroveInfo("", "", "", "", true)) }
@@ -156,11 +152,11 @@ fun SwitchesSheet(machines: List<SwitchesOn>, onClose: () -> Unit) {
                 read?.error?.takeIf { it.isNotEmpty() }?.let { Note(it) }
                 read?.threads?.forEach { SwitchTimeline(it, it.target) }
                 if (read != null && read.error.isEmpty()) {
-                    PillButton("Hand the Desk to another agent…", { desk = on to gv.id }, Modifier.fillMaxWidth().padding(top = 12.dp))
-                    PillButton("Hand over every limited session…", { bulk = on to gv.id }, Modifier.fillMaxWidth().padding(top = 8.dp))
+                    PillButton(own("Hand the Desk to another agent…"), { desk = on to gv.id }, Modifier.fillMaxWidth().padding(top = 12.dp))
+                    PillButton(own("Hand over every limited session…"), { bulk = on to gv.id }, Modifier.fillMaxWidth().padding(top = 8.dp))
                 }
             }
         }
-        PillButton("Close", onClose, Modifier.fillMaxWidth().padding(top = 12.dp))
+        PillButton(own("Close"), onClose, Modifier.fillMaxWidth().padding(top = 12.dp))
     }
 }

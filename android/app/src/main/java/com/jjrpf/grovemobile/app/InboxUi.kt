@@ -1,7 +1,6 @@
 package com.jjrpf.grovemobile.app
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -17,7 +16,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -159,8 +157,8 @@ internal fun InboxContent(
     val firstComputerName = computers.firstOrNull()?.bridge?.name.orEmpty()
 
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
-        LargeHeader("Inbox", note = note) {
-            ToolButton("Back", onBack) { Icon(IconKind.Back, OnBg) }
+        LargeHeader(own("Inbox"), note = note) {
+            ToolButton(own("Back"), onBack) { Icon(IconKind.Back, OnBg) }
         }
         LazyColumn(
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 32.dp),
@@ -170,10 +168,10 @@ internal fun InboxContent(
                 item(key = "how-to-send") {
                     Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(22.dp)) {
                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text("How to send a file here", fontWeight = FontWeight.Bold, color = OnBg)
+                            Text(own("How to send a file here"), fontWeight = FontWeight.Bold, color = OnBg)
                             Text(Inbox.howToSend(firstComputerName), color = Quiet, style = MaterialTheme.typography.bodySmall)
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                                TextButton(onClick = onDismissTip) { Text("Got it") }
+                                TextButton(onClick = onDismissTip) { Text(own("Got it")) }
                             }
                         }
                     }
@@ -210,7 +208,7 @@ internal fun InboxContent(
                                     avatar = null,
                                     end = {
                                         if (f.incomplete) SmallChip("Possibly incomplete", Tone.Warn)
-                                        Text("›", color = Quiet, fontSize = 20.sp)
+                                        Text(own("›"), color = Quiet, fontSize = 20.sp)
                                     },
                                 ) {
                                     RowName(f.name)
@@ -326,9 +324,9 @@ private fun InboxFileSheet(
         }
         error?.let { Text(it, color = Bad, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp)) }
         Spacer(Modifier.height(12.dp))
-        PillButton("Give to an agent", onGive, Modifier.fillMaxWidth(), primary = true, enabled = !busy)
+        PillButton(own("Give to an agent"), onGive, Modifier.fillMaxWidth(), primary = true, enabled = !busy)
         Spacer(Modifier.height(8.dp))
-        PillButton("Remove", onRemove, Modifier.fillMaxWidth(), danger = true, enabled = !busy)
+        PillButton(own("Remove"), onRemove, Modifier.fillMaxWidth(), danger = true, enabled = !busy)
     }
 }
 
@@ -352,13 +350,13 @@ private fun InboxAssignSheet(
             SheetTitle("Saved to ${done.assigned.repo}/${done.assigned.folder}", done.note)
             SheetKv("Attachment", done.assigned.relative)
             Spacer(Modifier.height(10.dp))
-            PillButton("Copy @path", { clipboard.setText(AnnotatedString(Inbox.mention(done.assigned))) }, Modifier.fillMaxWidth(), primary = true)
+            PillButton(own("Copy @path"), { clipboard.setText(AnnotatedString(Inbox.mention(done.assigned))) }, Modifier.fillMaxWidth(), primary = true)
             done.terminalPane?.let { pane ->
                 Spacer(Modifier.height(8.dp))
-                PillButton("Open terminal", { onOpenTerminal(pane.id) }, Modifier.fillMaxWidth())
+                PillButton(own("Open terminal"), { onOpenTerminal(pane.id) }, Modifier.fillMaxWidth())
             }
             Spacer(Modifier.height(8.dp))
-            PillButton("Done", onClose, Modifier.fillMaxWidth())
+            PillButton(own("Done"), onClose, Modifier.fillMaxWidth())
             return@GroveSheet
         }
 
@@ -410,7 +408,7 @@ private fun InboxAssignSheet(
             }
         }
         Spacer(Modifier.height(10.dp))
-        PillButton("Cancel", onClose, Modifier.fillMaxWidth(), enabled = !busy)
+        PillButton(own("Cancel"), onClose, Modifier.fillMaxWidth(), enabled = !busy)
     }
 }
 
@@ -425,7 +423,7 @@ private fun TargetRow(t: InboxTarget, enabled: Boolean, onClick: () -> Unit) {
             Text(t.label, fontWeight = FontWeight.SemiBold, color = OnBg)
             if (t.subline.isNotEmpty()) Text(t.subline, color = Quiet, style = MaterialTheme.typography.bodySmall)
         }
-        Text("›", color = Quiet, fontSize = 20.sp)
+        Text(own("›"), color = Quiet, fontSize = 20.sp)
     }
 }
 
@@ -443,7 +441,7 @@ internal fun InboxCard(snapshot: InboxSnapshot?, onClick: () -> Unit) {
                 } else if (attention) {
                     SmallChip(Inbox.describeStatus(true, true, "", snapshot).headline, Tone.Warn)
                 }
-                Text("›", color = Quiet, fontSize = 20.sp)
+                Text(own("›"), color = Quiet, fontSize = 20.sp)
             },
         ) {
             RowName("Inbox")
@@ -469,7 +467,7 @@ internal fun GroupInboxCard(snapshots: List<Pair<Bridge, InboxSnapshot?>>, onCli
             end = {
                 if (totalFiles > 0) SmallChip("$totalFiles", Tone.Ok, accent = true)
                 else if (anyProblem) SmallChip("Check", Tone.Warn)
-                Text("›", color = Quiet, fontSize = 20.sp)
+                Text(own("›"), color = Quiet, fontSize = 20.sp)
             },
         ) {
             RowName("Inbox")

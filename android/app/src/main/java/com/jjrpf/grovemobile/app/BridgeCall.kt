@@ -11,6 +11,7 @@ internal suspend fun callOver(calls: Calls, socket: () -> WebSocket?, type: Stri
 
 /** The same, for a request whose answer is a message of its own: that message, or a [BridgeError] with the bridge's own words. */
 internal suspend fun askOver(calls: Calls, socket: () -> WebSocket?, type: String, fields: JSONObject, timeoutMs: Long = 15_000): Msg {
+    if (!Shots.allowsType(type)) throw BridgeError(Shots.WHY)
     val ws = socket() ?: throw BridgeError("Not connected to the bridge.")
     val (id, answer) = calls.begin()
     try {

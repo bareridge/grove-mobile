@@ -280,7 +280,7 @@ class SecretsController(
     }
 
     /** Pairs this phone: makes the key (if there is none) and registers its public half with the one-time [code] the bridge's machine printed. */
-    suspend fun register(code: String) = guarded {
+    suspend fun register(code: String) = if (Shots.refuse()) Unit else guarded {
         if (!signer.supported) throw BridgeError(signer.why)
         val c = code.trim()
         if (c.isEmpty()) throw BridgeError("Enter the pairing code from the bridge's machine (bun run secrets:pair).")
@@ -458,6 +458,7 @@ class SecretsController(
 
     /** Forgets this phone's key for the bridge: it can no longer sign anything. (The bridge keeps the public half, which is harmless alone.) */
     fun revoke() {
+        if (Shots.refuse()) return
         signer.delete()
         store.setDeviceId(bridgeId, null)
         update { copy(registered = false, message = "This phone's key was deleted. Pair again to approve requests.") }

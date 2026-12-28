@@ -126,7 +126,7 @@ class NotifyController(
 
     private fun distributorsNow(): Pair<List<Distributor>, String?> = unified?.let { it.distributors() to it.chosen() } ?: (emptyList<Distributor>() to null)
 
-    suspend fun turnOn() = guarded { subscribe(state.value.subscription?.prefs ?: defaults()) }
+    suspend fun turnOn() = if (Shots.refuse()) Unit else guarded { subscribe(state.value.subscription?.prefs ?: defaults()) }
 
     private suspend fun subscribe(prefs: NoticePrefs) {
         val src = source()
@@ -141,7 +141,7 @@ class NotifyController(
         update { copy(subscription = sub, message = null) }
     }
 
-    suspend fun turnOff() = guarded { unsubscribe() }
+    suspend fun turnOff() = if (Shots.refuse()) Unit else guarded { unsubscribe() }
 
     private suspend fun unsubscribe() {
         val sub = state.value.subscription ?: return

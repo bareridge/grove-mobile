@@ -176,6 +176,7 @@ class ChatController(
     /** Sends the typed text with the finished attachments. False when nothing was sent (nothing to send, or one is still uploading). */
     fun submit(typed: String, agent: String): Boolean {
         val pane = paneFlow.value ?: return false
+        if (Shots.refuse()) return false
         if (attachFlow.value.any { it.state == Attachment.State.Uploading }) { noticeFlow.value = "Still uploading…"; return false }
         val text = ChatSend.text(typed, attachFlow.value.filter { it.state == Attachment.State.Done }.map { it.path }) ?: return false
         if (outbox != null) {
@@ -193,12 +194,13 @@ class ChatController(
     /** Shows [words] under the transcript in red until the next send. */
     fun say(words: String) { noticeFlow.value = words }
 
-    fun retry(key: String) { outbox?.retry(key) }
-    fun discard(key: String) { outbox?.discard(key) }
+    fun retry(key: String) { if (!Shots.refuse()) outbox?.retry(key) }
+    fun discard(key: String) { if (!Shots.refuse()) outbox?.discard(key) }
 
     fun choose(o: PromptOption) { paneFlow.value?.let { deliver(ChatSend.choose(ChatSend.ID_PREFIX + nextId++, it, o)) } }
     fun keys(keys: List<String>) { paneFlow.value?.let { deliver(ChatSend.keys(ChatSend.ID_PREFIX + nextId++, it, keys)) } }
     fun removeAttachment(id: Int) {
+        if (Shots.refuse()) return
         val a = attachFlow.value.firstOrNull { it.id == id } ?: return
         val u = a.upload
         if (u == null) { attachFlow.update { l -> l.filterNot { it.id == id } }; return }
@@ -207,12 +209,12 @@ class ChatController(
     }
 
     private fun upload(id: Int): UploadView? = attachFlow.value.firstOrNull { it.id == id }?.upload
-    fun pauseAttachment(id: Int) { upload(id)?.let { uploads?.pause(it.key) } }
-    fun resumeAttachment(id: Int) { upload(id)?.let { uploads?.resume(it.key) } }
+    fun pauseAttachment(id: Int) { if (Shots.refuse()) return; upload(id)?.let { uploads?.pause(it.key) } }
+    fun resumeAttachment(id: Int) { if (Shots.refuse()) return; upload(id)?.let { uploads?.resume(it.key) } }
     /** The person allows this upload on mobile data. */
-    fun allowMobile(id: Int) { upload(id)?.let { uploads?.allowMobile(it.key) } }
+    fun allowMobile(id: Int) { if (Shots.refuse()) return; upload(id)?.let { uploads?.allowMobile(it.key) } }
     /** After the app was killed the picked file may not be readable any more: it is picked again, and must be the same one. */
-    fun repickAttachment(id: Int, source: UploadSource) { upload(id)?.let { uploads?.repick(it.key, source) } }
+    fun repickAttachment(id: Int, source: UploadSource) { if (Shots.refuse()) return; upload(id)?.let { uploads?.repick(it.key, source) } }
 
     /** The big uploads of the open chat are what the manager says they are: this keeps the attachment list to that. */
     private fun syncUploads(views: Map<String, UploadView>) {
@@ -238,6 +240,7 @@ class ChatController(
      * [uri] says where the file is, to read it again after a kill.
      */
     fun attachPicked(name: String, preview: String, uri: String, source: UploadSource) {
+        if (Shots.refuse()) return
         val size = try { source.size } catch (e: Exception) { -1L }
         val limits = bigLimits
         val m = uploads
@@ -253,6 +256,7 @@ class ChatController(
 
     /** Uploads one picked file. [read] gives its bytes (null: it couldn't be read); it runs off the main thread. [preview] is a content Uri to draw a thumbnail from, for a picture. */
     fun attach(name: String, preview: String = "", read: () -> ByteArray?) {
+        if (Shots.refuse()) return
         val id = nextId++
         attachFlow.value = attachFlow.value + Attachment(id, name, Attachment.State.Uploading, preview = preview)
         scope.launch {
