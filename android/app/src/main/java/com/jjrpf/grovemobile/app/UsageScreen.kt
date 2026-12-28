@@ -277,7 +277,7 @@ private fun PlanLines(p: PlanUsage, t: UsageTotals, days: Int, now: Long) {
 private fun LoneLimits(p: PlanUsage, t: UsageTotals, now: Long) {
     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         val head = listOfNotNull(p.machines.joinToString(" + ").takeIf { t.counted > 1 }, Usage.asOf(p.at, now).takeIf { it.isNotEmpty() })
-        if (head.isNotEmpty()) Text(head.joinToString(" · "), color = Quiet, fontSize = 13.sp)
+        if (head.isNotEmpty()) Text("Limits " + head.joinToString(" · "), color = Quiet, fontSize = 13.sp)
         p.windows.forEach { w -> LimitBar(Usage.windowLabel(w.id), w.window, now) }
     }
 }
