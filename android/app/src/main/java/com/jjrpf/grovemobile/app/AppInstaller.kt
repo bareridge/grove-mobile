@@ -36,6 +36,7 @@ object AppInstaller {
      * app yet, opens Android's "Install unknown apps" setting instead and returns false.
      */
     fun launchInstall(context: Context, filePath: String): Boolean {
+        if (Shots.refuse()) return false
         if (!canInstallPackages(context)) {
             context.startActivity(unknownSourcesIntent(context))
             return false

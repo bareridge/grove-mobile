@@ -64,7 +64,7 @@ fun GroupRoot(model: AppModel, group: LinkedGroup, bridges: List<Bridge>, settin
         val member = members.firstOrNull { it.bridge.id == client.bridge.id }
         val row = rowOf(member?.grove?.rows.orEmpty(), member?.panes.orEmpty(), pane.id)
         val onMore: (() -> Unit)? = row?.let { r -> { more = r } } ?: if (pane.agent.isNotEmpty()) ({ moreAgent = true }) else null
-        val moreLabel = if (row != null) "Worktree actions" else "Actions"
+        val moreLabel = if (row != null) own("Worktree actions") else own("Actions")
         if (pane.chat && !terminal) ChatScreen(client, pane, onTerminal = { terminal = true }, onMore = onMore, moreLabel = moreLabel, secrets = model.secrets(client.bridge), worktree = member?.let { SecretSelect.worktreeOf(pane, it.grove?.rows.orEmpty(), it.panes) }) { close() }
         else {
             val input by model.input.collectAsState()
@@ -140,7 +140,7 @@ private fun GroupHome(group: LinkedGroup, clients: List<BridgeClient>, members: 
     val health = GroupBoard.health(members)
     // The bar has the pages and New; the header keeps only the cog for Settings.
     val tools: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {
-        ToolButton("Settings", { page = Nav.SETTINGS }) { Icon(IconKind.Gear, OnBg) }
+        ToolButton(own("Settings"), { page = Nav.SETTINGS }) { Icon(IconKind.Gear, OnBg) }
     }
     val needs = members.sumOf { m -> m.grove?.let { needsYouCount(it.rows, m.panes) } ?: 0 }
     val tabs = Nav.groupBar.mapNotNull { PAGE_TABS[it] }.map { if (it.key == Nav.GROVE) it.copy(badge = needs) else it }
@@ -178,7 +178,7 @@ private fun GroupHome(group: LinkedGroup, clients: List<BridgeClient>, members: 
                         g?.notes?.forEach { n -> item { Note("${m.bridge.name}: $n") } }
                     }
                     pinErrors.forEach { e -> item { Note(e) } }
-                    val pruneLink: @Composable () -> Unit = { LinkButton("Prune") { pruning = true } }
+                    val pruneLink: @Composable () -> Unit = { LinkButton(own("Prune")) { pruning = true } }
                     val agentRow = { p: OnBridge<Pane> -> agentSheet = OnBridge(p.bridge, p.item.id) }
                     // One worktree's row, the same in Pinned as in its group.
                     val worktree: @Composable (OnBridge<Row>, List<OnBridge<Row>>) -> Unit = { x, among ->

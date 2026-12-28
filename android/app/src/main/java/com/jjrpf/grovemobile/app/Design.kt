@@ -10,7 +10,6 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.content.contentReceiver
-import androidx.compose.foundation.clickable
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
@@ -24,7 +23,6 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.Stable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -51,14 +49,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -81,12 +77,8 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -150,7 +142,7 @@ internal fun toneColor(t: Tone): Color = when (t) { Tone.Quiet -> Quiet; Tone.Ok
 
 /** The large title with its page tools on the right (web's .large-bar). [note] is the small muted text beside the title. */
 @Composable
-fun LargeHeader(title: String, note: String? = null, noteBad: Boolean = false, onNote: (() -> Unit)? = null, tools: @Composable RowScope.() -> Unit) {
+fun LargeHeader(title: CharSequence, note: String? = null, noteBad: Boolean = false, onNote: (() -> Unit)? = null, tools: @Composable RowScope.() -> Unit) {
     Row(Modifier.fillMaxWidth().padding(start = 22.dp, end = 12.dp, top = 12.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(title, fontSize = 36.sp, lineHeight = 40.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.4).sp, color = OnBg)
         if (note != null) {
@@ -166,7 +158,7 @@ fun LargeHeader(title: String, note: String? = null, noteBad: Boolean = false, o
 
 /** A round 44dp tool button in the header. */
 @Composable
-fun ToolButton(description: String, onClick: () -> Unit, icon: @Composable () -> Unit) {
+fun ToolButton(description: CharSequence, onClick: () -> Unit, icon: @Composable () -> Unit) {
     val buzz = rememberBuzz()
     Box(
         Modifier.size(44.dp).clip(CircleShape).clickable(onClickLabel = description) { buzz(); onClick() }.semantics { contentDescription = description; role = Role.Button },
@@ -231,7 +223,7 @@ fun BoardRow(onClick: () -> Unit, onLong: (() -> Unit)? = null, nested: Boolean 
     val buzzLong = rememberBuzzLong()
     Row(
         Modifier.fillMaxWidth()
-            .combinedClickable(onClick = { buzz(); onClick() }, onLongClick = onLong?.let { { buzzLong(); it() } }, onLongClickLabel = onLong?.let { "More actions" })
+            .combinedClickable(onClick = { buzz(); onClick() }, onLongClick = onLong?.let { { buzzLong(); it() } }, onLongClickLabel = onLong?.let { own("More actions") })
             .padding(start = if (nested) 40.dp else 14.dp, end = 14.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -245,11 +237,12 @@ fun BoardRow(onClick: () -> Unit, onLong: (() -> Unit)? = null, nested: Boolean 
 @Composable
 fun Avatar(name: String, size: Dp = ROW_SQUARE, term: Boolean = false) {
     val shape = RoundedCornerShape(if (size >= 46.dp) 13.dp else 11.dp)
+    if (Shots.on) { Covered(Modifier.size(size).clip(shape)); return }
     Box(
         Modifier.size(size).clip(shape).background(if (term) Panel2 else Color(avatarColor(name))).clearAndSetSemantics {},
         contentAlignment = Alignment.Center,
     ) {
-        if (term) Text(">_", color = Quiet, fontSize = 15.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold)
+        if (term) Text(own(">_"), color = Quiet, fontSize = 15.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold)
         else Text(avatarLetter(name), color = Color.White, fontSize = (size.value * 0.48f).sp, fontWeight = FontWeight.Bold)
     }
 }
@@ -284,6 +277,8 @@ fun MachineSquare(mark: MarkStyle, name: String?, size: Dp = 22.dp) = Box(
     contentAlignment = Alignment.Center,
 ) {
     val icon = mark.icon
+    // A square's symbol may be the machine's initial: covered in screenshot mode.
+    if (Shots.on) return@Box
     if (icon != null) Text(String(Character.toChars(icon)), color = Color.White, fontSize = (size.value * 0.62f).sp, fontFamily = MaterialIconsFont, maxLines = 1, softWrap = false)
     else Text(mark.text, color = Color.White, fontSize = (size.value * (if (mark.text.length > 1 && mark.text.all { it.isLetterOrDigit() }) 0.4f else 0.5f)).sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
 }
@@ -308,7 +303,7 @@ fun WorkingSpinner() {
         val w = 2.5.dp.toPx()
         drawArc(c.copy(alpha = 0.28f), 0f, 360f, false, topLeft = Offset(w / 2, w / 2), size = androidx.compose.ui.geometry.Size(size.width - w, size.height - w), style = Stroke(w))
         drawArc(c, -90f, 90f, false, topLeft = Offset(w / 2, w / 2), size = androidx.compose.ui.geometry.Size(size.width - w, size.height - w), style = Stroke(w, cap = StrokeCap.Round))
-    }.semantics { contentDescription = "Working"; stateDescription = "In progress" })
+    }.semantics { contentDescription = own("Working"); stateDescription = own("In progress") })
 }
 
 /** A note card (web's .note): why something isn't drawn, or what a bridge said. */
@@ -320,14 +315,14 @@ fun Note(text: String, bad: Boolean = false) =
 fun EmptyNote(text: String) = Text(text, color = Quiet, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 48.dp))
 
 @Composable
-fun LinkButton(text: String, onClick: () -> Unit) {
+fun LinkButton(text: CharSequence, onClick: () -> Unit) {
     val buzz = rememberBuzz()
     Text(text, color = Accent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button) { buzz(); onClick() }.padding(horizontal = 4.dp, vertical = 6.dp))
 }
 
 // ---- The floating pill tab bar ----
 
-data class TabSpec(val key: String, val label: String, val icon: IconKind, val badge: Int = 0)
+data class TabSpec(val key: String, val label: CharSequence, val icon: IconKind, val badge: Int = 0)
 
 /** The floating pill of pages (web's .tabbar), with the red needs-you badge. */
 @Composable
@@ -346,7 +341,7 @@ fun FloatingTabBar(tabs: List<TabSpec>, current: String, onPick: (String) -> Uni
             val on = t.key == current
             Box(
                 Modifier.width(tabWidth).clip(RoundedCornerShape(28.dp)).background(if (on) OnBg.copy(alpha = 0.09f) else Color.Transparent)
-                    .clickable { buzz(); onPick(t.key) }.semantics { role = Role.Tab; selected = on; contentDescription = t.label + if (t.badge > 0) ", ${t.badge} need you" else "" },
+                    .clickable { buzz(); onPick(t.key) }.semantics { role = Role.Tab; selected = on; contentDescription = words(t.label, own(if (t.badge > 0) ", ${t.badge} need you" else "")) },
                 contentAlignment = Alignment.TopCenter,
             ) {
                 Column(Modifier.padding(top = 8.dp, bottom = 6.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -387,7 +382,7 @@ internal fun Modifier.belowTop(gap: androidx.compose.ui.unit.Density.() -> Int):
 }
 
 @Composable
-fun SheetTitle(title: String, hint: String = "") {
+fun SheetTitle(title: CharSequence, hint: CharSequence = "") {
     Text(title, fontSize = 22.sp, fontWeight = FontWeight.Bold, color = OnBg)
     if (hint.isNotEmpty()) Text(hint, fontSize = 14.sp, color = Quiet, modifier = Modifier.padding(top = 4.dp, bottom = 10.dp))
 }
@@ -403,7 +398,7 @@ fun SheetKv(k: String, v: String) {
 
 /** A pill button (web's .btn): [primary] is the accent one, [danger] the red one. */
 @Composable
-fun PillButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, primary: Boolean = false, danger: Boolean = false, enabled: Boolean = true) {
+fun PillButton(text: CharSequence, onClick: () -> Unit, modifier: Modifier = Modifier, primary: Boolean = false, danger: Boolean = false, enabled: Boolean = true) {
     val buzz = rememberBuzz()
     val bg = when { primary -> Accent; danger -> Bad.copy(alpha = 0.18f); else -> Panel2 }
     val fg = when { primary -> MaterialTheme.colorScheme.onPrimary; danger -> Bad; else -> OnBg }
@@ -416,15 +411,17 @@ fun PillButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier,
 
 /** The vertical menu of a sheet (web's .menu): items split by hairlines, the destructive one in red. */
 @Composable
-fun SheetMenu(items: List<Triple<String, Boolean, () -> Unit>>) {
+fun SheetMenu(items: List<Triple<CharSequence, Boolean, () -> Unit>>) {
     if (items.isEmpty()) return
     val buzz = rememberBuzz()
     Column(Modifier.fillMaxWidth().padding(top = 14.dp).clip(RoundedCornerShape(16.dp)).background(Panel2).padding(horizontal = 14.dp)) {
         items.forEachIndexed { i, (label, danger, go) ->
             if (i > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(Line))
             // A label may carry a second line, a hint, after a newline.
-            val head = label.substringBefore('\n')
-            val hint = label.substringAfter('\n', "")
+            // subSequence keeps which words are the app's own.
+            val cut = label.indexOf('\n')
+            val head = if (cut < 0) label else label.subSequence(0, cut)
+            val hint = if (cut < 0) "" else label.subSequence(cut + 1, label.length)
             Column(Modifier.fillMaxWidth().clickable { buzz(); go() }.padding(horizontal = 8.dp, vertical = 15.dp)) {
                 Text(head, fontSize = 17.sp, color = if (danger) Bad else OnBg)
                 if (hint.isNotEmpty()) Text(hint, fontSize = 13.sp, color = Quiet)
@@ -519,10 +516,10 @@ fun WithHaptics(level: String, content: @Composable () -> Unit) = CompositionLoc
 
 /** A pane's header (web's .bar): the inbox button back to the list, its name and place, and its state as a pill. */
 @Composable
-fun PaneHeader(title: String, sub: String, status: String, onBack: () -> Unit, onMore: (() -> Unit)? = null, moreLabel: String = "Worktree actions") {
+fun PaneHeader(title: String, sub: String, status: String, onBack: () -> Unit, onMore: (() -> Unit)? = null, moreLabel: CharSequence = own("Worktree actions")) {
     val buzz = rememberBuzz()
     Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Box(Modifier.size(42.dp).clip(CircleShape).clickable(role = Role.Button, onClickLabel = "Back to the list") { buzz(); onBack() }.semantics { contentDescription = "Back to the list" }, contentAlignment = Alignment.Center) { Icon(IconKind.Inbox, Accent, 26.dp) }
+        Box(Modifier.size(42.dp).clip(CircleShape).clickable(role = Role.Button, onClickLabel = own("Back to the list")) { buzz(); onBack() }.semantics { contentDescription = own("Back to the list") }, contentAlignment = Alignment.Center) { Icon(IconKind.Inbox, Accent, 26.dp) }
         Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(title, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (sub.isNotEmpty()) Text(sub, fontSize = 12.5.sp, color = Quiet, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -562,7 +559,7 @@ fun ChatStrip(model: String, pct: Int, onModel: () -> Unit = {}, onUsage: () -> 
         Text(model, Modifier.height(34.dp).alpha(if (modelBusy) 0.45f else 1f).clip(RoundedCornerShape(17.dp)).clickable(role = Role.Button, onClickLabel = if (modelBusy) "The model can't be switched while the agent works" else "Choose the model") { buzz(); onModel() }.border(1.dp, OnBg.copy(alpha = 0.14f), RoundedCornerShape(17.dp)).padding(horizontal = 14.dp).wrapContentHeight(Alignment.CenterVertically), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
         val color = if (pct >= 90) Bad else if (pct >= 70) Warn else Accent
         val track = Panel2
-        Row(Modifier.height(34.dp).clip(RoundedCornerShape(17.dp)).clickable(role = Role.Button, onClickLabel = "Show usage") { buzz(); onUsage() }.padding(start = 8.dp, end = 12.dp).semantics { contentDescription = "$pct percent of the context used" }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(Modifier.height(34.dp).clip(RoundedCornerShape(17.dp)).clickable(role = Role.Button, onClickLabel = own("Show usage")) { buzz(); onUsage() }.padding(start = 8.dp, end = 12.dp).semantics { contentDescription = "$pct percent of the context used" }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Box(Modifier.size(24.dp).drawBehind {
                 val w = 3.5f * size.minDimension / 28f
                 val inset = w / 2
@@ -597,10 +594,10 @@ internal fun Modifier.pasteReceiver(onPaste: ((android.net.Uri, String) -> Unit)
 fun Composer(text: String, onText: (String) -> Unit, placeholder: String, canSend: Boolean, onAttach: (() -> Unit)?, onSend: () -> Unit, working: Boolean = false, onStop: () -> Unit = {}, imeAction: ImeAction = ImeAction.Default, onImeAction: (() -> Unit)? = null, onPaste: ((android.net.Uri, String) -> Unit)? = null) {
     val buzz = rememberBuzz()
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (onAttach != null) Box(Modifier.size(44.dp).clip(CircleShape).border(1.dp, OnBg.copy(alpha = 0.14f), CircleShape).clickable(role = Role.Button, onClickLabel = "Attach a photo or file") { buzz(); onAttach() }.semantics { contentDescription = "Attach a photo or file" }, contentAlignment = Alignment.Center) { Icon(IconKind.Clip, Quiet, 22.dp) }
+        if (onAttach != null) Box(Modifier.size(44.dp).clip(CircleShape).border(1.dp, OnBg.copy(alpha = 0.14f), CircleShape).clickable(role = Role.Button, onClickLabel = own("Attach a photo or file")) { buzz(); onAttach() }.semantics { contentDescription = own("Attach a photo or file") }, contentAlignment = Alignment.Center) { Icon(IconKind.Clip, Quiet, 22.dp) }
         Box(Modifier.weight(1f).heightIn(min = 44.dp, max = 140.dp).border(1.dp, OnBg.copy(alpha = 0.14f), RoundedCornerShape(22.dp)).padding(horizontal = 16.dp, vertical = 11.dp), contentAlignment = Alignment.CenterStart) {
             if (text.isEmpty()) Text(placeholder, color = Quiet, fontSize = 16.sp, modifier = Modifier.clearAndSetSemantics {})
-            androidx.compose.foundation.text.BasicTextField(
+            BasicTextField(
                 text, onText, Modifier.fillMaxWidth().pasteReceiver(onPaste).semantics { contentDescription = placeholder }, textStyle = androidx.compose.ui.text.TextStyle(color = OnBg, fontSize = 16.sp),
                 cursorBrush = androidx.compose.ui.graphics.SolidColor(Accent), maxLines = 6,
                 keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.Sentences, imeAction = imeAction),
@@ -610,16 +607,16 @@ fun Composer(text: String, onText: (String) -> Unit, placeholder: String, canSen
         // While the agent works and nothing is written, the button is a red stop that interrupts it; write something and it is send again (queued).
         if (working && !canSend) Box(
             Modifier.size(44.dp).clip(CircleShape).border(1.dp, Bad.copy(alpha = 0.8f), CircleShape)
-                .clickable(role = Role.Button, onClickLabel = "Stop the agent") { buzz(); onStop() }
-                .semantics { contentDescription = "Stop the agent" },
+                .clickable(role = Role.Button, onClickLabel = own("Stop the agent")) { buzz(); onStop() }
+                .semantics { contentDescription = own("Stop the agent") },
             contentAlignment = Alignment.Center,
         ) { Box(Modifier.size(15.dp).background(Bad, RoundedCornerShape(3.dp))) }
         else Box(
             Modifier.size(44.dp).clip(CircleShape).border(1.dp, if (canSend) Accent.copy(alpha = 0.7f) else OnBg.copy(alpha = 0.14f), CircleShape)
-                .clickable(enabled = canSend, role = Role.Button, onClickLabel = "Send") { buzz(); onSend() }
-                .semantics { contentDescription = "Send" },
+                .clickable(enabled = canSend, role = Role.Button, onClickLabel = own("Send")) { buzz(); onSend() }
+                .semantics { contentDescription = own("Send") },
             contentAlignment = Alignment.Center,
-        ) { Text("\u2191", color = if (canSend) Accent else Quiet.copy(alpha = 0.6f), fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clearAndSetSemantics {}) }
+        ) { Text(own("\u2191"), color = if (canSend) Accent else Quiet.copy(alpha = 0.6f), fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clearAndSetSemantics {}) }
     }
 }
 

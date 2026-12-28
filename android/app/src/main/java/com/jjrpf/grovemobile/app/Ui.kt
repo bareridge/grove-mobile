@@ -2,7 +2,6 @@ package com.jjrpf.grovemobile.app
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,9 +28,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.darkColorScheme
@@ -50,9 +47,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewModelScope
@@ -119,6 +113,8 @@ fun AppRoot(model: AppModel) {
         // A prompt link opened on the phone shows over whatever is open.
         val opened by model.prompt.collectAsState()
         opened?.let { PromptLinkSheet(model, it) }
+        // The report page is a window of its own over whatever is open, which stays as it was underneath.
+        if (Shots.report) FeedbackScreen(model)
     } } } }
 }
 
@@ -157,7 +153,7 @@ private fun BridgeRoot(model: AppModel, client: BridgeClient, notify: NotifyCont
         // An agent outside any worktree has a sheet of its own; a plain terminal there has none.
         val row = rowOf(g?.rows.orEmpty(), session?.panes.orEmpty(), pane.id)
         val onMore: (() -> Unit)? = row?.let { r -> { more = r } } ?: if (pane.agent.isNotEmpty()) ({ moreAgent = true }) else null
-        val moreLabel = if (row != null) "Worktree actions" else "Actions"
+        val moreLabel = if (row != null) own("Worktree actions") else own("Actions")
         if (pane.chat && !terminal) ChatScreen(client, pane, onTerminal = { terminal = true }, draft = mine?.text.orEmpty(), onDraftUsed = model::draftUsed, onMore = onMore, moreLabel = moreLabel, secrets = secrets, worktree = SecretSelect.worktreeOf(pane, g?.rows.orEmpty(), session?.panes.orEmpty())) { openId = null }
         else {
             val input by model.input.collectAsState()
@@ -218,18 +214,18 @@ private fun BridgeListScreen(model: AppModel, bridges: List<Bridge>, groups: Lis
         containerColor = Bg,
         topBar = {
             TopAppBar(
-                title = { Text("Grove") },
+                title = { Text(own("Grove")) },
                 actions = {
-                    TextButton(onClick = { model.openSettings(true) }) { Text("Settings") }
+                    TextButton(onClick = { model.openSettings(true) }) { Text(own("Settings")) }
                     Box {
-                        TextButton(onClick = { menuOpen = true }, modifier = Modifier.semantics { contentDescription = "More options" }) { Text("⋮", color = Quiet, style = MaterialTheme.typography.titleLarge, modifier = Modifier.clearAndSetSemantics {}) }
+                        TextButton(onClick = { menuOpen = true }, modifier = Modifier.semantics { contentDescription = own("More options") }) { Text(own("⋮"), color = Quiet, style = MaterialTheme.typography.titleLarge, modifier = Modifier.clearAndSetSemantics {}) }
                         DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                             DropdownMenuItem(
-                                text = { Text("Check for app updates") },
+                                text = { Text(own("Check for app updates")) },
                                 onClick = { menuOpen = false; model.appUpdater.checkNow() },
                             )
                             DropdownMenuItem(
-                                text = { Text("Download latest APK") },
+                                text = { Text(own("Download latest APK")) },
                                 onClick = { menuOpen = false; uriHandler.openUri(model.appUpdater.directDownloadUrl()) },
                             )
                         }
@@ -238,8 +234,8 @@ private fun BridgeListScreen(model: AppModel, bridges: List<Bridge>, groups: Lis
             )
         },
         floatingActionButton = {
-            FloatingActionButton(onClick = { adding = true }, containerColor = Accent, contentColor = Bg, modifier = Modifier.semantics { contentDescription = "Add a bridge" }) {
-                Text("+", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.clearAndSetSemantics {})
+            FloatingActionButton(onClick = { adding = true }, containerColor = Accent, contentColor = Bg, modifier = Modifier.semantics { contentDescription = own("Add a bridge") }) {
+                Text(own("+"), style = MaterialTheme.typography.headlineMedium, modifier = Modifier.clearAndSetSemantics {})
             }
         },
     ) { pad ->
@@ -247,23 +243,23 @@ private fun BridgeListScreen(model: AppModel, bridges: List<Bridge>, groups: Lis
             AppUpdateBanner(model.appUpdater)
             if (bridges.isEmpty()) {
                 Column(Modifier.padding(24.dp)) {
-                    Text("No bridges yet", style = MaterialTheme.typography.titleMedium)
+                    Text(own("No bridges yet"), style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.size(8.dp))
-                    Text("A bridge runs next to your groves and herdr. Scan the QR code it shows (bun run pair on its machine), or type the https address tailscale serve prints for it. This phone needs the Tailscale app connected.", color = Quiet)
+                    Text(own("A bridge runs next to your groves and herdr. Scan the QR code it shows (bun run pair on its machine), or type the https address tailscale serve prints for it. This phone needs the Tailscale app connected."), color = Quiet)
                     Spacer(Modifier.size(12.dp))
-                    TextButton(onClick = { scanning = true }) { Text("Scan a QR code") }
+                    TextButton(onClick = { scanning = true }) { Text(own("Scan a QR code")) }
                 }
             } else {
                 LazyColumn(Modifier.weight(1f), contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     // Linked groups (#61) first: each opens its bridges' Grove pages as one.
-                    if (groups.isNotEmpty()) item(key = "groups-head") { Section("Linked groups") }
+                    if (groups.isNotEmpty()) item(key = "groups-head") { Section(own("Linked groups")) }
                     items(groups, key = { "group:" + it.id }) { g ->
                         LinkedGroupCard(g, bridges.filter { it.id in g.members }.map { model.client(it) }, onOpen = { if (g.usable) model.open(LinkedGroups.selectionOf(g)) else editing = g }, onEdit = { editing = g }, onDelete = { deleting = g })
                     }
                     if (bridges.size >= LinkedGroups.MIN_MEMBERS) item(key = "groups-new") {
-                        TextButton(onClick = { editing = LinkedGroup("", "", bridges.map { it.id }) }) { Text("New linked group") }
+                        TextButton(onClick = { editing = LinkedGroup("", "", bridges.map { it.id }) }) { Text(own("New linked group")) }
                     }
-                    if (groups.isNotEmpty()) item(key = "bridges-head") { Section("Bridges") }
+                    if (groups.isNotEmpty()) item(key = "bridges-head") { Section(own("Bridges")) }
                     items(bridges, key = { it.id }) { b ->
                         val i = bridges.indexOf(b)
                         BridgeCard(
@@ -294,18 +290,18 @@ private fun BridgeListScreen(model: AppModel, bridges: List<Bridge>, groups: Lis
         AlertDialog(
             onDismissRequest = { deleting = null },
             title = { Text("Delete the group ${g.name}?") },
-            text = { Text("Only the group goes: its bridges stay in the list, connected as before.") },
-            confirmButton = { TextButton(onClick = { model.removeGroup(g.id); deleting = null }) { Text("Delete", color = Bad) } },
-            dismissButton = { TextButton(onClick = { deleting = null }) { Text("Cancel") } },
+            text = { Text(own("Only the group goes: its bridges stay in the list, connected as before.")) },
+            confirmButton = { TextButton(onClick = { model.removeGroup(g.id); deleting = null }) { Text(own("Delete"), color = Bad) } },
+            dismissButton = { TextButton(onClick = { deleting = null }) { Text(own("Cancel")) } },
         )
     }
     removing?.let { b ->
         AlertDialog(
             onDismissRequest = { removing = null },
             title = { Text("Remove ${b.name}?") },
-            text = { Text("The bridge keeps running. This only forgets it on this phone.") },
-            confirmButton = { TextButton(onClick = { model.remove(b.id); removing = null }) { Text("Remove", color = Bad) } },
-            dismissButton = { TextButton(onClick = { removing = null }) { Text("Cancel") } },
+            text = { Text(own("The bridge keeps running. This only forgets it on this phone.")) },
+            confirmButton = { TextButton(onClick = { model.remove(b.id); removing = null }) { Text(own("Remove"), color = Bad) } },
+            dismissButton = { TextButton(onClick = { removing = null }) { Text(own("Cancel")) } },
         )
     }
 }
@@ -365,10 +361,10 @@ private fun LinkedGroupCard(group: LinkedGroup, clients: List<BridgeClient>, onO
                 }
                 Text(line, color = if (health.isNotEmpty() || !group.usable) Warn else Quiet, style = MaterialTheme.typography.bodySmall, maxLines = 2)
             }
-            TextButton(onClick = { menu = true }, modifier = Modifier.semantics { contentDescription = "Actions for ${group.name}" }) { Text("⋮", color = Quiet, style = MaterialTheme.typography.titleLarge, modifier = Modifier.clearAndSetSemantics {}) }
+            TextButton(onClick = { menu = true }, modifier = Modifier.semantics { contentDescription = "Actions for ${group.name}" }) { Text(own("⋮"), color = Quiet, style = MaterialTheme.typography.titleLarge, modifier = Modifier.clearAndSetSemantics {}) }
             androidx.compose.material3.DropdownMenu(menu, { menu = false }) {
-                androidx.compose.material3.DropdownMenuItem({ Text("Edit") }, { menu = false; onEdit() })
-                androidx.compose.material3.DropdownMenuItem({ Text("Delete", color = Bad) }, { menu = false; onDelete() })
+                androidx.compose.material3.DropdownMenuItem({ Text(own("Edit")) }, { menu = false; onEdit() })
+                androidx.compose.material3.DropdownMenuItem({ Text(own("Delete"), color = Bad) }, { menu = false; onDelete() })
             }
         }
     }
@@ -385,8 +381,8 @@ internal fun GroupDialog(group: LinkedGroup, bridges: List<Bridge>, onSave: (Str
         title = { Text(if (group.id.isEmpty()) "New linked group" else "Edit ${group.name}") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                OutlinedTextField(name, { name = it }, label = { Text("Name") }, placeholder = { Text("Home lab") }, singleLine = true, modifier = Modifier.semantics { contentDescription = "Name" })
-                Text("Bridges in it (two or more)", color = Quiet, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
+                OutlinedTextField(name, { name = it }, label = { Text(own("Name")) }, placeholder = { Text(own("Home lab")) }, singleLine = true, modifier = Modifier.semantics { contentDescription = own("Name") })
+                Text(own("Bridges in it (two or more)"), color = Quiet, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
                 bridges.forEach { b ->
                     val on = b.id in members
                     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(on, role = Role.Checkbox, onValueChange = { members = if (it) members + b.id else members - b.id }).padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -397,8 +393,8 @@ internal fun GroupDialog(group: LinkedGroup, bridges: List<Bridge>, onSave: (Str
                 problem?.let { Text(it, color = Bad, style = MaterialTheme.typography.bodySmall) }
             }
         },
-        confirmButton = { TextButton(onClick = { problem = onSave(name, members) }) { Text("Save") } },
-        dismissButton = { TextButton(onClick = onClose) { Text("Cancel") } },
+        confirmButton = { TextButton(onClick = { problem = onSave(name, members) }) { Text(own("Save")) } },
+        dismissButton = { TextButton(onClick = onClose) { Text(own("Cancel")) } },
     )
 }
 
@@ -409,23 +405,23 @@ internal fun AddBridgeDialog(onAdd: (String, String) -> String?, onScan: () -> U
     var problem by remember { mutableStateOf(startProblem) }
     AlertDialog(
         onDismissRequest = onClose,
-        title = { Text("Add a bridge") },
+        title = { Text(own("Add a bridge")) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(address, { address = it }, label = { Text("Address") }, placeholder = { Text("machine.tailnet.ts.net") }, singleLine = true, modifier = Modifier.semantics { contentDescription = "Address" })
-                OutlinedTextField(name, { name = it }, label = { Text("Name (optional)") }, singleLine = true, modifier = Modifier.semantics { contentDescription = "Name (optional)" })
+                OutlinedTextField(address, { address = it }, label = { Text(own("Address")) }, placeholder = { Text(own("machine.tailnet.ts.net")) }, singleLine = true, modifier = Modifier.semantics { contentDescription = own("Address") })
+                OutlinedTextField(name, { name = it }, label = { Text(own("Name (optional)")) }, singleLine = true, modifier = Modifier.semantics { contentDescription = own("Name (optional)") })
                 problem?.let { Text(it, color = Bad, style = MaterialTheme.typography.bodySmall) }
                 // The fallback, for a bridge this app can't use yet: its web app (only if it serves one, GM_WEB_ROOT).
                 TextButton(onClick = { problem = onWebApp(address); if (problem == null) onClose() }, contentPadding = PaddingValues(0.dp)) {
-                    Text("Open as web app (legacy)", color = Quiet, style = MaterialTheme.typography.bodySmall)
+                    Text(own("Open as web app (legacy)"), color = Quiet, style = MaterialTheme.typography.bodySmall)
                 }
             }
         },
-        confirmButton = { TextButton(onClick = { problem = onAdd(name, address); if (problem == null) onClose() }) { Text("Add") } },
+        confirmButton = { TextButton(onClick = { problem = onAdd(name, address); if (problem == null) onClose() }) { Text(own("Add")) } },
         dismissButton = {
             Row {
-                TextButton(onClick = onScan) { Text("Scan QR") }
-                TextButton(onClick = onClose) { Text("Cancel") }
+                TextButton(onClick = onScan) { Text(own("Scan QR")) }
+                TextButton(onClick = onClose) { Text(own("Cancel")) }
             }
         },
     )
@@ -435,7 +431,7 @@ internal fun AddBridgeDialog(onAdd: (String, String) -> String?, onScan: () -> U
 internal fun statusColor(status: String) = when (status) { "blocked" -> Warn; "working" -> Accent; "done" -> Accent; else -> Quiet }
 
 @Composable
-internal fun Section(text: String) = Text(text, color = Quiet, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 8.dp))
+internal fun Section(text: CharSequence) = Text(text, color = Quiet, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 8.dp))
 
 internal fun prWords(p: PrInfo) = when {
     p.state == "MERGED" -> "merged"
@@ -452,6 +448,8 @@ internal fun prWords(p: PrInfo) = when {
  */
 internal fun openLegacyWebApp(context: android.content.Context, address: String): String? {
     val url = BridgeAddress.parse(address) ?: return "That doesn't look like a bridge address: machine.tailnet.ts.net or https://…"
+    // The web app isn't masked.
+    if (Shots.refuse()) return Shots.WHY
     val intent = android.content.Intent(context, com.jjrpf.grovemobile.MainActivity::class.java)
         .putExtra(com.jjrpf.grovemobile.MainActivity.EXTRA_URL, url)
     if (context !is android.app.Activity) intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)

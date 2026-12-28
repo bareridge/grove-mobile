@@ -403,6 +403,7 @@ class AppUpdateController(
 
     /** Downloads [release] into [updatesDir], verifies size and SHA-256 (when published), and marks it ready to install. */
     fun download(release: ReleaseInfo) {
+        if (Shots.refuse()) return
         if (stateFlow.value is UpdateState.Downloading) return
         activeJob?.cancel()
         stateFlow.value = UpdateState.Downloading(release, 0L, release.size)

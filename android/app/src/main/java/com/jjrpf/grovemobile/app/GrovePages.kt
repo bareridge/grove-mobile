@@ -4,7 +4,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -13,7 +12,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -27,8 +25,6 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalUriHandler
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -39,10 +35,10 @@ import androidx.compose.ui.unit.sp
 // removed or finished is grove's, answered after the tap.
 
 internal val PAGE_TABS = mapOf(
-    "grove" to TabSpec("grove", "Grove", IconKind.Leaf),
-    "tickets" to TabSpec("tickets", "Tickets", IconKind.Ticket),
-    "usage" to TabSpec("usage", "Usage", IconKind.Usage),
-    "new" to TabSpec("new", "New", IconKind.Plus),
+    "grove" to TabSpec("grove", own("Grove"), IconKind.Leaf),
+    "tickets" to TabSpec("tickets", own("Tickets"), IconKind.Ticket),
+    "usage" to TabSpec("usage", own("Usage"), IconKind.Usage),
+    "new" to TabSpec("new", own("New"), IconKind.Plus),
 )
 
 /** What Start work needs to reach every bridge (#48): their connections, each one's hidden groves, and how to open a bridge's page. */
@@ -86,7 +82,7 @@ fun GroveHome(client: BridgeClient, notify: NotifyController, secrets: SecretsCo
     val backdrop = rememberBackdrop()
     Box(Modifier.fillMaxSize().statusBarsPadding()) {
         Column(Modifier.fillMaxSize().backdropSource(backdrop)) {
-            val title = PAGE_TABS[page]?.label ?: "Grove"
+            val title = PAGE_TABS[page]?.label ?: own("Grove")
             // Usage and Settings are whole pages with their own headers; the lists draw this one with their search and filters.
             val header = HeaderInfo(title, note, conn is Conn.Offline, onBack, tools) { updater?.let { AppUpdateBanner(it) } }
             when (page) {
@@ -94,7 +90,7 @@ fun GroveHome(client: BridgeClient, notify: NotifyController, secrets: SecretsCo
                 Nav.USAGE -> UsageScreen(model, UsageFocus(), onBack = { page = Nav.GROVE }, embedded = true)
                 Nav.SETTINGS ->
                     if (reposOpen) {
-                        LargeHeader("Repos", note, noteBad = conn is Conn.Offline, onNote = { reposOpen = false }) { ToolButton("Back", { reposOpen = false }) { Icon(IconKind.Back, OnBg) } }
+                        LargeHeader(own("Repos"), note, noteBad = conn is Conn.Offline, onNote = { reposOpen = false }) { ToolButton("Back", { reposOpen = false }) { Icon(IconKind.Back, OnBg) } }
                         ReposPage(client, g?.groves.orEmpty())
                     } else SettingsScreen(model, embedded = true, onRepos = { reposOpen = true }, notify = notify, online = conn is Conn.Online, groves = g?.groves.orEmpty(), startOn = settingsStart, onBack = { page = Nav.GROVE }, backButton = true)
                 else -> BoardPage(client, header, notify, secrets, g, panes, onOpenPane, onSheet = { sheet = it }, onAgentSheet = { agentSheet = it.id }, onEpic = { epicOpen = it }, onNotifications = { settingsStart = NOTIFICATIONS; page = Nav.SETTINGS })

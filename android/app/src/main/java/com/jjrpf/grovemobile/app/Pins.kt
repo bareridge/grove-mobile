@@ -122,6 +122,8 @@ class PinsController(
     var local: () -> AgentBook = { AgentBook() }
     var imported: () -> Boolean = { true }
     var onImported: () -> Unit = {}
+    /** The app is only looking (screenshot mode): nothing counts as a use, and nothing of the phone's is sent. */
+    var onlyLooking: () -> Boolean = { false }
 
     private val offeredFlow = MutableStateFlow(false)
     /** The bridge lists the extension. */
@@ -170,7 +172,7 @@ class PinsController(
     /** The bridge's session, with herdr connected: the import goes once, and a new or changed agent is asked about. */
     @Synchronized fun session(panes: List<Pane>) {
         if (!offeredFlow.value) return
-        if (!imported() && importing.isEmpty()) sendImport(panes)
+        if (!onlyLooking() && !imported() && importing.isEmpty()) sendImport(panes)
         val now = panes.filter { it.agent.isNotEmpty() }.map { "${it.id} ${it.sessionId}" }.toSet()
         if (now != asked && refresh()) asked = now
         flushOpens()
@@ -197,12 +199,13 @@ class PinsController(
 
     /** The person opened [pane]'s chat or terminal: one use. Kept until the bridge can be told. */
     @Synchronized fun opened(pane: String) {
+        if (onlyLooking()) return
         opens.add(pane)
         flushOpens()
     }
 
     private fun flushOpens() {
-        if (!said) return
+        if (!said || onlyLooking()) return
         if (!offeredFlow.value) { opens.clear(); return }
         val it = opens.iterator()
         while (it.hasNext()) {

@@ -9,7 +9,6 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -21,9 +20,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -63,8 +59,8 @@ fun AppUpdateBanner(updater: AppUpdateController, modifier: Modifier = Modifier)
                         ).joinToString(" · ")
                         if (detail.isNotEmpty()) Text(detail, color = Quiet, style = MaterialTheme.typography.bodySmall)
                     }
-                    TextButton(onClick = { updater.dismissBanner() }) { Text("Later") }
-                    TextButton(onClick = { updater.download(s.release) }) { Text("Update") }
+                    TextButton(onClick = { updater.dismissBanner() }) { Text(own("Later")) }
+                    TextButton(onClick = { updater.download(s.release) }) { Text(own("Update")) }
                 }
             }
         }
@@ -88,7 +84,7 @@ fun AppUpdateBanner(updater: AppUpdateController, modifier: Modifier = Modifier)
                 Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text("Ready to install ${s.release.version}", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
-                        if (!canInstall) Text("Allow installs from this app, then return to install.", color = Quiet, style = MaterialTheme.typography.bodySmall)
+                        if (!canInstall) Text(own("Allow installs from this app, then return to install."), color = Quiet, style = MaterialTheme.typography.bodySmall)
                     }
                     TextButton(onClick = {
                         if (!AppInstaller.launchInstall(context, s.filePath)) {
@@ -102,7 +98,7 @@ fun AppUpdateBanner(updater: AppUpdateController, modifier: Modifier = Modifier)
             Card(modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), colors = CardDefaults.cardColors(containerColor = Panel)) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(s.message, color = Bad, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                    TextButton(onClick = { updater.download(s.release) }) { Text("Retry") }
+                    TextButton(onClick = { updater.download(s.release) }) { Text(own("Retry")) }
                 }
             }
         }
@@ -143,18 +139,18 @@ fun AppUpdateSection(model: AppModel) {
             TextButton(
                 onClick = { model.appUpdater.checkNow() },
                 enabled = state !is UpdateState.Checking && state !is UpdateState.Downloading,
-            ) { Text("Check") }
+            ) { Text(own("Check")) }
         }
 
         when (val s = state) {
             UpdateState.Idle -> {}
-            UpdateState.Checking -> Text("Checking for app updates…", color = Quiet, style = MaterialTheme.typography.bodySmall)
+            UpdateState.Checking -> Text(own("Checking for app updates…"), color = Quiet, style = MaterialTheme.typography.bodySmall)
             is UpdateState.UpToDate -> Text("App is up to date (${s.currentVersion}).", color = Quiet, style = MaterialTheme.typography.bodySmall)
             is UpdateState.Available -> {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     val sizeText = s.release.size.takeIf { it > 0 }?.let { " (${formatBytes(it)})" } ?: ""
                     Text("Version ${s.release.version}$sizeText is available.", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                    TextButton(onClick = { model.appUpdater.download(s.release) }) { Text("Update") }
+                    TextButton(onClick = { model.appUpdater.download(s.release) }) { Text(own("Update")) }
                 }
             }
             is UpdateState.Downloading -> {
@@ -183,7 +179,7 @@ fun AppUpdateSection(model: AppModel) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text(s.message, color = Bad, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
                     if (s.release != null) {
-                        TextButton(onClick = { model.appUpdater.download(s.release) }) { Text("Retry") }
+                        TextButton(onClick = { model.appUpdater.download(s.release) }) { Text(own("Retry")) }
                     }
                 }
             }
@@ -191,7 +187,7 @@ fun AppUpdateSection(model: AppModel) {
 
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = { uriHandler.openUri(model.appUpdater.directDownloadUrl()) }) {
-                Text("Download latest APK")
+                Text(own("Download latest APK"))
             }
         }
     }

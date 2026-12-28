@@ -9,7 +9,7 @@ import org.junit.Test
 class NavTest {
     @Test fun `the bridge's bar is Grove, Tickets, Usage and New, each labelled`() {
         assertEquals(listOf("grove", "tickets", "usage", "new"), Nav.bridgeBar)
-        assertEquals(listOf("Grove", "Tickets", "Usage", "New"), Nav.bridgeBar.map { PAGE_TABS.getValue(it).label })
+        assertEquals(listOf("Grove", "Tickets", "Usage", "New"), Nav.bridgeBar.map { PAGE_TABS.getValue(it).label.toString() })
         // Four tabs, so each has an icon of its own.
         assertEquals(4, Nav.bridgeBar.map { PAGE_TABS.getValue(it).icon }.toSet().size)
     }
@@ -44,6 +44,6 @@ class NavTest {
         assertEquals(Nav.NEW, Nav.bridgeBar.last())
         assertEquals(Nav.NEW, Nav.groupBar.last())
         assertTrue(Nav.SETTINGS !in Nav.bridgeBar && Nav.SETTINGS !in Nav.groupBar)
-        assertEquals("New", PAGE_TABS.getValue(Nav.NEW).label)
+        assertEquals("New", PAGE_TABS.getValue(Nav.NEW).label.toString())
     }
 }

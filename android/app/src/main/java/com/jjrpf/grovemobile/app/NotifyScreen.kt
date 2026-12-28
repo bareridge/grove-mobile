@@ -4,7 +4,6 @@ import android.Manifest
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -18,7 +17,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
-import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -31,9 +29,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -155,7 +150,7 @@ fun NotifyCard(controller: NotifyController, online: Boolean, groves: List<Grove
     val sub = ui.subscription
     Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Panel)) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("Notifications", fontWeight = FontWeight.SemiBold)
+            Text(own("Notifications"), fontWeight = FontWeight.SemiBold)
             // Firebase or UnifiedPush, where the build has both and the bridge offers UnifiedPush (or it is already the way). Without Firebase compiled in, UnifiedPush is the only way and there is no choice to draw.
             if (showMethodChoice(ui)) MethodRow(ui.method, !ui.busy && !ui.loading) { scope.launch { controller.chooseMethod(it) } }
             if (ui.method == PushMethod.UNIFIED) DistributorRows(ui, controller)
@@ -177,18 +172,18 @@ fun NotifyCard(controller: NotifyController, online: Boolean, groves: List<Grove
                         KIND_LABELS.forEach { (kind, label) -> ToggleRow(label, sub.prefs.kinds[kind] != false, !ui.busy) { scope.launch { controller.setKind(kind, it) } } }
                         // Per grove only where there is a choice to make.
                         if (groves.size > 1) {
-                            Text("From", color = Quiet, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp))
+                            Text(own("From"), color = Quiet, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp))
                             groves.forEach { g -> ToggleRow(g.name, sub.prefs.groveOn(g.id), !ui.busy) { scope.launch { controller.setGrove(g.id, it) } } }
                         }
                         // Agent messages, per worktree: only worktrees that have sent one (or are muted already) are offered.
                         val worktrees = muteChoices(ui.messages, sub.prefs)
                         if (worktrees.isNotEmpty()) {
-                            Text("Agent messages from", color = Quiet, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp))
+                            Text(own("Agent messages from"), color = Quiet, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp))
                             worktrees.forEach { w -> ToggleRow(w, sub.prefs.worktreeOn(w), !ui.busy) { scope.launch { controller.setWorktree(w, it) } } }
                         }
                         QuietHoursRows(sub.prefs.quietHours, !ui.busy) { scope.launch { controller.setQuietHours(it) } }
                         ToggleRow("Quiet (nothing for now)", sub.prefs.quiet, !ui.busy) { scope.launch { controller.setQuiet(it) } }
-                        TextButton(onClick = { scope.launch { controller.test() } }, enabled = !ui.busy) { Text("Send a test") }
+                        TextButton(onClick = { scope.launch { controller.test() } }, enabled = !ui.busy) { Text(own("Send a test")) }
                         val lastWake = remember(ui) { PrefsPushStore(context).lastWake }
                         if (lastWake.isNotEmpty()) Text(lastWake, color = Quiet, style = MaterialTheme.typography.bodySmall)
                     }
@@ -207,7 +202,7 @@ fun bridgeCannotPush(method: String): String =
 @Composable
 private fun MethodRow(method: String, enabled: Boolean, onChoose: (String) -> Unit) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text("Delivered by", Modifier.weight(1f), color = Quiet, style = MaterialTheme.typography.bodySmall)
+        Text(own("Delivered by"), Modifier.weight(1f), color = Quiet, style = MaterialTheme.typography.bodySmall)
         for ((id, label) in listOf(PushMethod.FCM to "Firebase", PushMethod.UNIFIED to "UnifiedPush")) {
             val on = method == id
             val pick = { if (!on) onChoose(id) }
@@ -248,9 +243,9 @@ private fun QuietHoursRows(hours: QuietHours?, enabled: Boolean, onChange: (Quie
 private fun TimeRow(label: String, minutes: Int, enabled: Boolean, onChange: (Int) -> Unit) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.weight(1f), color = Quiet)
-        TextButton(onClick = { onChange(QuietHours.step(minutes, -1)) }, enabled = enabled, modifier = Modifier.semantics { contentDescription = "$label half an hour earlier" }) { Text("−", modifier = Modifier.clearAndSetSemantics {}) }
+        TextButton(onClick = { onChange(QuietHours.step(minutes, -1)) }, enabled = enabled, modifier = Modifier.semantics { contentDescription = "$label half an hour earlier" }) { Text(own("−"), modifier = Modifier.clearAndSetSemantics {}) }
         Text(QuietHours.clock(minutes), fontWeight = FontWeight.SemiBold)
-        TextButton(onClick = { onChange(QuietHours.step(minutes, 1)) }, enabled = enabled, modifier = Modifier.semantics { contentDescription = "$label half an hour later" }) { Text("+", modifier = Modifier.clearAndSetSemantics {}) }
+        TextButton(onClick = { onChange(QuietHours.step(minutes, 1)) }, enabled = enabled, modifier = Modifier.semantics { contentDescription = "$label half an hour later" }) { Text(own("+"), modifier = Modifier.clearAndSetSemantics {}) }
     }
 }
 

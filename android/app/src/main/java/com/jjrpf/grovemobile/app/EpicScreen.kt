@@ -12,16 +12,13 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.clickable
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
@@ -33,9 +30,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -89,8 +83,8 @@ fun EpicScreen(client: BridgeClient, ref: EpicRef, groveName: String?, feature: 
         topBar = {
             TopAppBar(
                 title = { Text(ref.epic) },
-                navigationIcon = { TextButton(onClick = onBack) { Text("‹ Grove") } },
-                actions = { if (p != null) TextButton(onClick = { dialog = Dlg.Add }) { Text("Add a step") } },
+                navigationIcon = { TextButton(onClick = onBack) { Text(own("‹ Grove")) } },
+                actions = { if (p != null) TextButton(onClick = { dialog = Dlg.Add }) { Text(own("Add a step")) } },
             )
         },
     ) { pad ->
@@ -100,7 +94,7 @@ fun EpicScreen(client: BridgeClient, ref: EpicRef, groveName: String?, feature: 
                 return@LazyColumn
             }
             if (doc == null) item { Text("Reading ${ref.epic}…", color = Quiet) }
-            doc?.error?.takeIf { it.isNotEmpty() }?.let { err -> item { Text(err, color = Bad) }; item { TextButton(onClick = { client.send(Epics.get(ref.grove, ref.epic, true).toString()) }) { Text("Refresh") } } }
+            doc?.error?.takeIf { it.isNotEmpty() }?.let { err -> item { Text(err, color = Bad) }; item { TextButton(onClick = { client.send(Epics.get(ref.grove, ref.epic, true).toString()) }) { Text(own("Refresh")) } } }
             if (p == null) return@LazyColumn
             val next = Epics.nextStep(p)
             item { Head(p, groveName, next, onStart = { r -> dialog = confirmStart(p, r) }, onOpenPr = { uri.openUri(it) }) }
@@ -116,8 +110,8 @@ fun EpicScreen(client: BridgeClient, ref: EpicRef, groveName: String?, feature: 
                 item { Section(label) }
                 itemsIndexed(rows) { i, r -> StepCard(r, i, next === r, onClick = { dialog = Dlg.Step(r) }) }
             }
-            if (p.rows.isEmpty()) item { Text("No steps yet. Add one.", color = Quiet) }
-            item { TextButton(onClick = { client.send(Epics.get(ref.grove, ref.epic, true).toString()) }) { Text("Refresh") } }
+            if (p.rows.isEmpty()) item { Text(own("No steps yet. Add one."), color = Quiet) }
+            item { TextButton(onClick = { client.send(Epics.get(ref.grove, ref.epic, true).toString()) }) { Text(own("Refresh")) } }
         }
     }
 
@@ -128,12 +122,12 @@ fun EpicScreen(client: BridgeClient, ref: EpicRef, groveName: String?, feature: 
         is Dlg.Confirm -> AlertDialog(
             onDismissRequest = { dialog = null }, title = { Text(d.title) }, text = { Text(d.text) },
             confirmButton = { TextButton(onClick = { run(d.ask) }) { Text(d.verb) } },
-            dismissButton = { TextButton(onClick = { dialog = null }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { dialog = null }) { Text(own("Cancel")) } },
         )
         is Dlg.Waiting -> AlertDialog(
             onDismissRequest = {}, title = { Text("${Epics.verbs[d.ask.action]} ${d.ask.key ?: "a step"}") },
             text = { Text("grove epic ${ref.epic} is on it… This can take a few minutes.", color = Quiet) },
-            confirmButton = { TextButton(onClick = { dialog = null }) { Text("Close") } },
+            confirmButton = { TextButton(onClick = { dialog = null }) { Text(own("Close")) } },
         )
         is Dlg.Result -> {
             val anyway = Epics.offersAnyway(d.ask.action, d.ok, d.out, d.ask.anyway)
@@ -142,8 +136,8 @@ fun EpicScreen(client: BridgeClient, ref: EpicRef, groveName: String?, feature: 
                 onDismissRequest = { dialog = null },
                 title = { Text(if (d.ok) "$verb ${d.ask.key ?: "a step"}: done" else if (anyway) "grove asks first" else "grove refused") },
                 text = { Text(d.out.ifEmpty { if (d.ok) "Done." else "No output." }, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall, modifier = Modifier.verticalScroll(rememberScrollState())) },
-                confirmButton = { if (anyway) TextButton(onClick = { run(d.ask.copy(anyway = true)) }) { Text("$verb anyway", color = Warn) } else TextButton(onClick = { dialog = null }) { Text("OK") } },
-                dismissButton = if (anyway) ({ TextButton(onClick = { dialog = null }) { Text("Cancel") } }) else null,
+                confirmButton = { if (anyway) TextButton(onClick = { run(d.ask.copy(anyway = true)) }) { Text("$verb anyway", color = Warn) } else TextButton(onClick = { dialog = null }) { Text(own("OK")) } },
+                dismissButton = if (anyway) ({ TextButton(onClick = { dialog = null }) { Text(own("Cancel")) } }) else null,
             )
         }
     }
@@ -164,10 +158,10 @@ private fun Head(p: EpicPlan, groveName: String?, next: EpicRow?, onStart: (Epic
             if (p.ahead != null && p.behind != null) Kv("Against main", "${p.ahead} ahead, ${p.behind} behind")
             p.pr?.let { pr ->
                 val text = listOf("#${pr.number} ${pr.state}", pr.checks.takeIf { it.isNotEmpty() }?.let { "checks $it" }).filterNotNull().joinToString(", ")
-                Row { Text("Integration PR  ", color = Quiet, style = MaterialTheme.typography.bodySmall); Text(text, color = Accent, style = MaterialTheme.typography.bodySmall, modifier = Modifier.clickable(enabled = pr.url.isNotEmpty()) { onOpenPr(pr.url) }) }
+                Row { Text(own("Integration PR  "), color = Quiet, style = MaterialTheme.typography.bodySmall); Text(text, color = Accent, style = MaterialTheme.typography.bodySmall, modifier = Modifier.clickable(enabled = pr.url.isNotEmpty()) { onOpenPr(pr.url) }) }
             }
             Kv("Steps", "${p.done} of ${p.steps} done")
-            LinearProgressIndicator(progress = { if (p.steps > 0) p.done.toFloat() / p.steps else 0f }, modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Epic progress"; stateDescription = "${p.done} of ${p.steps} steps done" }, color = Accent, trackColor = Bg)
+            LinearProgressIndicator(progress = { if (p.steps > 0) p.done.toFloat() / p.steps else 0f }, modifier = Modifier.fillMaxWidth().semantics { contentDescription = own("Epic progress"); stateDescription = "${p.done} of ${p.steps} steps done" }, color = Accent, trackColor = Bg)
             if (next != null) TextButton(onClick = { onStart(next) }) { Text("Start ${next.key}", color = Accent) }
         }
     }
@@ -220,13 +214,13 @@ private fun StepDialog(p: EpicPlan, r: EpicRow, onClose: () -> Unit, onPr: (Stri
                 if (r.waitsOn.isNotEmpty()) Kv("Waits on", Epics.waitsText(r))
                 Kv("Worktree", w?.let { it.folder + if (it.elsewhere) " (in ${it.repo})" else "" } ?: "not started")
                 if (pr != null) Kv("PR", listOfNotNull("#${pr.number} ${pr.state}", "conflicts".takeIf { pr.mergeable == "conflicting" }, pr.checks.takeIf { it.isNotEmpty() }?.let { "checks $it" }, "goes to ${pr.base}".takeIf { pr.elsewhere }).joinToString(", "))
-                if (pr != null && pr.url.isNotEmpty()) TextButton(onClick = { onPr(pr.url) }) { Text("Open the PR", color = Accent) }
-                if (step && open && r.worktrees.isEmpty()) TextButton(onClick = { onAction(confirmStart(p, r)) }) { Text("Start this step…") }
-                if (step && pr != null && pr.ghState == "OPEN") TextButton(onClick = { onAction(Dlg.Confirm("Merge ${r.key} into the branch?", Epics.mergeText(p, r), "Merge", Ask("epic-merge", r.key, null, false))) }) { Text("Merge its PR into the branch…") }
-                if (step && open) TextButton(onClick = { onAction(Dlg.Confirm("Mark ${r.key} done?", Epics.doneText(r), "Mark done", Ask("epic-done", r.key, null, false))) }) { Text("Mark done: worked on the branch itself…") }
+                if (pr != null && pr.url.isNotEmpty()) TextButton(onClick = { onPr(pr.url) }) { Text(own("Open the PR"), color = Accent) }
+                if (step && open && r.worktrees.isEmpty()) TextButton(onClick = { onAction(confirmStart(p, r)) }) { Text(own("Start this step…")) }
+                if (step && pr != null && pr.ghState == "OPEN") TextButton(onClick = { onAction(Dlg.Confirm("Merge ${r.key} into the branch?", Epics.mergeText(p, r), "Merge", Ask("epic-merge", r.key, null, false))) }) { Text(own("Merge its PR into the branch…")) }
+                if (step && open) TextButton(onClick = { onAction(Dlg.Confirm("Mark ${r.key} done?", Epics.doneText(r), "Mark done", Ask("epic-done", r.key, null, false))) }) { Text(own("Mark done: worked on the branch itself…")) }
             }
         },
-        confirmButton = { TextButton(onClick = onClose) { Text("Close") } },
+        confirmButton = { TextButton(onClick = onClose) { Text(own("Close")) } },
     )
 }
 
@@ -238,11 +232,11 @@ internal fun AddStepDialog(epic: String, groveName: String?, onClose: () -> Unit
         title = { Text("Add a step to $epic${groveName?.let { " in $it" } ?: ""}") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("grove creates it in the tracker as a child of the epic: Backlog, assigned to you, labelled like the epic, with the template description. Write its detail in the epic's own tab.", color = Quiet, style = MaterialTheme.typography.bodySmall)
-                OutlinedTextField(summary, { summary = it.take(200) }, label = { Text("Summary") }, modifier = Modifier.semantics { contentDescription = "Summary" })
+                Text(own("grove creates it in the tracker as a child of the epic: Backlog, assigned to you, labelled like the epic, with the template description. Write its detail in the epic's own tab."), color = Quiet, style = MaterialTheme.typography.bodySmall)
+                OutlinedTextField(summary, { summary = it.take(200) }, label = { Text(own("Summary")) }, modifier = Modifier.semantics { contentDescription = own("Summary") })
             }
         },
-        confirmButton = { TextButton(enabled = summary.isNotBlank(), onClick = { onAdd(summary.trim()) }) { Text("Add step") } },
-        dismissButton = { TextButton(onClick = onClose) { Text("Cancel") } },
+        confirmButton = { TextButton(enabled = summary.isNotBlank(), onClick = { onAdd(summary.trim()) }) { Text(own("Add step")) } },
+        dismissButton = { TextButton(onClick = onClose) { Text(own("Cancel")) } },
     )
 }

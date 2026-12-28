@@ -9,6 +9,11 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.onSubscription
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.IOException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -32,7 +37,7 @@ sealed class Conn {
  * Who you are is Tailscale's business (the phone must be on the tailnet); the bridge answers
  * 401 or 403 when it can't tell or won't allow, and that is what [Conn.Offline] says.
  */
-class BridgeClient(val bridge: Bridge, private val http: OkHttpClient, private val scope: CoroutineScope, private val cache: ChatCache? = null, private val uploads: UploadManager? = null) : Link {
+class BridgeClient(val bridge: Bridge, private val http: OkHttpClient, private val scope: CoroutineScope, private val cache: ChatCache? = null, private val uploads: UploadManager? = null) : Link, FeedbackBridge {
     private val connFlow = MutableStateFlow<Conn>(Conn.Connecting)
     private val sessionFlow = MutableStateFlow<SessionView?>(null)
     private val groveFlow = MutableStateFlow<GroveState?>(null)
@@ -51,11 +56,11 @@ class BridgeClient(val bridge: Bridge, private val http: OkHttpClient, private v
     val session: StateFlow<SessionView?> = sessionFlow
     val grove: StateFlow<GroveState?> = groveFlow
     /** Prompts written in a chat, typed into their panes in order once the bridge has the session. */
-    val outbox: Outbox? = cache?.let { c -> Outbox(bridge.id, c.store, { socket?.send(it) == true }) }
+    val outbox: Outbox? = cache?.let { c -> Outbox(bridge.id, c.store, { send(it) }) }
     /** The open chat of this bridge (one pane at a time). */
     /** Files of the agent's machine, for the visuals in a chat (needs the `files` extension). */
     val visuals = VisualLoader(HttpFileSource(bridge.url, http))
-    val chat = ChatController(bridge, http, scope, cache, outbox) { socket?.send(it) == true }
+    val chat = ChatController(bridge, http, scope, cache, outbox) { send(it) }
 
     private val savedFlow = MutableStateFlow<List<ThreadInfo>>(emptyList())
     /** The chats this phone saved from this bridge, newest first: what can be read while it is away. */
@@ -82,7 +87,7 @@ class BridgeClient(val bridge: Bridge, private val http: OkHttpClient, private v
         bridge.id, { send(it) }, { newId() },
         patch = { change -> groveFlow.value = groveFlow.value?.let { g -> g.copy(rows = g.rows.map(change)) } },
         fail = { why -> publish { log.answered(GroveResult(newId(), "", "", false, why)) } },
-    )
+    ).also { it.onlyLooking = { Shots.on } }
     private val secretsFlow = MutableStateFlow<List<PendingSecret>>(emptyList())
     private val secretFileLimitFlow = MutableStateFlow(0)
     /** The most bytes of a file this bridge takes as a one-off secret (0: it takes none: a small text file goes as a typed value). See [FileLimits]. */
@@ -253,7 +258,8 @@ class BridgeClient(val bridge: Bridge, private val http: OkHttpClient, private v
     }
 
     /** Sends one message; false when there is no open connection (the caller shows that). */
-    fun send(json: String): Boolean = socket?.send(json) ?: false
+    /** Everything this app says to a bridge after connecting goes through here or [askOver], so screenshot mode is checked in both. */
+    fun send(json: String): Boolean = Shots.allows(json) && socket?.send(json) ?: false
 
     private fun publish(change: () -> Unit) = synchronized(log) { change(); runsFlow.value = log.runs }
 
@@ -267,7 +273,7 @@ class BridgeClient(val bridge: Bridge, private val http: OkHttpClient, private v
     }
 
     /** A tap that couldn't be sent: say so where the result would have shown. */
-    fun notOnline() = publish { log.answered(GroveResult(newId(), "", "", false, "Not connected to the bridge. Try again once it is online.")) }
+    fun notOnline() = publish { log.answered(GroveResult(newId(), "", "", false, if (Shots.on) Shots.WHY else "Not connected to the bridge. Try again once it is online.")) }
 
     fun dismissRun(id: String) = publish { log.dismiss(id) }
 
@@ -343,6 +349,26 @@ class BridgeClient(val bridge: Bridge, private val http: OkHttpClient, private v
             } ?: ShareReply.Failed("The bridge didn't answer.")
         } catch (e: BridgeError) {
             ShareReply.Failed(e.message ?: "Not connected to the bridge.")
+        }
+    }
+
+    override suspend fun feedback(type: String, fields: JSONObject, timeoutMs: Long): JSONObject? {
+        val id = "feedback-" + newId()
+        val frame = JSONObject(fields.toString()).put("t", type).put("id", id).toString()
+        return withTimeoutOrNull(timeoutMs) {
+            incoming.onSubscription { if (!send(frame)) throw BridgeError("Not connected to the bridge.") }
+                .mapNotNull { text -> if (!text.contains(id)) null else try { JSONObject(text).takeIf { it.optString("id") == id } } catch (e: Exception) { null } }
+                .first()
+        }
+    }
+
+    override suspend fun uploadPicture(name: String, bytes: ByteArray): Pair<String?, String?> = withContext(Dispatchers.IO) {
+        if (Shots.refuse()) return@withContext null to Shots.WHY
+        val req = Request.Builder().url(bridge.url + "/upload").header("X-Filename", name).post(bytes.toRequestBody("application/octet-stream".toMediaTypeOrNull())).build()
+        try {
+            http.newCall(req).execute().use { readUploadAnswer(it.code, it.body?.string().orEmpty()) }
+        } catch (e: IOException) {
+            null to (e.message ?: "failed")
         }
     }
 

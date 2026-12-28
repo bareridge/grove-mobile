@@ -8,10 +8,8 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -27,7 +25,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -46,12 +43,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.FileProvider
@@ -89,10 +82,10 @@ private fun VisualCard(env: VisualsEnv, ref: VisualRef) {
     Column(Modifier.fillMaxWidth().clip(shape).border(1.dp, Line, shape).background(Surface)) {
         Text(ref.label, color = Quiet, fontSize = 12.sp, maxLines = 1, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
         when (v) {
-            null -> Box(Modifier.fillMaxWidth().height(80.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.height(20.dp).semantics { contentDescription = "Loading ${ref.label}"; stateDescription = "In progress" }, strokeWidth = 2.dp, color = Accent) }
+            null -> Box(Modifier.fillMaxWidth().height(80.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.height(20.dp).semantics { contentDescription = "Loading ${ref.label}"; stateDescription = own("In progress") }, strokeWidth = 2.dp, color = Accent) }
             is Visual.Failed -> Row(Modifier.fillMaxWidth().padding(start = 10.dp, end = 4.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(v.message, color = Quiet, fontSize = 13.sp, modifier = Modifier.weight(1f))
-                TextButton({ retry++ }) { Text("Retry", color = Accent) }
+                TextButton({ retry++ }) { Text(own("Retry"), color = Accent) }
             }
             is Visual.Image -> {
                 val bmp by produceState<ImageBitmap?>(null, v) { value = withContext(Dispatchers.Default) { decodeBounded(v.bytes, 1600) } }
@@ -103,7 +96,7 @@ private fun VisualCard(env: VisualsEnv, ref: VisualRef) {
                         Image(b, ref.label, Modifier.size(w.dp, h.dp), contentScale = ContentScale.Fit)
                     }
                 }
-                    ?: Text("That picture can't be shown.", color = Quiet, fontSize = 13.sp, modifier = Modifier.padding(10.dp))
+                    ?: Text(own("That picture can't be shown."), color = Quiet, fontSize = 13.sp, modifier = Modifier.padding(10.dp))
             }
             is Visual.Html -> Box(Modifier.fillMaxWidth().height(260.dp)) {
                 SandboxedPage(v.html, Modifier.fillMaxSize())
@@ -155,8 +148,8 @@ private fun FullScreenVisual(ref: VisualRef, v: Visual, onClose: () -> Unit) {
         Column(Modifier.fillMaxSize().background(Bg).statusBarsPadding()) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(ref.label, color = Quiet, maxLines = 1, modifier = Modifier.weight(1f).padding(start = 8.dp))
-                TextButton({ share(context, ref, v) }) { Text("Share", color = Accent) }
-                TextButton(onClose) { Text("Close", color = Accent) }
+                TextButton({ share(context, ref, v) }) { Text(own("Share"), color = Accent) }
+                TextButton(onClose) { Text(own("Close"), color = Accent) }
             }
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 when (v) {
@@ -185,6 +178,7 @@ private fun ZoomableImage(v: Visual.Image) {
 
 /** Shares the picture or page as a file, through the app's FileProvider (a copy in the cache, replaced next time). */
 private fun share(context: Context, ref: VisualRef, v: Visual) {
+    if (Shots.refuse()) return
     val (bytes, mime) = when (v) {
         is Visual.Image -> v.bytes to v.mime
         is Visual.Html -> v.html.toByteArray(Charsets.UTF_8) to "text/html"

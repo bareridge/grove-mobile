@@ -9,7 +9,6 @@ import android.os.PersistableBundle
 import android.os.Handler
 import android.os.Looper
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
@@ -24,7 +23,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -61,7 +59,7 @@ fun VaultPage(model: AppModel, embedded: Boolean, back: () -> Unit) {
         onDispose { ScreenGuard.release(context) }
     }
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
-        LargeHeader("Vault") { ToolButton("Back", back) { Icon(IconKind.Back, OnBg) } }
+        LargeHeader(own("Vault")) { ToolButton(own("Back"), back) { Icon(IconKind.Back, OnBg) } }
         if (bridge == null) { EmptyNote("Add a bridge first."); return@Column }
         if (bridges.size > 1) FilterRow(bridges.map { it.id to it.name }, bridge.id) { picked = it }
         // A new bridge, a new page: whatever was shown for the last one is forgotten.
@@ -101,27 +99,27 @@ private fun VaultBody(bridgeName: String, vault: VaultController, secrets: Secre
         when {
             state == VaultPageState.NoVault -> Text("$bridgeName has no vault turned on, or can't be reached.", color = Quiet, style = quiet)
             state == VaultPageState.Unsupported -> Text(ui.unsupportedWhy, color = Bad, style = quiet)
-            state == VaultPageState.NotInstalled -> Text("The vault isn't installed on this bridge's machine, so secrets can't be remembered.", color = Quiet, style = quiet)
+            state == VaultPageState.NotInstalled -> Text(own("The vault isn't installed on this bridge's machine, so secrets can't be remembered."), color = Quiet, style = quiet)
             state == VaultPageState.NotSetUp -> {
-                Text("A secret you type can be remembered in a sealed vault on the bridge's machine, and read back for an agent only when you approve it. The key stays on this phone, behind your fingerprint or face; a backup goes in your 1Password.", color = Quiet, style = quiet)
-                if (!sui.registered) Text("Pair this phone first: Settings → Secrets.", color = Bad, style = quiet)
-                PillButton("Set up the vault", { scope.launch { vault.setUp() } }, Modifier.fillMaxWidth(), primary = true, enabled = !ui.busy && sui.registered)
+                Text(own("A secret you type can be remembered in a sealed vault on the bridge's machine, and read back for an agent only when you approve it. The key stays on this phone, behind your fingerprint or face; a backup goes in your 1Password."), color = Quiet, style = quiet)
+                if (!sui.registered) Text(own("Pair this phone first: Settings → Secrets."), color = Bad, style = quiet)
+                PillButton(own("Set up the vault"), { scope.launch { vault.setUp() } }, Modifier.fillMaxWidth(), primary = true, enabled = !ui.busy && sui.registered)
             }
             state == VaultPageState.NoKey -> {
-                Text("The vault is set up, but this phone doesn't hold its key. Paste the backup key from your 1Password to bring it back.", color = Quiet, style = quiet)
-                if (!sui.registered) Text("Pair this phone first: Settings → Secrets.", color = Bad, style = quiet)
+                Text(own("The vault is set up, but this phone doesn't hold its key. Paste the backup key from your 1Password to bring it back."), color = Quiet, style = quiet)
+                if (!sui.registered) Text(own("Pair this phone first: Settings → Secrets."), color = Bad, style = quiet)
                 SecureField(restoreText, { restoreText = it }, false, "Paste the vault's backup key")
-                PillButton("Restore the key", { scope.launch { if (vault.restore(restoreText)) restoreText = "" } }, Modifier.fillMaxWidth(), primary = true, enabled = !ui.busy && sui.registered && restoreText.isNotBlank())
+                PillButton(own("Restore the key"), { scope.launch { if (vault.restore(restoreText)) restoreText = "" } }, Modifier.fillMaxWidth(), primary = true, enabled = !ui.busy && sui.registered && restoreText.isNotBlank())
             }
             name != null -> VaultDetail(name, vault, ui, offers, onGone = { open = null })
             else -> {
                 offers.note?.let { Text(it, color = Quiet, style = quiet) }
-                if (!sui.registered) Text("Pair this phone first: Settings → Secrets.", color = Bad, style = quiet)
+                if (!sui.registered) Text(own("Pair this phone first: Settings → Secrets."), color = Bad, style = quiet)
                 val names = ui.names
                 if (adding) VaultAdd(vault, ui, names, onDone = { adding = false })
-                else PillButton("Add a secret", { adding = true }, Modifier.fillMaxWidth(), primary = true, enabled = !ui.busy && sui.registered)
+                else PillButton(own("Add a secret"), { adding = true }, Modifier.fillMaxWidth(), primary = true, enabled = !ui.busy && sui.registered)
                 when {
-                    names == null -> PillButton("Show remembered names", { scope.launch { vault.loadNames() } }, Modifier.fillMaxWidth(), enabled = !ui.busy && sui.registered)
+                    names == null -> PillButton(own("Show remembered names"), { scope.launch { vault.loadNames() } }, Modifier.fillMaxWidth(), enabled = !ui.busy && sui.registered)
                     names.isEmpty() -> EmptyNote("Nothing is remembered yet. Add a secret here, or tick \"Remember in Grove vault\" when you send one.")
                     else -> names.forEach { n ->
                         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClickLabel = "Open $n") { open = n }, verticalAlignment = Alignment.CenterVertically) {
@@ -129,7 +127,7 @@ private fun VaultBody(bridgeName: String, vault: VaultController, secrets: Secre
                         }
                     }
                 }
-                LinkButton("Remove the key from this phone") { confirmRemove = true }
+                LinkButton(own("Remove the key from this phone")) { confirmRemove = true }
             }
         }
         ui.message?.let { Text(it, color = if (ui.ok) Quiet else Bad, style = quiet) }
@@ -204,10 +202,10 @@ internal fun VaultDetail(name: String, vault: VaultController, ui: VaultUi, offe
                 Text("Copy marks the clipboard sensitive and clears it after $VAULT_CLIP_SECONDS seconds, once this app can see the clipboard again if you switch away.", color = Quiet, style = MaterialTheme.typography.bodySmall)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                PillButton("Save to phone", { picker.launch(safeFilename(f.name)) }, Modifier.weight(1f), primary = true, enabled = !ui.busy)
-                PillButton("Dismiss", { dropFile(saveJob, f); held = null; heldText = null; heldShown = false; copied = false }, Modifier.weight(1f), enabled = !ui.busy || ui.progress?.cancellable == true)
+                PillButton(own("Save to phone"), { picker.launch(safeFilename(f.name)) }, Modifier.weight(1f), primary = true, enabled = !ui.busy)
+                PillButton(own("Dismiss"), { dropFile(saveJob, f); held = null; heldText = null; heldShown = false; copied = false }, Modifier.weight(1f), enabled = !ui.busy || ui.progress?.cancellable == true)
             }
-            Text("You choose where it goes; nothing is written until you do. It is held in memory only until it is saved or dismissed.", color = Quiet, style = MaterialTheme.typography.bodySmall)
+            Text(own("You choose where it goes; nothing is written until you do. It is held in memory only until it is saved or dismissed."), color = Quiet, style = MaterialTheme.typography.bodySmall)
             ui.progress?.let { SendProgressRow(it) { saveJob?.cancel() } }
         } else if (v != null) {
             Text(if (shown) v else VAULT_MASK, fontFamily = FontFamily.Monospace, softWrap = true)
@@ -219,18 +217,18 @@ internal fun VaultDetail(name: String, vault: VaultController, ui: VaultUi, offe
         } else if (ui.busy) {
             val p = ui.progress
             if (p != null) SendProgressRow(p) { revealJob?.cancel() }
-            else Text("Waiting for your fingerprint…", color = Quiet)
+            else Text(own("Waiting for your fingerprint…"), color = Quiet)
         } else {
-            PillButton("Show the value", { revealJob = scope.launch { take(vault.revealItem(name)) } }, Modifier.fillMaxWidth())
+            PillButton(own("Show the value"), { revealJob = scope.launch { take(vault.revealItem(name)) } }, Modifier.fillMaxWidth())
         }
     } else {
         offers.note?.let { Text(it, color = Quiet, style = MaterialTheme.typography.bodySmall) }
     }
     Text(if (offers.view) "Change the value" else "Replace the value", color = Quiet, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 8.dp))
     SecureField(ed.draft, { ed = ed.typed(it) }, shown && offers.view, "New value")
-    PillButton("Save", { val sent = ed.draft; scope.launch { if (vault.save(name, sent)) { held?.let { dropFile(saveJob, it) }; held = null; heldText = null; heldShown = false; copied = false; ed = ed.saved(sent, offers.view) } } }, Modifier.fillMaxWidth(), primary = true, enabled = !ui.busy && ed.canSave)
-    PillButton("Delete", { confirmDelete = true }, Modifier.fillMaxWidth(), danger = true, enabled = !ui.busy)
-    LinkButton("Back to the list") { onGone() }
+    PillButton(own("Save"), { val sent = ed.draft; scope.launch { if (vault.save(name, sent)) { held?.let { dropFile(saveJob, it) }; held = null; heldText = null; heldShown = false; copied = false; ed = ed.saved(sent, offers.view) } } }, Modifier.fillMaxWidth(), primary = true, enabled = !ui.busy && ed.canSave)
+    PillButton(own("Delete"), { confirmDelete = true }, Modifier.fillMaxWidth(), danger = true, enabled = !ui.busy)
+    LinkButton(own("Back to the list")) { onGone() }
     if (confirmDelete) ConfirmDialog(
         "Forget $name?", "The vault deletes this secret. Agents can't read it again, and you will have to approve with your fingerprint.", "Forget", danger = true,
         onYes = { confirmDelete = false; scope.launch { if (vault.forget(name)) onGone() } }, onNo = { confirmDelete = false },
@@ -273,8 +271,8 @@ internal fun VaultAdd(vault: VaultController, ui: VaultUi, names: List<String>?,
     if (name.isNotEmpty() && problem != null) Text(problem, color = Bad, style = MaterialTheme.typography.bodySmall)
     else if (vaultReplaces(name, names)) Text("$name is already remembered: this replaces its value.", color = Quiet, style = MaterialTheme.typography.bodySmall)
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        PillButton("Cancel", { value = ""; file?.let { dropFile(saving, it) }; file = null; onDone() }, Modifier.weight(1f), enabled = !ui.busy)
-        PillButton("Save", { saving = scope.launch { if (vault.save(name, value, file)) { value = ""; file?.wipe(); file = null; onDone() } } }, Modifier.weight(1f), primary = true, enabled = !ui.busy && problem == null && (value.isNotEmpty() || file?.isFile == true))
+        PillButton(own("Cancel"), { value = ""; file?.let { dropFile(saving, it) }; file = null; onDone() }, Modifier.weight(1f), enabled = !ui.busy)
+        PillButton(own("Save"), { saving = scope.launch { if (vault.save(name, value, file)) { value = ""; file?.wipe(); file = null; onDone() } } }, Modifier.weight(1f), primary = true, enabled = !ui.busy && problem == null && (value.isNotEmpty() || file?.isFile == true))
     }
     ui.progress?.let { SendProgressRow(it) { saving?.cancel() } }
 }
@@ -326,19 +324,19 @@ private fun VaultBackupDialog(key: String, onDone: () -> Unit) {
     AlertDialog(
         onDismissRequest = {},
         containerColor = Panel, shape = RoundedCornerShape(22.dp),
-        title = { Text("Save the vault's backup key", color = OnBg, fontWeight = FontWeight.Bold) },
+        title = { Text(own("Save the vault's backup key"), color = OnBg, fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("This key opens the vault. It is shown only once, and the bridge never keeps it. Save it in 1Password now: if this phone's copy is ever lost (a new phone, or new fingerprints), this is the only way back to what the vault holds.", color = Quiet, style = MaterialTheme.typography.bodySmall)
+                Text(own("This key opens the vault. It is shown only once, and the bridge never keeps it. Save it in 1Password now: if this phone's copy is ever lost (a new phone, or new fingerprints), this is the only way back to what the vault holds."), color = Quiet, style = MaterialTheme.typography.bodySmall)
                 Text(key, color = OnBg, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     PillButton(if (copied) "Copied" else "Copy", { copySensitive(context, key); copied = true }, Modifier.weight(1f))
-                    PillButton("Send to 1Password", { shareKey(context, key) }, Modifier.weight(1f))
+                    PillButton(own("Send to 1Password"), { shareKey(context, key) }, Modifier.weight(1f))
                 }
             }
         },
         confirmButton = {
-            TextButton(onClick = { if (copied) clearClipboard(context); onDone() }) { Text("I've saved it", color = Accent, fontWeight = FontWeight.SemiBold) }
+            TextButton(onClick = { if (copied) clearClipboard(context); onDone() }) { Text(own("I've saved it"), color = Accent, fontWeight = FontWeight.SemiBold) }
         },
     )
 }
@@ -360,6 +358,6 @@ private fun clearClipboard(context: Context) {
 private fun shareKey(context: Context, text: String) {
     val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text).putExtra(Intent.EXTRA_TITLE, "Grove vault key")
     try {
-        context.startActivity(Intent.createChooser(send, "Save the vault key in").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        if (!Shots.refuse()) context.startActivity(Intent.createChooser(send, "Save the vault key in").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     } catch (_: Exception) {}
 }

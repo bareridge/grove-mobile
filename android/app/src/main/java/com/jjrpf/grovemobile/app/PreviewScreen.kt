@@ -6,7 +6,6 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -17,7 +16,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -34,7 +32,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
 
 /** Whose servers the page lists: a worktree ([bridgeId] picks the machine) and its grove. */
 data class PreviewFocus(val bridgeId: String, val grove: String, val repo: String, val folder: String)
@@ -51,7 +48,7 @@ internal val LocalOpenPreview = compositionLocalOf<((PreviewFocus) -> Unit)?> { 
 fun PreviewScreen(model: AppModel, focus: PreviewFocus, onBack: () -> Unit) {
     val bridges by model.bridges.collectAsState()
     val bridge = bridges.firstOrNull { it.id == focus.bridgeId }
-    if (bridge == null) { BackHandler(onBack = onBack); Column(Modifier.fillMaxSize().statusBarsPadding()) { LargeHeader(focus.folder, note = "Preview") { ToolButton("Back", onBack) { Icon(IconKind.Back, OnBg) } }; EmptyNote("That machine isn't in the list any more.") }; return }
+    if (bridge == null) { BackHandler(onBack = onBack); Column(Modifier.fillMaxSize().statusBarsPadding()) { LargeHeader(focus.folder, note = "Preview") { ToolButton(own("Back"), onBack) { Icon(IconKind.Back, OnBg) } }; EmptyNote("That machine isn't in the list any more.") }; return }
     val client = model.client(bridge)
     val conn by client.conn.collectAsState()
     val state by client.preview.collectAsState()
@@ -83,7 +80,7 @@ fun PreviewScreen(model: AppModel, focus: PreviewFocus, onBack: () -> Unit) {
     }
     BackHandler(onBack = onBack)
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
-        LargeHeader(focus.folder, note = "Preview on ${bridge.name}") { ToolButton("Back", onBack) { Icon(IconKind.Back, OnBg) } }
+        LargeHeader(focus.folder, note = "Preview on ${bridge.name}") { ToolButton(own("Back"), onBack) { Icon(IconKind.Back, OnBg) } }
         LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             if (conn is Conn.Offline) { item { EmptyNote("Offline: ${(conn as Conn.Offline).why}") }; return@LazyColumn }
             when (val s = state) {
@@ -108,12 +105,12 @@ fun PreviewScreen(model: AppModel, focus: PreviewFocus, onBack: () -> Unit) {
                         item {
                             if (address == null) Note("The bridge sent no address for it, and this bridge's own has no host.", bad = true)
                             else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                PillButton("Open here", { buzz(); browsing = address }, Modifier.weight(1f), primary = true)
-                                PillButton("In browser", { buzz(); uri.openUri(address) }, Modifier.weight(1f))
+                                PillButton(own("Open here"), { buzz(); browsing = address }, Modifier.weight(1f), primary = true)
+                                PillButton(own("In browser"), { buzz(); uri.openUri(address) }, Modifier.weight(1f))
                             }
                         }
                     }
-                    item { Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.Center) { LinkButton("Refresh") { client.askPreview(focus.grove, focus.repo, focus.folder) } } }
+                    item { Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.Center) { LinkButton(own("Refresh")) { client.askPreview(focus.grove, focus.repo, focus.folder) } } }
                 }
             }
             item {
@@ -152,7 +149,7 @@ private fun PreviewBrowser(address: String, title: String, onClose: () -> Unit) 
     BackHandler { val w = web; if (w != null && w.canGoBack()) w.goBack() else onClose() }
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         LargeHeader(title, note = "Preview") {
-            ToolButton("Close", onClose) { Icon(IconKind.Back, OnBg) }
+            ToolButton(own("Close"), onClose) { Icon(IconKind.Back, OnBg) }
         }
         failure?.let { Note(it, bad = true) }
         AndroidView(
@@ -177,8 +174,8 @@ private fun PreviewBrowser(address: String, title: String, onClose: () -> Unit) 
             onRelease = { it.destroy(); web = null },
         )
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            PillButton("Reload", { web?.reload() }, Modifier.weight(1f))
-            PillButton("In browser", { uri.openUri(web?.url ?: address) }, Modifier.weight(1f))
+            PillButton(own("Reload"), { web?.reload() }, Modifier.weight(1f))
+            PillButton(own("In browser"), { uri.openUri(web?.url ?: address) }, Modifier.weight(1f))
         }
     }
 }

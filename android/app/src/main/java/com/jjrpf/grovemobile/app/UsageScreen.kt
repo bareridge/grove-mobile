@@ -1,7 +1,6 @@
 package com.jjrpf.grovemobile.app
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -28,14 +27,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.material3.Text
 import kotlinx.coroutines.delay
 
 /** What the Usage page shows: every machine's usage, or one worktree's ([worktree] is its `<repo>/<folder>`). */
@@ -77,7 +72,7 @@ fun UsageScreen(model: AppModel, focus: UsageFocus, embedded: Boolean = false, o
 
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         // In the bottom bar the page has no Back of its own, except out of a worktree opened on it.
-        LargeHeader(title ?: "Usage", note = if (worktree != null) "Usage" else null) { if (!embedded || picked != null) ToolButton("Back", back) { Icon(IconKind.Back, OnBg) } }
+        LargeHeader(title ?: own("Usage"), note = if (worktree != null) "Usage" else null) { if (!embedded || picked != null) ToolButton("Back", back) { Icon(IconKind.Back, OnBg) } }
         FilterRow(Usage.WINDOWS.map { (d, label) -> d.toString() to label }, days.toString()) { days = it.toInt() }
         LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = if (embedded) 110.dp else 32.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             if (bridges.isEmpty()) {

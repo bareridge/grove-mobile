@@ -1,7 +1,6 @@
 package com.jjrpf.grovemobile.app
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.Box
@@ -15,8 +14,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -29,8 +26,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -54,7 +49,7 @@ fun RunBanner(client: BridgeClient) {
             heading?.let { Text(it, color = Quiet, fontSize = 12.sp) }
             Text(text, color = color, fontSize = 13.sp)
         }
-        if (!r.running) LinkButton("Dismiss") { client.dismissRun(r.id) }
+        if (!r.running) LinkButton(own("Dismiss")) { client.dismissRun(r.id) }
     }
 }
 
@@ -68,7 +63,7 @@ fun ConfirmDialog(title: String, body: String, yes: String, danger: Boolean = fa
         title = { Text(title, color = OnBg, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold) },
         text = { Text(body, color = Quiet) },
         confirmButton = { TextButton(onClick = onYes) { Text(yes, color = if (danger) Bad else Accent, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold) } },
-        dismissButton = { TextButton(onClick = onNo) { Text("Cancel", color = Quiet) } },
+        dismissButton = { TextButton(onClick = onNo) { Text(own("Cancel"), color = Quiet) } },
     )
 }
 
@@ -153,7 +148,7 @@ fun RowSheet(client: BridgeClient, opened: Row, panes: List<Pane>, groveName: St
         if (r.epic.isNotEmpty() && !epicsOn) Text("${r.epic}'s plan can't be shown in this grove.", color = Quiet, fontSize = 14.sp, modifier = Modifier.padding(top = 8.dp))
         val links = listOfNotNull(r.pr?.url?.takeIf { it.isNotEmpty() }?.let { "PR" to it }, r.ticketUrl.takeIf { it.isNotEmpty() }?.let { "Ticket" to it })
         if (urgent != null || links.isNotEmpty()) Row(Modifier.fillMaxWidth().padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (urgent != null) PillButton("Open agent", { onOpenPane(urgent) }, Modifier.weight(1f), primary = true)
+            if (urgent != null) PillButton(own("Open agent"), { onOpenPane(urgent) }, Modifier.weight(1f), primary = true)
             links.forEach { (label, url) -> PillButton(label, { uri.openUri(url) }, Modifier.weight(1f)) }
         }
         // Where this grove has a timeline: what already moved this worktree between agents.
@@ -170,29 +165,29 @@ fun RowSheet(client: BridgeClient, opened: Row, panes: List<Pane>, groveName: St
             // Only where the row's grove says it has handoff (#48); grove checks the rest after the tap.
             handoff = handoffOn,
         )
-        val items = sheetItems(bid, r, mine, naming.book, offers, focus).map<SheetItem, Triple<String, Boolean, () -> Unit>> { item ->
+        val items = sheetItems(bid, r, mine, naming.book, offers, focus).map<SheetItem, Triple<CharSequence, Boolean, () -> Unit>> { item ->
             when (item.kind) {
                 SheetItemKind.Action -> {
                     val a = item.action!!
                     // Finish, Remove and Nudge ask first (finish and remove change things, a nudge notifies people).
                     val asks = a.kind == RowActionKind.Finish || a.kind == RowActionKind.Remove || a.kind == RowActionKind.Nudge
                     val picks = a.kind == RowActionKind.SwitchAgent || a.kind == RowActionKind.Mode
-                    Triple(a.label, a.danger) { if (picks) picking = a.kind else if (asks) confirm = a else run(a) }
+                    Triple(own(a.label), a.danger) { if (picks) picking = a.kind else if (asks) confirm = a else run(a) }
                 }
-                SheetItemKind.HandOver -> Triple("Hand over to another agent…\nWith a note, across agents or accounts", false) { handing = true }
-                SheetItemKind.Epic -> Triple("Epic ${r.epic}: its plan", false, onEpic)
-                SheetItemKind.Share -> Triple("Share links…", false) { sharing = true }
+                SheetItemKind.HandOver -> Triple(own("Hand over to another agent…\nWith a note, across agents or accounts"), false) { handing = true }
+                SheetItemKind.Epic -> Triple(words(own("Epic "), r.epic, own(": its plan")), false, onEpic)
+                SheetItemKind.Share -> Triple(own("Share links…"), false) { sharing = true }
                 // Its tokens, cache hits and estimated cost, on every machine that ran it.
-                SheetItemKind.Usage -> Triple("Usage: tokens and cost", false) { onClose(); openUsage?.invoke(UsageFocus(Usage.worktreeOf(r.repo, r.folder), r.folder)); Unit }
+                SheetItemKind.Usage -> Triple(own("Usage: tokens and cost"), false) { onClose(); openUsage?.invoke(UsageFocus(Usage.worktreeOf(r.repo, r.folder), r.folder)); Unit }
                 // Its dev servers, and the page of one in the app: the bridge says which ports there are and whether it can show them.
-                SheetItemKind.Serve -> Triple("Serve\nPreview a dev server in the app", false) { onClose(); openPreview?.invoke(PreviewFocus(client.bridge.id, r.grove, r.repo, r.folder)); Unit }
-                SheetItemKind.Continue -> Triple("Continue on another machine…", false, onContinue)
-                SheetItemKind.Rename -> Triple("Rename…", false) { renaming = true }
-                SheetItemKind.Pin, SheetItemKind.Unpin -> Triple(pinLabel(item.kind), false) { naming.togglePin(bid, r, mine, focus); onClose() }
+                SheetItemKind.Serve -> Triple(own("Serve\nPreview a dev server in the app"), false) { onClose(); openPreview?.invoke(PreviewFocus(client.bridge.id, r.grove, r.repo, r.folder)); Unit }
+                SheetItemKind.Continue -> Triple(own("Continue on another machine…"), false, onContinue)
+                SheetItemKind.Rename -> Triple(own("Rename…"), false) { renaming = true }
+                SheetItemKind.Pin, SheetItemKind.Unpin -> Triple(own(pinLabel(item.kind)), false) { naming.togglePin(bid, r, mine, focus); onClose() }
             }
         }
-        SheetMenu(items)
-        PillButton("Close", onClose, Modifier.fillMaxWidth().padding(top = 12.dp))
+        SheetMenu(items + Triple<CharSequence, Boolean, () -> Unit>(own("Send feedback"), false) { onClose(); Shots.openReport() })
+        PillButton(own("Close"), onClose, Modifier.fillMaxWidth().padding(top = 12.dp))
     }
 }
 
@@ -207,12 +202,12 @@ fun AgentSheet(bridgeId: String, p: Pane, machine: String?, onOpenPane: (Pane) -
     GroveSheet(onClose) {
         SheetTitle(naming.book.label(bridgeId, p), listOfNotNull(machine?.let { "On $it" }, "No worktree").joinToString(" · "))
         agentFacts(p, naming.book.nameOf(bridgeId, p)).forEach { (k, v) -> SheetKv(k, v) }
-        PillButton("Open agent", { onOpenPane(p) }, Modifier.fillMaxWidth().padding(top = 14.dp), primary = true)
+        PillButton(own("Open agent"), { onOpenPane(p) }, Modifier.fillMaxWidth().padding(top = 14.dp), primary = true)
         SheetMenu(sheetItems(bridgeId, null, listOf(p), naming.book).map { item ->
-            if (item.kind == SheetItemKind.Rename) Triple("Rename…", false) { renaming = true }
-            else Triple(pinLabel(item.kind), false) { naming.togglePin(bridgeId, null, listOf(p), p); onClose() }
-        })
-        PillButton("Close", onClose, Modifier.fillMaxWidth().padding(top = 12.dp))
+            if (item.kind == SheetItemKind.Rename) Triple(own("Rename…"), false) { renaming = true }
+            else Triple(own(pinLabel(item.kind)), false) { naming.togglePin(bridgeId, null, listOf(p), p); onClose() }
+        } + Triple<CharSequence, Boolean, () -> Unit>(own("Send feedback"), false) { onClose(); Shots.openReport() })
+        PillButton(own("Close"), onClose, Modifier.fillMaxWidth().padding(top = 12.dp))
     }
 }
 
@@ -228,12 +223,12 @@ internal fun SwitchAgentDialog(folder: String, current: String, onNo: () -> Unit
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Choices(targets.map { it.id to it.label }, agent) { agent = it }
-                OutlinedTextField(model, { model = it }, modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Model (optional)" }, singleLine = true, label = { Text("Model (optional)") })
+                OutlinedTextField(model, { model = it }, modifier = Modifier.fillMaxWidth().semantics { contentDescription = own("Model (optional)") }, singleLine = true, label = { Text(own("Model (optional)")) })
                 Text(switchAgentBody(folder, agent, model), color = Quiet, style = MaterialTheme.typography.bodySmall)
             }
         },
-        confirmButton = { TextButton(enabled = agent.isNotEmpty(), onClick = { onYes(agent, model.trim()) }) { Text("Switch", color = Accent, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold) } },
-        dismissButton = { TextButton(onClick = onNo) { Text("Cancel", color = Quiet) } },
+        confirmButton = { TextButton(enabled = agent.isNotEmpty(), onClick = { onYes(agent, model.trim()) }) { Text(own("Switch"), color = Accent, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold) } },
+        dismissButton = { TextButton(onClick = onNo) { Text(own("Cancel"), color = Quiet) } },
     )
 }
 
@@ -252,7 +247,7 @@ private fun ModeDialog(folder: String, current: String, onNo: () -> Unit, onYes:
             }
         },
         confirmButton = { TextButton(enabled = mode != current, onClick = { onYes(mode) }) { Text("Set ${picked.label.lowercase()}", color = if (picked.danger) Bad else Accent, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold) } },
-        dismissButton = { TextButton(onClick = onNo) { Text("Cancel", color = Quiet) } },
+        dismissButton = { TextButton(onClick = onNo) { Text(own("Cancel"), color = Quiet) } },
     )
 }
 
@@ -269,7 +264,7 @@ internal fun TextPrompt(title: String, initial: String, ok: String, note: String
             }
         },
         confirmButton = { TextButton(enabled = text.isNotBlank(), onClick = { onDone(text.trim()) }) { Text(ok, color = Accent) } },
-        dismissButton = { TextButton(onClick = onClose) { Text("Cancel", color = Quiet) } },
+        dismissButton = { TextButton(onClick = onClose) { Text(own("Cancel"), color = Quiet) } },
     )
 }
 
@@ -322,7 +317,7 @@ fun StartSheet(current: BridgeClient, clients: List<BridgeClient>, hiddenOf: (St
             "ticket" -> { SheetField("Ticket (#12, 12 or PROJ-123)", text, { text = it }); SheetField("Short name (optional)", name, { name = it }) }
             "review" -> SheetField("PR number", text, { text = it }, keyboard = androidx.compose.ui.text.input.KeyboardType.Number)
             else -> {
-                if (repo.isEmpty()) Text("Pick a repo to see its open tickets.", color = Quiet, fontSize = 14.sp, modifier = Modifier.padding(top = 10.dp))
+                if (repo.isEmpty()) Text(own("Pick a repo to see its open tickets."), color = Quiet, fontSize = 14.sp, modifier = Modifier.padding(top = 10.dp))
                 else if (picks.isEmpty()) Text("No open tickets without a worktree in $repo.", color = Quiet, fontSize = 14.sp, modifier = Modifier.padding(top = 10.dp))
                 Column(Modifier.padding(top = 8.dp).fillMaxWidth().background(Panel2, RoundedCornerShape(16.dp)).padding(horizontal = 14.dp)) {
                     picks.take(8).forEachIndexed { i, t ->
@@ -336,8 +331,8 @@ fun StartSheet(current: BridgeClient, clients: List<BridgeClient>, hiddenOf: (St
         }
         problem?.let { Text(it, color = Bad, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp)) }
         Row(Modifier.fillMaxWidth().padding(top = 18.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            PillButton("Cancel", onClose, Modifier.weight(1f))
-            PillButton("Start", {
+            PillButton(own("Cancel"), onClose, Modifier.weight(1f))
+            PillButton(own("Start"), {
                 val t = text.trim()
                 val id = client.newId()
                 // The bridge and grove check the values properly; this only stops an empty send.
@@ -376,12 +371,12 @@ fun TicketSheet(client: BridgeClient, t: TicketRow, groveName: String?, onClose:
         SheetField("Short name for the worktree (optional)", name, { name = it })
         problem?.let { Text(it, color = Bad, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp)) }
         Row(Modifier.fillMaxWidth().padding(top = 18.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            PillButton("Start as ticket", {
+            PillButton(own("Start as ticket"), {
                 val id = client.newId()
                 if (!client.act(id, "new-ticket", "${t.repo} ${t.key}", GroveDo.newTicket(id, t.grove, t.repo, t.start, name.trim()))) client.notOnline()
                 onClose()
             }, Modifier.weight(1.4f), primary = true)
-            PillButton("Quick", {
+            PillButton(own("Quick"), {
                 if (name.isBlank()) problem = "A quick change needs a name."
                 else {
                     val id = client.newId()
@@ -389,7 +384,7 @@ fun TicketSheet(client: BridgeClient, t: TicketRow, groveName: String?, onClose:
                     onClose()
                 }
             }, Modifier.weight(1f))
-            if (t.url.isNotEmpty()) PillButton("Open", { uri.openUri(t.url) }, Modifier.weight(1f))
+            if (t.url.isNotEmpty()) PillButton(own("Open"), { uri.openUri(t.url) }, Modifier.weight(1f))
         }
     }
 }
@@ -419,7 +414,7 @@ fun ReposPage(client: BridgeClient, groves: List<GroveInfo>) {
     val names = groves.associate { it.id to it.name }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 110.dp)) {
         item { RunBanner(client) }
-        item { Box(Modifier.fillMaxWidth().padding(bottom = 4.dp), contentAlignment = Alignment.CenterEnd) { LinkButton("Add a repo") { adding = true } } }
+        item { Box(Modifier.fillMaxWidth().padding(bottom = 4.dp), contentAlignment = Alignment.CenterEnd) { LinkButton(own("Add a repo")) { adding = true } } }
         val l = list
         if (l == null) item { EmptyNote("Reading the repos…") }
         else {
@@ -449,7 +444,7 @@ fun ReposPage(client: BridgeClient, groves: List<GroveInfo>) {
                     }
                 }
             }
-            PillButton("Close", { editing = null }, Modifier.fillMaxWidth().padding(top = 18.dp))
+            PillButton(own("Close"), { editing = null }, Modifier.fillMaxWidth().padding(top = 18.dp))
         }
     }
     if (adding) AddRepoSheet(client, groves, onClose = { adding = false })
@@ -462,14 +457,14 @@ private fun AddRepoSheet(client: BridgeClient, groves: List<GroveInfo>, onClose:
     var url by remember { mutableStateOf("") }
     var problem by remember { mutableStateOf<String?>(null) }
     GroveSheet(onClose) {
-        SheetTitle("Add a repo", "Clones it into the grove's folder and lists it as your own repo.")
+        SheetTitle(own("Add a repo"), "Clones it into the grove's folder and lists it as your own repo.")
         if (groves.size > 1) Choices(groves.map { it.id to it.name }, grove) { grove = it }
         SheetField("Repo name", name, { name = it })
         SheetField("Clone URL (optional)", url, { url = it })
         problem?.let { Text(it, color = Bad, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp)) }
         Row(Modifier.fillMaxWidth().padding(top = 18.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            PillButton("Cancel", onClose, Modifier.weight(1f))
-            PillButton("Add", {
+            PillButton(own("Cancel"), onClose, Modifier.weight(1f))
+            PillButton(own("Add"), {
                 val id = client.newId()
                 if (name.isBlank()) problem = "Give the repo a name."
                 else if (client.act(id, "add-repo", name.trim(), GroveDo.addRepo(id, grove, name.trim(), url.trim()))) onClose() else problem = "Not connected to the bridge."
@@ -511,8 +506,8 @@ fun ContinueSheet(current: BridgeClient, r: Row, start: StartWhere, onClose: () 
                 SheetField("What is left (optional): the next agent is told", note, { note = it })
                 problem?.let { Text(it, color = Bad, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp)) }
                 Row(Modifier.fillMaxWidth().padding(top = 18.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    PillButton("Cancel", onClose, Modifier.weight(1f))
-                    PillButton("Check it can move", {
+                    PillButton(own("Cancel"), onClose, Modifier.weight(1f))
+                    PillButton(own("Check it can move"), {
                         val id = current.newId()
                         if (current.act(id, "handoff", r.folder, GroveDo.handoff(id, r.grove, r.repo, r.folder, note))) { asked = id; problem = null }
                         else problem = "Not connected to ${current.bridge.name}."
@@ -524,21 +519,21 @@ fun ContinueSheet(current: BridgeClient, r: Row, start: StartWhere, onClose: () 
                 // grove's refusal (uncommitted changes, commits not pushed), as it printed it.
                 Text(answer.out.ifEmpty { "grove refused." }, color = Bad, fontSize = 14.sp, modifier = Modifier.padding(top = 10.dp))
                 Row(Modifier.fillMaxWidth().padding(top = 18.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    PillButton("Close", onClose, Modifier.weight(1f))
-                    PillButton("Check again", { asked = null }, Modifier.weight(1f), primary = true)
+                    PillButton(own("Close"), onClose, Modifier.weight(1f))
+                    PillButton(own("Check again"), { asked = null }, Modifier.weight(1f), primary = true)
                 }
             }
             else -> {
                 Text(answer.out, color = OnBg, fontSize = 14.sp, modifier = Modifier.padding(top = 10.dp))
-                if (targets.isEmpty()) Text("No other grove can take it: the other machine's grove needs grove handoff (update grove there), and its bridge must be in this phone's list.", color = Quiet, fontSize = 14.sp, modifier = Modifier.padding(top = 10.dp))
+                if (targets.isEmpty()) Text(own("No other grove can take it: the other machine's grove needs grove handoff (update grove there), and its bridge must be in this phone's list."), color = Quiet, fontSize = 14.sp, modifier = Modifier.padding(top = 10.dp))
                 else {
                     LabelText("Continue in")
                     Choices(targets.map { it.key to StartTargets.label(it, targets) }, target?.key.orEmpty()) { targetKey = it; problem = null }
                 }
                 problem?.let { Text(it, color = Bad, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp)) }
                 Row(Modifier.fillMaxWidth().padding(top = 18.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    PillButton("Cancel", onClose, Modifier.weight(1f))
-                    if (target != null) PillButton("Continue there", {
+                    PillButton(own("Cancel"), onClose, Modifier.weight(1f))
+                    if (target != null) PillButton(own("Continue there"), {
                         val c = all.firstOrNull { it.bridge.id == target.bridgeId }
                         val id = c?.newId()
                         problem = when {

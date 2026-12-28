@@ -2,7 +2,6 @@ package com.jjrpf.grovemobile.app
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
@@ -22,8 +21,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
@@ -36,10 +33,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 
 /** The agent names and pins the pages read, and how to change them ([ProvideAgents]). */
@@ -56,15 +50,15 @@ fun RenameDialog(bridgeId: String, p: Pane?, onClose: () -> Unit, row: Row? = nu
     var name by remember { mutableStateOf(p?.let { naming.book.label(bridgeId, it) } ?: row?.kept?.name?.ifEmpty { own } ?: own) }
     AlertDialog(
         onDismissRequest = onClose, containerColor = Panel, shape = RoundedCornerShape(22.dp),
-        title = { Text(if (p != null) "Rename agent" else "Rename worktree", color = OnBg) },
+        title = { Text(if (p != null) own("Rename agent") else own("Rename worktree"), color = OnBg) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.semantics { contentDescription = "Name" })
+                OutlinedTextField(name, { name = it }, label = { Text(own("Name")) }, singleLine = true, modifier = Modifier.semantics { contentDescription = own("Name") })
                 Text("Blank uses its own: $own", color = Quiet, style = MaterialTheme.typography.bodySmall)
             }
         },
-        confirmButton = { TextButton(onClick = { naming.rename(bridgeId, row, p, if (p == null && name.trim() == own) "" else name); onClose() }) { Text("Save") } },
-        dismissButton = { TextButton(onClick = onClose) { Text("Cancel") } },
+        confirmButton = { TextButton(onClick = { naming.rename(bridgeId, row, p, if (p == null && name.trim() == own) "" else name); onClose() }) { Text(own("Save")) } },
+        dismissButton = { TextButton(onClick = onClose) { Text(own("Cancel")) } },
     )
 }
 
@@ -93,14 +87,14 @@ fun EditBridgeDialog(bridge: Bridge, index: Int, onSave: (name: String, icon: St
     }
     AlertDialog(
         onDismissRequest = onClose,
-        title = { Text("Edit bridge") },
+        title = { Text(own("Edit bridge")) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.semantics { contentDescription = "Name" })
+                OutlinedTextField(name, { name = it }, label = { Text(own("Name")) }, singleLine = true, modifier = Modifier.semantics { contentDescription = own("Name") })
                 Text(bridge.url.removePrefix("https://"), color = Quiet, style = MaterialTheme.typography.bodySmall)
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     MachineSquare(shown, "Its square", 46.dp)
-                    OutlinedTextField(query, { query = it }, label = { Text("Search icons and emoji") }, singleLine = true, modifier = Modifier.semantics { contentDescription = "Search icons and emoji" })
+                    OutlinedTextField(query, { query = it }, label = { Text(own("Search icons and emoji")) }, singleLine = true, modifier = Modifier.semantics { contentDescription = own("Search icons and emoji") })
                 }
                 LazyVerticalGrid(GridCells.Adaptive(44.dp), Modifier.fillMaxWidth().height(if (query.isBlank()) 96.dp else 190.dp)) {
                     items(choices) { c ->
@@ -115,7 +109,7 @@ fun EditBridgeDialog(bridge: Bridge, index: Int, onSave: (name: String, icon: St
                             else Text(c, fontSize = 22.sp, color = OnBg)
                         }
                     }
-                    if (choices.isEmpty()) item { Text("Nothing found.", color = Quiet) }
+                    if (choices.isEmpty()) item { Text(own("Nothing found."), color = Quiet) }
                 }
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     MARK_COLORS.forEach { c ->
@@ -126,11 +120,11 @@ fun EditBridgeDialog(bridge: Bridge, index: Int, onSave: (name: String, icon: St
                         )
                     }
                 }
-                TextButton(onClick = { icon = ""; color = null }) { Text("Use the default square") }
+                TextButton(onClick = { icon = ""; color = null }) { Text(own("Use the default square")) }
             }
         },
-        confirmButton = { TextButton(onClick = { onSave(name, icon, color) }) { Text("Save") } },
-        dismissButton = { TextButton(onClick = onClose) { Text("Cancel") } },
+        confirmButton = { TextButton(onClick = { onSave(name, icon, color) }) { Text(own("Save")) } },
+        dismissButton = { TextButton(onClick = onClose) { Text(own("Cancel")) } },
     )
 }
 

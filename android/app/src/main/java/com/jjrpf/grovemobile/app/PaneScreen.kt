@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
@@ -26,17 +25,12 @@ import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.nativeKeyCode
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -53,7 +47,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -95,7 +88,7 @@ private val TermText = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 1
 fun PaneScreen(
     client: BridgeClient, pane: Pane, scope: kotlinx.coroutines.CoroutineScope,
     mode: InputMode, onMode: (InputMode) -> Unit, enterAfter: Boolean, onEnterAfter: (Boolean) -> Unit,
-    onChat: (() -> Unit)? = null, onMore: (() -> Unit)? = null, moreLabel: String = "Worktree actions", onBack: () -> Unit,
+    onChat: (() -> Unit)? = null, onMore: (() -> Unit)? = null, moreLabel: CharSequence = own("Worktree actions"), onBack: () -> Unit,
 ) {
     val link = remember(pane.id) { PaneLink(client, pane, scope) }
     DisposableEffect(link) { onDispose { link.close() } }
@@ -117,7 +110,7 @@ fun PaneScreen(
             if (onChat != null) PaneModes(terminal = true, onChat = onChat, onTerminal = {})
         }
         // A tap on the screen in direct mode brings the keyboard up, as on a desktop terminal.
-        val tapToType = if (mode == InputMode.Direct) Modifier.clickable(onClickLabel = "Type into the terminal", indication = null, interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }) {
+        val tapToType = if (mode == InputMode.Direct) Modifier.clickable(onClickLabel = own("Type into the terminal"), indication = null, interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }) {
             try { directFocus.requestFocus() } catch (_: IllegalStateException) {}
             keyboard?.show()
         } else Modifier
@@ -215,9 +208,9 @@ private fun EnterToggle(on: Boolean, onChange: (Boolean) -> Unit) {
         Modifier.size(44.dp).clip(CircleShape).background(if (on) Accent.copy(alpha = 0.16f) else Color.Transparent, CircleShape)
             .border(1.dp, if (on) Accent.copy(alpha = 0.7f) else OnBg.copy(alpha = 0.14f), CircleShape)
             .toggleable(on, role = Role.Switch, onValueChange = { buzz(); onChange(it) })
-            .semantics { contentDescription = "Enter after sending"; stateDescription = if (on) "On" else "Off, the text is only typed" },
+            .semantics { contentDescription = own("Enter after sending"); stateDescription = if (on) "On" else "Off, the text is only typed" },
         contentAlignment = Alignment.Center,
-    ) { Text("⏎", color = if (on) Accent else Quiet, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clearAndSetSemantics {}) }
+    ) { Text(own("⏎"), color = if (on) Accent else Quiet, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clearAndSetSemantics {}) }
 }
 
 /**
@@ -267,7 +260,7 @@ private fun DirectBox(link: PaneLink, pane: Pane, armed: StickyKey?, onUsed: () 
                     }
                     true
                 }
-                .semantics { contentDescription = "Keys typed here go straight to the terminal" },
+                .semantics { contentDescription = own("Keys typed here go straight to the terminal") },
         )
     }
 }
@@ -320,9 +313,9 @@ private fun ComposedBox(link: PaneLink, pane: Pane, enterAfter: Boolean) {
 @Composable
 private fun PromptCard(p: ScreenPrompt, onChoose: (PromptOption) -> Unit) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp).background(Panel, RoundedCornerShape(10.dp)).padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text("Waiting for you", color = Warn, style = MaterialTheme.typography.labelLarge)
+        Text(own("Waiting for you"), color = Warn, style = MaterialTheme.typography.labelLarge)
         if (p.context.isNotBlank()) Text(p.context.trim().takeLast(600), style = TermText, color = MaterialTheme.colorScheme.onSurface)
-        if (p.options.isEmpty()) Text("The choices couldn't be read. Use the keys below, or Esc.", color = Quiet, style = MaterialTheme.typography.bodySmall)
+        if (p.options.isEmpty()) Text(own("The choices couldn't be read. Use the keys below, or Esc."), color = Quiet, style = MaterialTheme.typography.bodySmall)
         p.options.forEach { o ->
             val picked = o.index == p.selected
             Button(
@@ -344,8 +337,10 @@ private fun Terminal(link: PaneLink, modifier: Modifier) {
         val cols = ((constraints.maxWidth - 2 * padPx) / cell.width).toInt()
         val rows = ((constraints.maxHeight - 2 * padPx) / cell.height).toInt()
         LaunchedEffect(cols, rows) { link.resize(cols, rows) }
+        // A terminal is covered whole in screenshot mode.
+        if (Shots.on) return@BoxWithConstraints
         val lines = remember(rev) { screenText(link.screen) }
-        Text(lines, style = TermText, softWrap = false, color = TermFg, modifier = Modifier.padding(6.dp).then(if (lines.text.isBlank()) Modifier.semantics { contentDescription = "Terminal" } else Modifier))
+        Text(lines, style = TermText, softWrap = false, color = TermFg, modifier = Modifier.padding(6.dp).then(if (lines.text.isBlank()) Modifier.semantics { contentDescription = own("Terminal") } else Modifier))
     }
 }
 
