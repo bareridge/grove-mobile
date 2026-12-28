@@ -76,20 +76,42 @@ object GroupBoard {
     fun inView(members: List<Member>, machine: String): List<Member> =
         if (machine.isEmpty()) members else members.filter { it.bridge.id == machine }.ifEmpty { members }
 
+    /** Whether grove keeps the pins, names or use of anything the members show: the page then has grove's order. */
+    fun sharedOrder(members: List<Member>, book: AgentBook): Boolean =
+        members.any { usesSharedOrder(it.bridge.id, it.grove?.rows.orEmpty(), it.panes, book) }
+
     /**
      * Every member's lists ([boardList]) as one page's, each entry with its bridge: the first member's, then the
-     * next one's, in the bridge list's order. Epic steps stay under their own bridge's integration branch.
+     * next one's, in the bridge list's order. Epic steps stay under their own bridge's integration branch. With
+     * [sorting] merged, each section is ordered by use across the machines, ties in the order above.
      */
-    fun list(members: List<Member>, book: AgentBook, filter: String, query: String): BoardList<OnBridge<Row>, OnBridge<Pane>> {
-        val per = members.map { m -> m.bridge to boardList(m.bridge.id, m.grove?.rows.orEmpty(), m.panes, book, filter, query) }
+    fun list(members: List<Member>, book: AgentBook, filter: String, query: String, sorting: Sorting? = null): BoardList<OnBridge<Row>, OnBridge<Pane>> {
+        val per = members.map { m ->
+            val s = sorting?.let { Sorting(it.order, it.merged, it.moved, m.grove?.remote ?: true) }
+            m.bridge to boardList(m.bridge.id, m.grove?.rows.orEmpty(), m.panes, book, filter, query, s)
+        }
         fun <T> all(of: (BoardList<Row, Pane>) -> List<T>) = per.flatMap { (b, l) -> of(l).map { OnBridge(b, it) } }
+        val order = sorting?.takeIf { it.merged }?.order
+        // A branch and the steps under it move together.
+        fun rows(list: List<OnBridge<Row>>): List<OnBridge<Row>> {
+            if (order == null) return list
+            val units = ArrayList<MutableList<OnBridge<Row>>>()
+            for (x in list) {
+                val head = units.lastOrNull()?.first()
+                if (head != null && head.bridge.id == x.bridge.id && nestedUnder(x.item, listOf(head.item))) units.last().add(x) else units.add(mutableListOf(x))
+            }
+            return units.sortedByDescending { order.useOf(rowKey(it.first().bridge.id, it.first().item)) }.flatten()
+        }
+        fun panes(list: List<OnBridge<Pane>>, needsFirst: Boolean): List<OnBridge<Pane>> = if (order == null) list else list.sortedWith(
+            compareBy<OnBridge<Pane>> { needsFirst && it.item.status != "blocked" && it.item.status != "done" }.thenByDescending { order.useOf(paneKey(it.bridge.id, it.item)) },
+        )
         return BoardList(
-            all { it.pinned }, all { it.pinnedPanes },
+            rows(all { it.pinned }), panes(all { it.pinnedPanes }, false),
             BOARD_GROUPS.mapNotNull { (key, _) ->
-                val rows = all { l -> l.groups.firstOrNull { it.first == key }?.second.orEmpty() }
-                if (rows.isEmpty()) null else key to rows
+                val inGroup = rows(all { l -> l.groups.firstOrNull { it.first == key }?.second.orEmpty() })
+                if (inGroup.isEmpty()) null else key to inGroup
             },
-            all { it.agents }, all { it.terminals },
+            panes(all { it.agents }, true), all { it.terminals },
         )
     }
 

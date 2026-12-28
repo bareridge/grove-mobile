@@ -77,6 +77,12 @@ class BridgeClient(val bridge: Bridge, private val http: OkHttpClient, private v
     }
 
     private val calls = Calls()
+    /** grove's shared pins, names and use, where the bridge has the `pins` extension. */
+    val pins = PinsController(
+        bridge.id, { send(it) }, { newId() },
+        patch = { change -> groveFlow.value = groveFlow.value?.let { g -> g.copy(rows = g.rows.map(change)) } },
+        fail = { why -> publish { log.answered(GroveResult(newId(), "", "", false, why)) } },
+    )
     private val secretsFlow = MutableStateFlow<List<PendingSecret>>(emptyList())
     private val secretFileLimitFlow = MutableStateFlow(0)
     /** The most bytes of a file this bridge takes as a one-off secret (0: it takes none: a small text file goes as a typed value). See [FileLimits]. */
@@ -151,6 +157,7 @@ class BridgeClient(val bridge: Bridge, private val http: OkHttpClient, private v
                         wait = 1_000L
                         connFlow.value = Conn.Online
                         inboxWatched = false
+                        pins.connected()
                         webSocket.send("""{"t":"grove.watch"}""")
                         // Notices while the app is open need no Firebase. With a subscription the bridge applies this device's switches (muted worktrees, quiet hours) as it does to the push.
                         val sub = subscription()
@@ -165,6 +172,7 @@ class BridgeClient(val bridge: Bridge, private val http: OkHttpClient, private v
                         incomingFlow.tryEmit(text)
                         Share.extensionsOf(text)?.let { exts ->
                             extensionsFlow.value = exts
+                            pins.extensions(exts)
                             if (Inbox.supported(exts)) {
                                 if (!inboxWatched) {
                                     inboxWatched = true
@@ -175,6 +183,7 @@ class BridgeClient(val bridge: Bridge, private val http: OkHttpClient, private v
                                 inboxFlow.value = null
                             }
                         }
+                        if (pins.onMessage(text)) return
                         BigUploads.limitsOf(text)?.let { chat.bigLimits = it.limits }
                         Share.linksOf(text)?.let { shareFlow.value = it; return }
                         Switches.parse(text)?.let { switchFlow.value = switchFlow.value + (it.grove to it); return }
@@ -188,7 +197,7 @@ class BridgeClient(val bridge: Bridge, private val http: OkHttpClient, private v
                             is Msg.Session -> {
                                 sessionFlow.value = m.view
                                 if (m.version.isNotEmpty()) versionFlow.value = m.version
-                                if (m.view.connected) outbox?.session(m.view.panes)
+                                if (m.view.connected) { outbox?.session(m.view.panes); pins.session(m.view.panes) }
                             }
                             is Msg.Version -> versionFlow.value = m.version
                             is Msg.SecretsPending -> { secretFileLimitFlow.value = FileLimits.of(m.files, m.fileMax); secretsFlow.value = m.requests }

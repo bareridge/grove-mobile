@@ -101,11 +101,41 @@ class ListingTest {
         assertEquals(listOf("Name" to "Helper", "Agent" to "claude · idle", "Workspace" to "x", "Path" to "/work/demo"), agentFacts(p, "Helper"))
     }
 
+    /** What a sheet's Pin or Unpin leaves in the phone's own book. */
+    private fun toggled(panes: List<Pane>, book: AgentBook, focus: Pane? = null): AgentBook {
+        var now = book
+        AgentNaming(book, { now = it(now) }).togglePin("b1", row("a"), panes, focus)
+        return now
+    }
+
     @Test fun `the sheet names the pinned agent, and unpin clears every pin of the worktree`() {
         val panes = listOf(pane("p1", "a", status = "blocked"), pane("p2", "a", "codex"), pane("p3", "a", "opencode"))
         assertEquals("p1", sheetAgent("b1", panes, AgentBook())?.id)
         assertEquals("p2", sheetAgent("b1", panes, pins(panes[1]))?.id)
-        assertTrue(pinnedAgents("b1", panes, togglePin("b1", panes, pins(panes[1], panes[2]))).isEmpty())
-        assertEquals(listOf("p1"), pinnedAgents("b1", panes, togglePin("b1", panes, AgentBook())).map { it.id })
+        assertTrue(pinnedAgents("b1", panes, toggled(panes, pins(panes[1], panes[2]))).isEmpty())
+        assertEquals(listOf("p1"), pinnedAgents("b1", panes, toggled(panes, AgentBook())).map { it.id })
+    }
+
+    @Test fun `a row and its Open agent open the pinned agent, not the one that needs you most`() {
+        val panes = listOf(pane("p1", "a", status = "blocked"), pane("p2", "a", "codex"))
+        assertEquals("p1", openTarget("b1", panes, AgentBook())?.id)
+        assertEquals("p2", openTarget("b1", panes, pins(panes[1]))?.id)
+    }
+
+    @Test fun `an agent's own page pins and unpins that agent alone`() {
+        val panes = listOf(pane("p1", "a", status = "blocked"), pane("p2", "a", "codex"))
+        assertEquals(listOf("p2"), pinnedAgents("b1", panes, toggled(panes, AgentBook(), focus = panes[1])).map { it.id })
+        assertEquals(listOf("p1"), pinnedAgents("b1", panes, toggled(panes, pins(panes[0], panes[1]), focus = panes[1])).map { it.id })
+        // Another agent is pinned: this one's page still offers to pin it.
+        assertEquals(SheetItemKind.Pin, sheetItems("b1", row("a"), panes, pins(panes[0]), focus = panes[1]).last().kind)
+    }
+
+    @Test fun `a given name stays on the row when another agent becomes more urgent`() {
+        val named = AgentBook().withName("b1", pane("p2", "a", "codex"), "Reviewer")
+        val panes = listOf(pane("p1", "a", status = "blocked"), pane("p2", "a", "codex"))
+        assertEquals("Reviewer", worktreeName("b1", panes, named))
+        // Rename acts on the one that has the name; the row still opens the one that needs you.
+        assertEquals("p2", sheetAgent("b1", panes, named)?.id)
+        assertEquals("p1", openTarget("b1", panes, named)?.id)
     }
 }

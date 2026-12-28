@@ -447,5 +447,16 @@ A pinned agent used to open a small name-and-pin box while the same agent in its
 - **One sheet.** Every agent has it, behind a long-press and **⋯** (on rows and in the pane header). In a worktree it is the worktree's sheet; with none, it offers only what needs no worktree. Rename and Pin are entries of it, and Rename asks for the name only. A plain terminal has nothing to name or pin.
 - **Listed once.** A pinned agent in a worktree is that worktree's row under Pinned, not a second row of its own: the worktree is what carries the PR chip and the needs-you dot. An epic branch takes its steps into Pinned, so they stay under it; a pinned step leaves its branch.
 - **Pins outrank the filter chips, not the search**, as before. When every finished worktree is pinned, Prune moves to the Pinned header rather than vanish.
-- **Unpin clears the worktree.** A worktree can have several agents; unpinning its row unpins all of them, so it can't stay in Pinned by one left behind. Rename and Pin act on the pinned one, else the most urgent.
+- **Unpin clears the worktree.** A worktree can have several agents; unpinning its row unpins all of them, so it can't stay in Pinned by one left behind. Rename and Pin act on the pinned one, else the named one, else the most urgent; from an agent's own page they act on that agent (#107).
 - **Plain Kotlin.** Who is listed where and what a sheet offers are `Listing.kt`, tested on the JVM; ordering the page by use (#107) builds on it.
+
+## grove's pins, names and order by use (#107)
+
+Where a bridge lists `pins`, grove keeps the pins, names and use (`grove pins`, bareridge/grove#234), and the app draws them. Decisions:
+- **grove keeps, the app draws.** The app never counts use or decays it: it sends `pins.open` once per opening and compares the `use` it is given. The order's rules are the protocol's.
+- **Per agent, not per bridge.** A grove older than `grove pins` sends no `pinned`, `name` or `use`, so its agents stay as the phone kept them, on the same bridge and page as a newer grove's. A bridge without the extension is exactly as before, its groups and their order included.
+- **The phone's own are sent once, and kept.** `pins.import` per bridge; grove's own win. A change made through grove is also made on the phone's copy, so a bridge that loses the extension shows what was last chosen here.
+- **Rows never move by themselves.** A page remembers where it put each row (`PageOrder`) until it is opened again or pulled down. Nothing is remembered from a quick read of the board (`remote: false`), so the first full one can't leave a row in the wrong place.
+- **A pin changes when grove says so,** not before: a refusal is shown in its words and nothing has to be undone.
+- **Plain Kotlin.** `Pins.kt` (what is sent and read, the import, the order's memory) and `Listing.kt` are tested on the JVM; the pull gesture is only compiled in CI.
+- **An agent's own page acts on that agent (left from #106).** Its **⋯** pins and names that one, a worktree's row opens its pinned agent, and a given name stays on the row whichever agent is most urgent.

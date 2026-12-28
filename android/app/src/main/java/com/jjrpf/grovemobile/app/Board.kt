@@ -43,11 +43,11 @@ fun matchesQuery(r: Row, query: String): Boolean {
 }
 
 /** The rows in view, split into their groups in page order; a group with no rows is left out. */
-fun groupRows(rows: List<Row>, filter: String, query: String, found: (Row) -> Boolean = { matchesQuery(it, query) }): List<Pair<String, List<Row>>> {
+fun groupRows(rows: List<Row>, filter: String, query: String, found: (Row) -> Boolean = { matchesQuery(it, query) }, groupOf: (Row) -> String = ::groveGroup): List<Pair<String, List<Row>>> {
     val shown = rows.filter { matchesFilter(it, filter) && found(it) }
     val (top, under) = nestEpicSteps(shown)
     return BOARD_GROUPS.mapNotNull { (key, _) ->
-        val mine = top.filter { groveGroup(it) == key }.flatMap { listOf(it) + under[it.id].orEmpty() }
+        val mine = top.filter { groupOf(it) == key }.flatMap { listOf(it) + under[it.id].orEmpty() }
         if (mine.isEmpty()) null else key to mine
     }
 }

@@ -103,8 +103,7 @@ fun AppRoot(model: AppModel) {
     BackHandler(enabled = settingsOpen) { model.openSettings(false) }
     BackHandler(enabled = (bridge != null || group != null) && !settingsOpen) { model.open(null) }
     // On a tablet or a phone on its side the page keeps a readable width, centred.
-    val agents by model.agents.collectAsState()
-    WithHaptics(settings.haptics) { androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides MaterialTheme.colorScheme.onBackground, LocalAgents provides AgentNaming(agents, model::updateAgents), LocalOpenUsage provides model::openUsage, LocalOpenPreview provides model::openPreview, LocalOpenInbox provides model::openInbox) { Box(Modifier.fillMaxSize().background(Bg), contentAlignment = Alignment.TopCenter) {
+    WithHaptics(settings.haptics) { ProvideAgents(model, bridges) { androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides MaterialTheme.colorScheme.onBackground, LocalOpenUsage provides model::openUsage, LocalOpenPreview provides model::openPreview, LocalOpenInbox provides model::openInbox) { Box(Modifier.fillMaxSize().background(Bg), contentAlignment = Alignment.TopCenter) {
         Box(Modifier.readableWidth().fillMaxHeight()) {
             when {
                 inboxOpen != null -> InboxScreen(model, inboxOpen!!) { model.openInbox(null) }
@@ -120,7 +119,7 @@ fun AppRoot(model: AppModel) {
         // A prompt link opened on the phone shows over whatever is open.
         val opened by model.prompt.collectAsState()
         opened?.let { PromptLinkSheet(model, it) }
-    } } }
+    } } } }
 }
 
 /** One bridge: its Grove page, or a pane opened from it. */
@@ -131,9 +130,15 @@ private fun BridgeRoot(model: AppModel, client: BridgeClient, notify: NotifyCont
     var openId by rememberSaveable { mutableStateOf<String?>(null) }
     // An agent with a chat opens as one; the terminal is a tap away, and back again.
     var terminal by rememberSaveable { mutableStateOf(false) }
+    // Every way into a pane goes through here: opening an agent is one use of it (`pins.open`).
+    val openPane = { id: String ->
+        if (openId != id) client.pins.opened(id)
+        openId = id
+        terminal = false
+    }
     // A tapped notification about an agent opens its pane (its chat, when it has one).
     val paneToOpen by model.paneToOpen.collectAsState()
-    androidx.compose.runtime.LaunchedEffect(paneToOpen) { paneToOpen?.let { openId = it; terminal = false; model.paneOpened() } }
+    androidx.compose.runtime.LaunchedEffect(paneToOpen) { paneToOpen?.let { openPane(it); model.paneOpened() } }
     var last by remember { mutableStateOf<Pane?>(null) }
     // The worktree's sheet, opened from the pane's header: over the chat or terminal, so the agent stays one tap away.
     val grove by client.grove.collectAsState()
@@ -152,7 +157,8 @@ private fun BridgeRoot(model: AppModel, client: BridgeClient, notify: NotifyCont
         // An agent outside any worktree has a sheet of its own; a plain terminal there has none.
         val row = rowOf(g?.rows.orEmpty(), session?.panes.orEmpty(), pane.id)
         val onMore: (() -> Unit)? = row?.let { r -> { more = r } } ?: if (pane.agent.isNotEmpty()) ({ moreAgent = true }) else null
-        if (pane.chat && !terminal) ChatScreen(client, pane, onTerminal = { terminal = true }, draft = mine?.text.orEmpty(), onDraftUsed = model::draftUsed, onMore = onMore, secrets = secrets, worktree = SecretSelect.worktreeOf(pane, g?.rows.orEmpty(), session?.panes.orEmpty())) { openId = null }
+        val moreLabel = if (row != null) "Worktree actions" else "Actions"
+        if (pane.chat && !terminal) ChatScreen(client, pane, onTerminal = { terminal = true }, draft = mine?.text.orEmpty(), onDraftUsed = model::draftUsed, onMore = onMore, moreLabel = moreLabel, secrets = secrets, worktree = SecretSelect.worktreeOf(pane, g?.rows.orEmpty(), session?.panes.orEmpty())) { openId = null }
         else {
             val input by model.input.collectAsState()
             val key = InputPrefs.paneKey(client.bridge.id, pane.id)
@@ -160,18 +166,18 @@ private fun BridgeRoot(model: AppModel, client: BridgeClient, notify: NotifyCont
                 client, pane, scope,
                 mode = input.mode(key, agent = pane.agent.isNotEmpty()), onMode = { m -> model.updateInput { it.withMode(key, m) } },
                 enterAfter = input.enterAfter(key), onEnterAfter = { on -> model.updateInput { it.withEnterAfter(key, on) } },
-                onChat = if (pane.chat) ({ terminal = false }) else null, onMore = onMore,
+                onChat = if (pane.chat) ({ terminal = false }) else null, onMore = onMore, moreLabel = moreLabel,
             ) { openId = null; terminal = false }
         }
         more?.let { r ->
             val info = g?.groves?.firstOrNull { it.id == r.grove }
             // Its epic plan is a page of the Grove page, so the entry isn't offered from here.
-            RowSheet(client, r, session?.panes.orEmpty(), groveName = info?.name?.takeIf { (g?.groves?.size ?: 0) > 1 }, epicsOn = false, secrets = secrets, onOpenPane = { more = null; openId = it.id; terminal = false },
-                onEpic = {}, onClose = { more = null }, handoffOn = Handoffs.offered(r, info), onContinue = { more = null; moreContinuing = r })
+            RowSheet(client, r, session?.panes.orEmpty(), groveName = info?.name?.takeIf { (g?.groves?.size ?: 0) > 1 }, epicsOn = false, secrets = secrets, onOpenPane = { more = null; openPane(it.id) },
+                onEpic = {}, onClose = { more = null }, handoffOn = Handoffs.offered(r, info), onContinue = { more = null; moreContinuing = r }, focus = pane.takeIf { it.agent.isNotEmpty() })
         }
         if (moreAgent) AgentSheet(client.bridge.id, pane, null, onOpenPane = { moreAgent = false }, onClose = { moreAgent = false })
         moreContinuing?.let { r -> ContinueSheet(client, r, start, onClose = { moreContinuing = null }) }
-    } else GroveHome(client, notify, secrets, onOpenPane = { openId = it.id }, hiddenGroves = hiddenGroves, model = model, start = start, onBack = onBack, updater = model.appUpdater)
+    } else GroveHome(client, notify, secrets, onOpenPane = { openPane(it.id) }, hiddenGroves = hiddenGroves, model = model, start = start, onBack = onBack, updater = model.appUpdater)
 }
 
 @Composable

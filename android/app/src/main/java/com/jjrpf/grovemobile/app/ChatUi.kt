@@ -83,7 +83,7 @@ import androidx.compose.ui.unit.sp
 /** A pane's conversation, the way the web app's chat draws it: the transcript, tool calls you can open, a dialog to answer, and a box to write in. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ChatScreen(client: BridgeClient, pane: Pane, onTerminal: () -> Unit, draft: String = "", onDraftUsed: () -> Unit = {}, onMore: (() -> Unit)? = null, secrets: SecretsController? = null, worktree: String? = null, onBack: () -> Unit) {
+fun ChatScreen(client: BridgeClient, pane: Pane, onTerminal: () -> Unit, draft: String = "", onDraftUsed: () -> Unit = {}, onMore: (() -> Unit)? = null, moreLabel: String = "Worktree actions", secrets: SecretsController? = null, worktree: String? = null, onBack: () -> Unit) {
     val chat = client.chat
     val st by chat.state.collectAsState()
     androidx.compose.runtime.DisposableEffect(pane.id) { chat.open(pane.id, pane); onDispose { chat.close() } }
@@ -187,7 +187,7 @@ fun ChatScreen(client: BridgeClient, pane: Pane, onTerminal: () -> Unit, draft: 
     val onPaste: (Uri, String) -> Unit = { u, mime -> attachUri(u, nameOf(u) ?: AttachNames.pasted(mime, stamp(), pasted++)) }
 
     Column(Modifier.fillMaxSize().background(Bg).statusBarsPadding()) {
-        PaneHeader((if (pane.agent.isEmpty()) pane.name else LocalAgents.current.book.label(client.bridge.id, pane)).ifEmpty { "Terminal" }, paneSub(pane), pane.status, onBack, onMore)
+        PaneHeader((if (pane.agent.isEmpty()) pane.name else LocalAgents.current.book.label(client.bridge.id, pane)).ifEmpty { "Terminal" }, paneSub(pane), pane.status, onBack, onMore, moreLabel)
         PaneModes(terminal = false, onChat = {}, onTerminal = onTerminal)
         Box(Modifier.weight(1f).fillMaxWidth()) {
         LazyColumn(Modifier.fillMaxSize().backdropSource(backdrop), state = list, contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = dockHeight + 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {

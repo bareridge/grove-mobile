@@ -519,7 +519,7 @@ fun WithHaptics(level: String, content: @Composable () -> Unit) = CompositionLoc
 
 /** A pane's header (web's .bar): the inbox button back to the list, its name and place, and its state as a pill. */
 @Composable
-fun PaneHeader(title: String, sub: String, status: String, onBack: () -> Unit, onMore: (() -> Unit)? = null) {
+fun PaneHeader(title: String, sub: String, status: String, onBack: () -> Unit, onMore: (() -> Unit)? = null, moreLabel: String = "Worktree actions") {
     val buzz = rememberBuzz()
     Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Box(Modifier.size(42.dp).clip(CircleShape).clickable(role = Role.Button, onClickLabel = "Back to the list") { buzz(); onBack() }.semantics { contentDescription = "Back to the list" }, contentAlignment = Alignment.Center) { Icon(IconKind.Inbox, Accent, 26.dp) }
@@ -534,7 +534,7 @@ fun PaneHeader(title: String, sub: String, status: String, onBack: () -> Unit, o
         }
         Text(status.replaceFirstChar { it.uppercase() }.ifEmpty { "Idle" }, Modifier.defaultMinSize(minWidth = 42.dp).background(bg, RoundedCornerShape(12.dp)).padding(horizontal = 10.dp, vertical = 5.dp), color = fg, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
         // The worktree's sheet (finish, mode, usage, remove...), the same one a row's long-press opens.
-        if (onMore != null) Box(Modifier.size(42.dp).clip(CircleShape).clickable(role = Role.Button, onClickLabel = "Worktree actions") { buzz(); onMore() }.semantics { contentDescription = "Worktree actions" }, contentAlignment = Alignment.Center) { Icon(IconKind.More, OnBg, 24.dp) }
+        if (onMore != null) Box(Modifier.size(42.dp).clip(CircleShape).clickable(role = Role.Button, onClickLabel = moreLabel) { buzz(); onMore() }.semantics { contentDescription = moreLabel }, contentAlignment = Alignment.Center) { Icon(IconKind.More, OnBg, 24.dp) }
     }
 }
 
