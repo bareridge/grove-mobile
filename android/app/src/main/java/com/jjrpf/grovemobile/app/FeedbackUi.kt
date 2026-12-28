@@ -3,6 +3,7 @@ package com.jjrpf.grovemobile.app
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.Build
+import android.view.ViewGroup
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -21,6 +22,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -31,10 +33,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import java.io.ByteArrayOutputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -74,7 +78,13 @@ internal fun FeedbackScreen(model: AppModel) {
         extensions.any { it != null } -> Feedback.UPDATE
         else -> "Not connected to a bridge yet. Your report is kept on the phone."
     }
-    Dialog(onDismissRequest = { Shots.report = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    Dialog(onDismissRequest = { Shots.report = false }, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        // Left to itself the dialog's window reaches under the navigation bar without being told so, and the last buttons
+        // can't be tapped. Filling the screen, it gets the bars' real insets, which the page pads for.
+        val view = LocalView.current
+        SideEffect {
+            (view.parent as? DialogWindowProvider)?.window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        }
         FeedbackContent(
             ui, facts, why, bridges = able.map { it.bridge.id to it.bridge.name }, bridge = client?.bridge?.id.orEmpty(), onBridge = { picked = it },
             picture = controller::picture, onEdit = controller::edit, onFlatten = controller::flatten, onRemove = controller::remove,
