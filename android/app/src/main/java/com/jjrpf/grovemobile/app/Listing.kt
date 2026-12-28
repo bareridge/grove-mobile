@@ -112,7 +112,7 @@ fun boardList(bridgeId: String, rows: List<Row>, panes: List<Pane>, book: AgentB
                 p.status == "blocked" || p.status == "done" -> "needs"
                 else -> "agents"
             }
-            p.id to s.order.place(paneKey(bridgeId, p), section, kept?.use ?: 0.0, s.moved[movedKey(bridgeId, PinTarget.OfPane(p.id).moves)] ?: 0, hold = kept != null)
+            p.id to s.order.place(paneKey(bridgeId, p), section, kept?.use ?: 0.0, s.moved[movedKey(bridgeId, PinTarget.OfPane(p.id).moves)] ?: 0, hold = s.settled && kept != null)
         }
     }
     val byUse = if (panePlaces == null) free else free.sortedWith(

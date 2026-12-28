@@ -55,6 +55,9 @@ class BridgeClient(val bridge: Bridge, private val http: OkHttpClient, private v
     val update: StateFlow<UpdateResult?> = updateFlow
     val session: StateFlow<SessionView?> = sessionFlow
     val grove: StateFlow<GroveState?> = groveFlow
+    private val boardsFlow = MutableStateFlow(0)
+    /** Counts the boards the bridge sends, so a pull to refresh knows when one has come. */
+    val boards: StateFlow<Int> = boardsFlow
     /** Prompts written in a chat, typed into their panes in order once the bridge has the session. */
     val outbox: Outbox? = cache?.let { c -> Outbox(bridge.id, c.store, { send(it) }) }
     /** The open chat of this bridge (one pane at a time). */
@@ -207,7 +210,7 @@ class BridgeClient(val bridge: Bridge, private val http: OkHttpClient, private v
                             is Msg.Version -> versionFlow.value = m.version
                             is Msg.SecretsPending -> { secretFileLimitFlow.value = FileLimits.of(m.files, m.fileMax); secretsFlow.value = m.requests }
                             is Msg.Update -> updateFlow.value = m.result
-                            is Msg.Grove -> groveFlow.value = m.state
+                            is Msg.Grove -> { groveFlow.value = m.state; if (m.state.remote) boardsFlow.value++ }
                             is Msg.Notices -> {
                                 noticesFlow.value = NoticeText.latestPerTag(noticesFlow.value + m.notices).asReversed().take(20)
                                 onNotices?.invoke(m.notices)
