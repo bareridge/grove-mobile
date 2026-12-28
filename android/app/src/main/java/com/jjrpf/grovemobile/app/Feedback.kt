@@ -186,7 +186,7 @@ data class FeedbackUi(
 )
 
 /** The report page's state, outliving the page: a send goes on when it is closed. */
-class FeedbackController(private val drafts: FeedbackDrafts, private val scope: CoroutineScope) {
+class FeedbackController(private val drafts: FeedbackDrafts, private val scope: CoroutineScope, private val takingIn: () -> Boolean = { Shots.pictures.isNotEmpty() }) {
     private val flow = MutableStateFlow(FeedbackUi(drafts.load()))
     val ui: StateFlow<FeedbackUi> = flow
 
@@ -242,7 +242,8 @@ class FeedbackController(private val drafts: FeedbackDrafts, private val scope: 
 
     fun send(bridge: FeedbackBridge, facts: FeedbackFacts, textOnly: Boolean = false) {
         val now = flow.value
-        if (now.sending || now.draft.text.isBlank()) return
+        // A picture still on its way into the draft would miss this report and start the next one.
+        if (now.sending || now.draft.text.isBlank() || takingIn()) return
         // Sending what may be filed again is the person's call, and then it is a new report.
         val draft = if (now.draft.maybeFiled) now.draft.copy(request = UUID.randomUUID().toString(), maybeFiled = false) else now.draft
         drafts.save(draft)

@@ -45,4 +45,13 @@ object AppInstaller {
         context.startActivity(intent)
         return true
     }
+
+    /**
+     * What a tap on Install does. Answers the file to install once Android allows it, when the person was sent to say so;
+     * null otherwise, also when screenshot mode refused the tap, which must never install later by itself.
+     */
+    fun installOrWait(context: Context, filePath: String): String? {
+        if (Shots.refuse()) return null
+        return if (launchInstall(context, filePath)) null else filePath
+    }
 }

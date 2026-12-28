@@ -540,10 +540,10 @@ fun PaneHeader(title: String, sub: String, status: String, onBack: () -> Unit, o
 fun PaneModes(terminal: Boolean, onChat: () -> Unit, onTerminal: () -> Unit) {
     val buzz = rememberBuzz()
     Row(Modifier.padding(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 6.dp).fillMaxWidth().background(Panel, RoundedCornerShape(16.dp)).padding(3.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        listOf("Chat" to !terminal, "Terminal" to terminal).forEach { (label, on) ->
+        listOf(own("Chat") to !terminal, own("Terminal") to terminal).forEach { (label, on) ->
             Box(
                 Modifier.weight(1f).clip(RoundedCornerShape(13.dp)).background(if (on) Panel2 else Color.Transparent)
-                    .clickable(role = Role.Tab) { if (!on) { buzz(); if (label == "Chat") onChat() else onTerminal() } }.semantics { selected = on }.padding(vertical = 7.dp),
+                    .clickable(role = Role.Tab) { if (!on) { buzz(); if (label.text == "Chat") onChat() else onTerminal() } }.semantics { selected = on }.padding(vertical = 7.dp),
                 contentAlignment = Alignment.Center,
             ) { Text(label, fontSize = 14.sp, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal, color = if (on) OnBg else Quiet) }
         }
