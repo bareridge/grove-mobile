@@ -99,6 +99,8 @@ class FeedbackTest {
         c.send(bridge, facts)
         c.send(bridge, facts)
         assertEquals(1, sends)
+        // A picture taken meanwhile is not taken into the draft being sent, so it isn't lost with it.
+        assertFalse(c.add(byteArrayOf(1)))
         gate.complete(filed)
         assertNotNull(c.ui.value.filed)
     }

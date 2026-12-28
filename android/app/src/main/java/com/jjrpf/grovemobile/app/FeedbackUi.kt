@@ -57,11 +57,11 @@ internal fun FeedbackScreen(model: AppModel) {
     val client = able.firstOrNull { it.bridge.id == picked } ?: able.firstOrNull { it.bridge.id == selected } ?: able.firstOrNull()
     LaunchedEffect(client) { controller.check(client) }
     // What screenshot mode took goes into the draft, one at a time, so none is lost if the page closes meanwhile.
-    LaunchedEffect(Unit) {
+    LaunchedEffect(ui.sending) {
         while (Shots.pictures.isNotEmpty()) {
             val shot = Shots.pictures.first()
             val png = withContext(Dispatchers.Default) { pngOf(shot) }
-            controller.add(png)
+            if (!controller.add(png)) break
             Shots.pictures.removeAt(0)
         }
     }
@@ -145,7 +145,8 @@ internal fun FeedbackContent(
                 }
             }
             if (d.pictures.size < (status?.maxPictures ?: Feedback.MAX_PICTURES)) {
-                PillButton("Take pictures", onTake, Modifier.fillMaxWidth())
+                // Not while sending: the mode would stop the send, and the draft can't take the pictures.
+                PillButton("Take pictures", onTake, Modifier.fillMaxWidth(), enabled = !ui.sending)
                 Text("The app goes on as usual with all your text replaced, and a camera button on top. Nothing can be sent or changed meanwhile.", color = Quiet, fontSize = 13.sp)
             }
             if (bridges.size > 1) {

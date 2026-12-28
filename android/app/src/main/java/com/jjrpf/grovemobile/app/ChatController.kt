@@ -169,7 +169,7 @@ class ChatController(
     private fun deliver(frame: String): Boolean {
         noticeFlow.value = ""
         if (send(frame)) return true
-        noticeFlow.value = "Not connected."
+        noticeFlow.value = if (Shots.on) Shots.WHY else "Not connected."
         return false
     }
 

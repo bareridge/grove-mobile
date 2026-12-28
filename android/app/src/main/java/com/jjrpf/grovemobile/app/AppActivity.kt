@@ -41,7 +41,7 @@ class AppActivity : FragmentActivity() {
                 onDispose {}
             }
             DisposableEffect(Shots.on) {
-                if (Shots.on) camera.show()
+                if (Shots.on) camera.show() else model.resumeOutboxes()
                 onDispose { camera.hide() }
             }
             GroveTheme(dark) { AppRoot(model) }

@@ -423,6 +423,7 @@ class VaultController(
 
     /** Removes the vault key from this phone (the backup is untouched): it can't unseal anything until restored. */
     fun forgetKey() {
+        if (Shots.refuse()) return
         keys.forget()
         update { copy(hasKey = false, names = null, message = "This phone's vault key was removed. Restore it from your backup to use the vault again.", ok = true) }
     }

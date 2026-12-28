@@ -1,5 +1,6 @@
 package com.jjrpf.grovemobile.app
 
+import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -27,6 +28,47 @@ class ShotTest {
     @Test fun `off, text is as it is`() {
         assertEquals("demo", shown("demo").toString())
         assertEquals("demo", said("demo"))
+    }
+
+    @Test fun `what is only on the phone isn't removed either`() {
+        var forgot = 0
+        var cleared = 0
+        val keys = object : VaultKeyHolder {
+            override val supported = true
+            override val why = ""
+            override fun has() = true
+            override suspend fun save(key: ByteArray) {}
+            override suspend fun open() = ByteArray(32)
+            override fun forget() { forgot++ }
+        }
+        val store = object : SecretStore {
+            override fun deviceId(bridge: String): String? = null
+            override fun setDeviceId(bridge: String, id: String?) {}
+            override fun history(bridge: String): List<SecretEntry> = emptyList()
+            override fun setHistory(bridge: String, list: List<SecretEntry>) { cleared++ }
+        }
+        val signer = object : SecretSigner {
+            override val supported = true
+            override val why = ""
+            override fun publicKey() = ByteArray(32)
+            override suspend fun sign(text: String) = ByteArray(64)
+            override fun delete() {}
+        }
+        val link = object : Link {
+            override suspend fun call(type: String, fields: JSONObject) = Msg.Ok(1, false)
+        }
+        val vault = VaultController("b1", link, signer, keys, store)
+        val secrets = SecretsController("b1", link, signer, store)
+        Shots.start()
+        vault.forgetKey()
+        secrets.clearHistory()
+        assertEquals(0, forgot)
+        assertEquals(0, cleared)
+        Shots.end()
+        vault.forgetKey()
+        secrets.clearHistory()
+        assertEquals(1, forgot)
+        assertEquals(1, cleared)
     }
 
     @Test fun `a bridge is only sent what reads`() {

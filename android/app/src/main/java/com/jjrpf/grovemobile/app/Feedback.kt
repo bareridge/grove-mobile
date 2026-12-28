@@ -133,10 +133,11 @@ object Feedback {
             .also { if (paths.isNotEmpty()) it.put("pictures", JSONArray(paths)) }
 
     /** Uploads the pictures and files the report. [textOnly] leaves them out. */
-    suspend fun send(bridge: FeedbackBridge, d: FeedbackDraft, f: FeedbackFacts, picture: (String) -> ByteArray?, textOnly: Boolean): FeedbackSent {
+    suspend fun send(bridge: FeedbackBridge, d: FeedbackDraft, f: FeedbackFacts, picture: (String) -> ByteArray?, textOnly: Boolean, maxBytes: Long = Long.MAX_VALUE): FeedbackSent {
         val paths = mutableListOf<String>()
         if (!textOnly) for ((i, name) in d.pictures.withIndex()) {
             val bytes = picture(name) ?: return FeedbackSent.Failed("Picture ${i + 1} couldn't be read. Remove it and try again.")
+            if (bytes.size > maxBytes) return FeedbackSent.Failed("Picture ${i + 1} is too large to send. Remove it and try again.")
             val (path, why) = bridge.uploadPicture("feedback-${i + 1}.png", bytes)
             paths += path ?: return FeedbackSent.Failed("Couldn't upload picture ${i + 1}: ${why ?: "failed"}. Your report is kept.")
         }
@@ -196,10 +197,13 @@ class FeedbackController(private val drafts: FeedbackDrafts, private val scope: 
         flow.value = flow.value.copy(draft = next, problem = "", offerTextOnly = false, filed = null)
     }
 
-    fun add(png: ByteArray) {
-        if (flow.value.draft.pictures.size >= Feedback.MAX_PICTURES) return
+    /** False while a send is under way, when the draft can't change: the picture is offered again after. */
+    fun add(png: ByteArray): Boolean {
+        if (flow.value.sending) return false
+        if (flow.value.draft.pictures.size >= Feedback.MAX_PICTURES) return true
         val name = drafts.put(png)
         edit { it.copy(pictures = it.pictures + name) }
+        return true
     }
 
     fun picture(name: String): ByteArray? = drafts.read(name)
@@ -245,7 +249,7 @@ class FeedbackController(private val drafts: FeedbackDrafts, private val scope: 
         flow.value = now.copy(draft = draft, sending = true, problem = "", offerTextOnly = false)
         scope.launch {
             val out = try {
-                Feedback.send(bridge, draft, facts, drafts::read, textOnly || now.status?.attach == false)
+                Feedback.send(bridge, draft, facts, drafts::read, textOnly || now.status?.attach == false, now.status?.maxPictureBytes ?: Long.MAX_VALUE)
             } catch (e: Exception) {
                 FeedbackSent.Failed("It wasn't sent: ${e.message ?: "the connection failed"}. Your report is kept.")
             }

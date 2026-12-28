@@ -465,6 +465,7 @@ class SecretsController(
     }
 
     fun clearHistory() {
+        if (Shots.refuse()) return
         store.setHistory(bridgeId, emptyList())
         update { copy(history = emptyList()) }
     }

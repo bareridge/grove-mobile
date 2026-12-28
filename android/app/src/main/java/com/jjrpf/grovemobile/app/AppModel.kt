@@ -138,6 +138,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Screenshot mode ended: the prompts that waited go now. */
+    fun resumeOutboxes() = clients.values.forEach { it.outbox?.resume() }
+
     fun start() {
         started = true
         watchOngoing()
