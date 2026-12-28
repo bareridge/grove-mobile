@@ -116,7 +116,7 @@ class ActionsTest {
         // A bridge that takes the connection and never answers: the app is left while grove works.
         java.net.ServerSocket(0).use { server ->
             val scope = CoroutineScope(Dispatchers.Unconfined)
-            val client = BridgeClient(Bridge("b1", "Lab-PC", "http://127.0.0.1:${server.localPort}"), OkHttpClient(), scope)
+            val client = BridgeClient(Bridge("b1", "Lab-PC", "https://127.0.0.1:${server.localPort}"), OkHttpClient(), scope)
             client.start()
             val id = client.newId()
             assertTrue(client.act(id, "prune", "", GroveDo.prune(id, "")))

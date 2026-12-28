@@ -210,7 +210,7 @@ class BridgeClient(val bridge: Bridge, private val http: OkHttpClient, private v
                             is Msg.Version -> versionFlow.value = m.version
                             is Msg.SecretsPending -> { secretFileLimitFlow.value = FileLimits.of(m.files, m.fileMax); secretsFlow.value = m.requests }
                             is Msg.Update -> updateFlow.value = m.result
-                            is Msg.Grove -> { groveFlow.value = m.state; boardsFlow.value++ }
+                            is Msg.Grove -> { groveFlow.value = m.state; if (m.state.remote) boardsFlow.value++ }
                             is Msg.Notices -> {
                                 noticesFlow.value = NoticeText.latestPerTag(noticesFlow.value + m.notices).asReversed().take(20)
                                 onNotices?.invoke(m.notices)

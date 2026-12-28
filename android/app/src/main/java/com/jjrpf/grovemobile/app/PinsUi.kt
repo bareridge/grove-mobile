@@ -79,10 +79,12 @@ fun rememberPageSorting(clients: List<BridgeClient>): PageSorting {
     LaunchedEffect(refreshing) {
         if (!refreshing) return@LaunchedEffect
         val asked = clients.filter { it.pins.offered.value && it.conn.value == Conn.Online }.flatMap { c ->
-            val answers = listOf(Awaited(c.pins.answers), Awaited(c.boards))
-            c.send("""{"t":"grove.refresh"}""")
-            c.pins.refresh()
-            answers
+            buildList {
+                val board = Awaited(c.boards)
+                if (c.send("""{"t":"grove.refresh"}""")) add(board)
+                val pins = Awaited(c.pins.answers)
+                if (c.pins.refresh()) add(pins)
+            }
         }
         awaitAll(asked, PULL_WAIT_MS)
         taken++

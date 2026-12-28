@@ -142,6 +142,16 @@ class PinsTest {
         assertEquals(listOf("a", "b"), l.groups.single().second.map { it.item.id })
     }
 
+    @Test fun `agents in no worktree hold nothing while a page waits for grove`() {
+        val p1 = pane("p1", "w1")
+        val p2 = pane("p2", "w2")
+        fun book(u1: Double) = AgentBook(shared = mapOf("b1|p1" to used(u1), "b1|p2" to used(2.0)))
+        val order = PageOrder()
+        boardList("b1", emptyList(), listOf(p1, p2), book(1.0), "all", "", Sorting(order, true, settled = false))
+        val l = boardList("b1", emptyList(), listOf(p1, p2), book(3.0), "all", "", Sorting(order, true))
+        assertEquals(listOf("p1", "p2"), l.agents.map { it.id })
+    }
+
     @Test fun `a wait ends once every answer asked for has come`() = runBlocking {
         val pins = MutableStateFlow(3)
         val boards = MutableStateFlow(7)
