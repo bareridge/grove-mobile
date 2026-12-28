@@ -79,8 +79,8 @@ data class UsageTotals(
     val byAccount: List<PlanUsage> = emptyList(),
     /** By agent id: what machines that didn't split a split agent used of it. */
     val unsplit: Map<String, UsageRow> = emptyMap(),
-    /** Claude's limits from machines whose plans don't carry them, for a split Claude card. */
-    val unsplitAccounts: List<Account> = emptyList(),
+    /** Claude's limits as machines' status lines read them that no plan carries: what the Claude card draws by account. */
+    val uncovered: List<Account> = emptyList(),
 )
 
 /** A machine's line in By machine: its own today and window, or why it isn't counted. */
@@ -88,12 +88,13 @@ data class MachineLine(val name: String, val today: UsageBucket?, val total: Usa
 
 /**
  * One provider's card: its agent's total, its models, and the plan limits when the agent reports them
- * (Claude Code does). Used on more than one plan, [split] holds each with its own numbers and limits,
- * [unsplit] what couldn't be put to a plan, and [accounts] only the limits no plan carries.
+ * (Claude Code does). Used on more than one plan, [split] holds each with its own numbers and limits and
+ * [unsplit] what couldn't be put to a plan. [lone] is the only plan, when it has limits of its own: they
+ * are drawn without a name. [accounts] are the limits no plan carries.
  */
 data class Plan(
     val agent: String, val label: String, val usage: UsageBucket, val models: List<UsageRow>, val accounts: List<Account>,
-    val split: List<PlanUsage> = emptyList(), val unsplit: UsageRow? = null,
+    val split: List<PlanUsage> = emptyList(), val unsplit: UsageRow? = null, val lone: PlanUsage? = null,
 )
 
 object Usage {
@@ -105,14 +106,23 @@ object Usage {
      * and each of its plans when there is more than one. Claude's limits come from its status line, so
      * they sit under `claude`.
      */
-    fun plans(t: UsageTotals): List<Plan> = t.byAgent.map { a ->
-        // One plan is the agent's total again: no plan is named then.
-        val split = t.byAccount.filter { it.agent == a.name }.takeIf { it.size > 1 }.orEmpty()
-        val accounts = when { a.name != "claude" -> emptyList(); split.isEmpty() -> t.accounts; else -> t.unsplitAccounts }
-        Plan(a.name, agentLabel(a.name), a.usage, t.byModel.filter { it.sub == a.name }, accounts, split, t.unsplit[a.name].takeIf { split.isNotEmpty() })
-    }.let { list ->
-        // Limits can be known for Claude on a machine whose window had no Claude tokens: keep that plan's card.
-        if (t.accounts.isNotEmpty() && list.none { it.agent == "claude" }) listOf(Plan("claude", agentLabel("claude"), UsageBucket(), emptyList(), t.accounts)) + list else list
+    fun plans(t: UsageTotals): List<Plan> {
+        // An agent with plans but no row in By agent gets its card too, with the plans added up.
+        val unlisted = t.byAccount.groupBy { it.agent }.filterKeys { agent -> t.byAgent.none { it.name == agent } }
+            .map { (agent, plans) -> UsageRow(agent, "", plans.fold(UsageBucket()) { s, p -> s + p.usage }) }
+        val rows = t.byAgent + unlisted
+        // Limits can be known for Claude on a machine whose window had no Claude tokens: keep that card.
+        val idle = if (t.accounts.isNotEmpty() && rows.none { it.name == "claude" }) listOf(UsageRow("claude")) else emptyList()
+        return (idle + rows).map { a ->
+            val mine = t.byAccount.filter { it.agent == a.name }
+            // One plan is the agent's total again: no plan is named then, only its limits drawn.
+            val split = mine.takeIf { it.size > 1 }.orEmpty()
+            Plan(
+                a.name, agentLabel(a.name), a.usage, t.byModel.filter { it.sub == a.name },
+                if (a.name == "claude") t.uncovered else emptyList(),
+                split, t.unsplit[a.name].takeIf { split.isNotEmpty() }, mine.singleOrNull()?.takeIf { it.windows.isNotEmpty() },
+            )
+        }
     }
 
     /** A plan limit window in words; one the app doesn't know (agy's buckets) is shown as the bridge named it. */
@@ -208,18 +218,22 @@ object Usage {
                 UsageState.Asking -> MachineLine(m.name, null, null, asking = true)
             }
         }
-        val plans = plansOf(answered)
+        val plans = plansOf(answered).toMutableList()
+        // A status line's reading that is also a plan's is drawn with the plan, once.
+        val uncovered = ArrayList<Pair<String, PlanLimits>>()
+        for ((name, u) in answered) {
+            val read = u.limits ?: continue
+            // The machine's own plans first: another machine may have read the same account later.
+            val own = u.byAccount.firstOrNull { it.agent == "claude" && sameAccount(planLimits(it), read) }
+            val i = plans.indexOfFirst { it.agent == "claude" && if (own != null) it.account == own.account else sameAccount(planLimits(it), read) }
+            if (i < 0) uncovered.add(name to read) else plans[i] = filled(plans[i], read)
+        }
         val split = plans.groupingBy { it.agent }.eachCount().filterValues { it > 1 }.keys
         val unsplit = split.mapNotNull { agent ->
             val rows = answered.filter { (_, u) -> u.byAccount.none { it.agent == agent } }
                 .mapNotNull { (n, u) -> u.byAgent.firstOrNull { it.name == agent }?.let { n to it.usage } }
             if (rows.isEmpty()) null else agent to UsageRow(agent, "", rows.fold(UsageBucket()) { s, r -> s + r.second }, rows.map { it.first })
         }.toMap()
-        // A machine whose Claude plans carry limits has its status line's reading in one of them.
-        val shown = plans.filter { it.agent == "claude" }.map { p -> signature(planLimits(p)) }.toSet()
-        val unsplitAccounts = accounts(answered.mapNotNull { (n, u) ->
-            if (u.byAccount.any { it.agent == "claude" && it.windows.isNotEmpty() }) null else u.limits?.let { n to it }
-        }).filter { signature(it.limits) !in shown }
         return UsageTotals(
             machines = lines,
             today = answered.fold(UsageBucket()) { s, (_, u) -> s + u.today },
@@ -229,7 +243,7 @@ object Usage {
             unpriced = answered.flatMap { it.second.unpriced }.distinct().sorted(),
             accounts = accounts(answered.mapNotNull { (n, u) -> u.limits?.let { n to it } }),
             counted = answered.size,
-            byAccount = plans, unsplit = unsplit, unsplitAccounts = unsplitAccounts,
+            byAccount = plans, unsplit = unsplit, uncovered = accounts(uncovered),
         )
     }
 
@@ -252,24 +266,42 @@ object Usage {
         return PlanLimits(of("fiveHour"), of("sevenDay"), of("spend"), p.at)
     }
 
-    /** What tells two readings of one account's limits apart from another's: rounded percentages and reset times. */
-    private fun signature(l: PlanLimits): List<Pair<Int, Long?>?> = listOf(l.fiveHour, l.sevenDay, l.spend).map { w -> w?.let { it.pct.roundToInt() to it.resetsAt } }
+    /**
+     * Whether two readings are one account's: every window both have shows the same rounded percentage
+     * and reset time. When one has windows the other lacks, a shared reset time is needed to say so.
+     */
+    private fun sameAccount(a: PlanLimits, b: PlanLimits): Boolean {
+        val pairs = listOf(a.fiveHour to b.fiveHour, a.sevenDay to b.sevenDay, a.spend to b.spend)
+        val shared = pairs.mapNotNull { (x, y) -> if (x != null && y != null) x to y else null }
+        if (shared.isEmpty() || shared.any { (x, y) -> x.pct.roundToInt() != y.pct.roundToInt() || x.resetsAt != y.resetsAt }) return false
+        return pairs.all { (x, y) -> (x == null) == (y == null) } || shared.any { (x, _) -> x.resetsAt != null }
+    }
+
+    /** [p] with the windows [l], a reading of the same account, has and it lacks. */
+    private fun filled(p: PlanUsage, l: PlanLimits): PlanUsage {
+        val order = listOf("fiveHour", "sevenDay", "spend")
+        val more = order.zip(listOf(l.fiveHour, l.sevenDay, l.spend))
+            .mapNotNull { (id, w) -> w?.takeIf { p.windows.none { it.id == id } }?.let { NamedWindow(id, it) } }
+        return if (more.isEmpty()) p else p.copy(windows = (p.windows + more).sortedBy { order.indexOf(it.id) })
+    }
 
     /**
      * The plan limits, one entry per account. A bridge reports the account its Claude Code last
      * ran as; machines signed in to the same account report the same windows (the same rounded
-     * percentages and reset times), so those show once, naming every machine; the newest [PlanLimits.at] is kept.
+     * percentages and reset times), so those show once, naming every machine; the newest reading is
+     * kept, with any window only the other one has.
      */
     fun accounts(limits: List<Pair<String, PlanLimits>>): List<Account> {
-        val out = LinkedHashMap<List<Pair<Int, Long?>?>, Account>()
+        val out = ArrayList<Account>()
         for ((name, l) in limits) {
             if (!l.any) continue
-            val sig = signature(l)
-            val was = out[sig]
-            out[sig] = if (was == null) Account(listOf(name), l)
-            else Account(was.machines + name, if ((l.at ?: 0) > (was.limits.at ?: 0)) l else was.limits)
+            val i = out.indexOfFirst { sameAccount(it.limits, l) }
+            if (i < 0) { out.add(Account(listOf(name), l)); continue }
+            val was = out[i]
+            val (new, old) = if ((l.at ?: 0) > (was.limits.at ?: 0)) l to was.limits else was.limits to l
+            out[i] = Account(was.machines + name, PlanLimits(new.fiveHour ?: old.fiveHour, new.sevenDay ?: old.sevenDay, new.spend ?: old.spend, new.at))
         }
-        return out.values.toList()
+        return out
     }
 
     /** One worktree (`<repo>/<folder>`) on each machine that has it in its list, and their sum. */

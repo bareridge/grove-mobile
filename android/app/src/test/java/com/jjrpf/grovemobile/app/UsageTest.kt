@@ -152,7 +152,8 @@ class UsageTest {
         assertTrue(plans[1].accounts.isEmpty())
     }
 
-    // A machine that used two plans of Claude and of Antigravity (`byAccount`); [work] and [own] are Claude's.
+    // A machine that used two plans (`work` and `default`) of Claude and of Antigravity (`byAccount`).
+    // [workPct] is what `work`'s five hours read, in its plan and in the status line's `limits`.
     private fun split(machine: String, at: Long, workPct: Int) = """{"t":"usage","id":"$machine","machine":"$machine","days":7,
       "total":{"input":800,"output":200,"responses":8,"costUsd":0.8},
       "byAgent":[{"agent":"claude","input":500,"output":100,"responses":5,"costUsd":0.5},{"agent":"agy","input":300,"output":100,"responses":3,"costUsd":0.3}],
@@ -208,5 +209,54 @@ class UsageTest {
         val plan = Usage.plans(Usage.merge(listOf(answered("Desk", one, "u")))).single()
         assertTrue(plan.split.isEmpty())
         assertNull(plan.unsplit)
+    }
+
+    @Test fun `an only plan shows its limits, whatever the agent, and once`() {
+        val one = """{"t":"usage","id":"u","byAgent":[{"agent":"claude","input":20,"responses":1},{"agent":"agy","input":10,"responses":1}],
+          "limits":{"fiveHour":{"pct":40,"resetsAt":1796000000}},
+          "byAccount":[
+            {"agent":"claude","account":"work","name":"work","input":20,"responses":1,"limits":{"at":5,"windows":[{"id":"fiveHour","pct":40,"resetsAt":1796000000}]}},
+            {"agent":"agy","account":"default","name":"Default","input":10,"responses":1,"limits":{"at":5,"windows":[{"id":"gemini-weekly","pct":6}]}}]}"""
+        val (claude, agy) = Usage.plans(Usage.merge(listOf(answered("Desk", one, "u")))).let { it[0] to it[1] }
+        assertTrue(agy.split.isEmpty())
+        assertEquals(listOf("gemini-weekly"), agy.lone?.windows?.map { it.id })
+        assertEquals(listOf("fiveHour"), claude.lone?.windows?.map { it.id })
+        // The status line read the same account: not a second set of bars.
+        assertTrue(claude.accounts.isEmpty())
+    }
+
+    @Test fun `one account's limits are drawn once when a reading has fewer windows`() {
+        val five = LimitWindow(30.0, 1796000000)
+        val week = LimitWindow(10.0, 1796500000)
+        val spend = LimitWindow(5.0)
+        val merged = Usage.accounts(listOf("Desk" to PlanLimits(five, week, at = 1), "Lab" to PlanLimits(five, at = 2)))
+        assertEquals(listOf(listOf("Desk", "Lab")), merged.map { it.machines })
+        assertEquals(PlanLimits(five, week, at = 2), merged[0].limits)
+        // The same five hours with another week is another account; without a reset time there is too little to say.
+        assertEquals(2, Usage.accounts(listOf("Desk" to PlanLimits(five, week), "Lab" to PlanLimits(five, LimitWindow(80.0, 1796500000)))).size)
+        assertEquals(2, Usage.accounts(listOf("Desk" to PlanLimits(LimitWindow(0.0)), "Lab" to PlanLimits(LimitWindow(0.0), spend = spend))).size)
+        // A plan and the status line: the plan keeps the windows only the status line had.
+        val text = """{"t":"usage","id":"u","byAgent":[{"agent":"claude","input":30,"responses":2}],
+          "limits":{"fiveHour":{"pct":30,"resetsAt":1796000000},"sevenDay":{"pct":10,"resetsAt":1796500000}},
+          "byAccount":[
+            {"agent":"claude","account":"work","name":"work","input":20,"responses":1,"limits":{"at":5,"windows":[{"id":"fiveHour","pct":30,"resetsAt":1796000000},{"id":"spend","pct":5}]}},
+            {"agent":"claude","account":"default","name":"Default","input":10,"responses":1}]}"""
+        val claude = Usage.plans(Usage.merge(listOf(answered("Desk", text, "u")))).single()
+        assertEquals(listOf("fiveHour", "sevenDay", "spend"), claude.split[0].windows.map { it.id })
+        assertTrue(claude.accounts.isEmpty())
+        // A reading no plan carries (an account unused in the window) stays.
+        val other = text.replaceFirst("\"pct\":30", "\"pct\":77")
+        assertEquals(1, Usage.plans(Usage.merge(listOf(answered("Desk", other, "u")))).single().accounts.size)
+    }
+
+    @Test fun `plans show without a row in By agent`() {
+        val text = """{"t":"usage","id":"u","byAgent":[],"limits":{"fiveHour":{"pct":1,"resetsAt":1796000000}},
+          "byAccount":[
+            {"agent":"claude","account":"work","name":"work","input":20,"responses":1},
+            {"agent":"claude","account":"default","name":"Default","input":10,"responses":1}]}"""
+        val claude = Usage.plans(Usage.merge(listOf(answered("Desk", text, "u")))).single()
+        assertEquals(listOf("work", "Default"), claude.split.map { it.name })
+        assertEquals(30L, claude.usage.input)
+        assertEquals(1, claude.accounts.size)
     }
 }

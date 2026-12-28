@@ -165,6 +165,7 @@ private fun LazyListScope.plans(t: UsageTotals, days: Int, now: Long) {
                 UsageLine(p.label, Usage.cost(p.usage.costUsd), Usage.detail(p.usage))
                 p.split.forEach { s -> RowDivider(16.dp); PlanLines(s, t, days, now) }
                 p.unsplit?.let { r -> RowDivider(16.dp); UsageLine("Not split by plan", Usage.cost(r.usage.costUsd), Usage.detail(r.usage) + machinesNote(r.machines, t)) }
+                p.lone?.let { RowDivider(16.dp); LoneLimits(it, t, now) }
                 p.accounts.forEach { a -> RowDivider(16.dp); AccountLimits(a, now) }
                 // Under the plans a model's row would read as one more plan.
                 if (p.split.isNotEmpty() && p.models.isNotEmpty()) { RowDivider(16.dp); Text("Models, all plans", color = Quiet, fontSize = 13.sp, modifier = Modifier.padding(start = 16.dp, top = 12.dp)) }
@@ -172,7 +173,7 @@ private fun LazyListScope.plans(t: UsageTotals, days: Int, now: Long) {
             }
         }
     }
-    if (plans.none { p -> p.accounts.isNotEmpty() || (p.agent == "claude" && p.split.any { it.windows.isNotEmpty() }) }) item { Note("Plan limits show once Claude Code's status line runs on a machine (bun scripts/install-statusline.ts there).") }
+    if (plans.none { p -> p.accounts.isNotEmpty() || (p.agent == "claude" && (p.lone != null || p.split.any { it.windows.isNotEmpty() })) }) item { Note("Plan limits show once Claude Code's status line runs on a machine (bun scripts/install-statusline.ts there).") }
 }
 
 /** "· on Desk" when more than one machine is counted. */
@@ -268,6 +269,16 @@ private fun PlanLines(p: PlanUsage, t: UsageTotals, days: Int, now: Long) {
     Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Usage.asOf(p.at, now).takeIf { it.isNotEmpty() }?.let { Text("Limits $it", color = Quiet, fontSize = 13.sp) }
         p.windows.forEach { w -> LimitBar(Usage.windowLabel(w.id), w.window, now, plan = p.name) }
+    }
+}
+
+/** The limits of an agent's only plan: its bars, under no name. */
+@Composable
+private fun LoneLimits(p: PlanUsage, t: UsageTotals, now: Long) {
+    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        val head = listOfNotNull(p.machines.joinToString(" + ").takeIf { t.counted > 1 }, Usage.asOf(p.at, now).takeIf { it.isNotEmpty() })
+        if (head.isNotEmpty()) Text(head.joinToString(" · "), color = Quiet, fontSize = 13.sp)
+        p.windows.forEach { w -> LimitBar(Usage.windowLabel(w.id), w.window, now) }
     }
 }
 
