@@ -33,6 +33,19 @@ data class PlanLimits(val fiveHour: LimitWindow? = null, val sevenDay: LimitWind
     val any get() = fiveHour != null || sevenDay != null || spend != null
 }
 
+/** One window of a plan's limits under the bridge's [id]: `fiveHour`, `sevenDay` and `spend` for Claude Code, agy's own bucket ids for Antigravity. */
+data class NamedWindow(val id: String, val window: LimitWindow)
+
+/**
+ * One plan of an agent (a `byAccount` entry): [account] is the key, with [agent]; [name] is what to
+ * show. Its own tokens over the window and [today], and its limit windows where known, as old as [at] (ms).
+ */
+data class PlanUsage(
+    val agent: String, val account: String, val name: String,
+    val usage: UsageBucket = UsageBucket(), val today: UsageBucket = UsageBucket(),
+    val windows: List<NamedWindow> = emptyList(), val at: Long? = null, val machines: List<String> = emptyList(),
+)
+
 /** One machine's `usage` answer, or [error] instead of the numbers when its read failed. */
 data class MachineUsage(
     val machine: String = "", val at: String = "", val days: Int = 0, val since: String = "",
@@ -40,6 +53,7 @@ data class MachineUsage(
     val byDay: List<UsageRow> = emptyList(), val byAgent: List<UsageRow> = emptyList(), val byModel: List<UsageRow> = emptyList(),
     val byRepo: List<UsageRow> = emptyList(), val byWorktree: List<UsageRow> = emptyList(),
     val unpriced: List<String> = emptyList(), val limits: PlanLimits? = null, val error: String = "",
+    val byAccount: List<PlanUsage> = emptyList(),
 )
 
 /** Where one bridge is with its answer. */
@@ -61,28 +75,48 @@ data class UsageTotals(
     val machines: List<MachineLine>, val today: UsageBucket, val total: UsageBucket,
     val byDay: List<UsageRow>, val byAgent: List<UsageRow>, val byModel: List<UsageRow>, val byRepo: List<UsageRow>, val byWorktree: List<UsageRow>,
     val unpriced: List<String>, val accounts: List<Account>, val counted: Int,
+    /** The plans of each agent some machine split, the same plan on several machines added up. */
+    val byAccount: List<PlanUsage> = emptyList(),
+    /** By agent id: what machines that didn't split a split agent used of it. */
+    val unsplit: Map<String, UsageRow> = emptyMap(),
+    /** Claude's limits from machines whose plans don't carry them, for a split Claude card. */
+    val unsplitAccounts: List<Account> = emptyList(),
 )
 
 /** A machine's line in By machine: its own today and window, or why it isn't counted. */
 data class MachineLine(val name: String, val today: UsageBucket?, val total: UsageBucket?, val why: String = "", val asking: Boolean = false)
 
-/** One provider's plan: its agent's total, its models, and the plan limits when the agent reports them (Claude Code does). */
-data class Plan(val agent: String, val label: String, val usage: UsageBucket, val models: List<UsageRow>, val accounts: List<Account>)
+/**
+ * One provider's card: its agent's total, its models, and the plan limits when the agent reports them
+ * (Claude Code does). Used on more than one plan, [split] holds each with its own numbers and limits,
+ * [unsplit] what couldn't be put to a plan, and [accounts] only the limits no plan carries.
+ */
+data class Plan(
+    val agent: String, val label: String, val usage: UsageBucket, val models: List<UsageRow>, val accounts: List<Account>,
+    val split: List<PlanUsage> = emptyList(), val unsplit: UsageRow? = null,
+)
 
 object Usage {
     /** What an agent id is called on the page; one the app doesn't know is shown as the bridge named it. */
-    fun agentLabel(agent: String): String = when (agent) { "claude" -> "Claude"; "opencode" -> "OpenCode"; "agy" -> "agy"; else -> agent }
+    fun agentLabel(agent: String): String = when (agent) { "claude" -> "Claude"; "opencode" -> "OpenCode"; "agy" -> "Antigravity"; else -> agent }
 
     /**
-     * The usage split by provider: one plan per agent in By agent, with that agent's models under it.
-     * Plan limits come from Claude Code's status line only, so they sit under `claude`.
+     * The usage split by provider: one card per agent in By agent, with that agent's models under it,
+     * and each of its plans when there is more than one. Claude's limits come from its status line, so
+     * they sit under `claude`.
      */
     fun plans(t: UsageTotals): List<Plan> = t.byAgent.map { a ->
-        Plan(a.name, agentLabel(a.name), a.usage, t.byModel.filter { it.sub == a.name }, if (a.name == "claude") t.accounts else emptyList())
+        // One plan is the agent's total again: no plan is named then.
+        val split = t.byAccount.filter { it.agent == a.name }.takeIf { it.size > 1 }.orEmpty()
+        val accounts = when { a.name != "claude" -> emptyList(); split.isEmpty() -> t.accounts; else -> t.unsplitAccounts }
+        Plan(a.name, agentLabel(a.name), a.usage, t.byModel.filter { it.sub == a.name }, accounts, split, t.unsplit[a.name].takeIf { split.isNotEmpty() })
     }.let { list ->
         // Limits can be known for Claude on a machine whose window had no Claude tokens: keep that plan's card.
         if (t.accounts.isNotEmpty() && list.none { it.agent == "claude" }) listOf(Plan("claude", agentLabel("claude"), UsageBucket(), emptyList(), t.accounts)) + list else list
     }
+
+    /** A plan limit window in words; one the app doesn't know (agy's buckets) is shown as the bridge named it. */
+    fun windowLabel(id: String): String = when (id) { "fiveHour" -> "5-hour"; "sevenDay" -> "Weekly"; "spend" -> "Spend"; else -> id }
 
     /** The windows the page offers, in days: today, a week, a month. */
     val WINDOWS = listOf(1 to "Today", 7 to "7 days", 30 to "30 days")
@@ -117,6 +151,7 @@ object Usage {
         unpriced = m.optJSONArray("unpriced")?.let { a -> (0 until a.length()).mapNotNull { a.opt(it) as? String } }.orEmpty(),
         limits = m.optJSONObject("limits")?.let(::limits)?.takeIf { it.any },
         error = if (m.isNull("error")) "" else m.optString("error"),
+        byAccount = accountRows(m.optJSONArray("byAccount")),
     )
 
     private fun count(o: JSONObject, k: String): Long = o.optDouble(k).takeIf { it.isFinite() && it > 0 }?.roundToLong() ?: 0
@@ -131,12 +166,28 @@ object Usage {
             UsageRow(n, sub?.let { o.optString(it) }.orEmpty(), bucket(o))
         }
     }
+    private fun accountRows(a: JSONArray?): List<PlanUsage> {
+        if (a == null) return emptyList()
+        return (0 until a.length()).mapNotNull { a.optJSONObject(it) }.mapNotNull { o ->
+            val agent = text(o, "agent") ?: return@mapNotNull null
+            val account = text(o, "account") ?: return@mapNotNull null
+            val limits = o.optJSONObject("limits")
+            val list = limits?.optJSONArray("windows")
+            val windows = if (list == null) emptyList() else (0 until list.length()).mapNotNull { list.optJSONObject(it) }.mapNotNull { w ->
+                val id = text(w, "id") ?: return@mapNotNull null
+                window(w)?.let { NamedWindow(id, it) }
+            }
+            PlanUsage(agent, account, text(o, "name") ?: account, bucket(o), bucket(o.optJSONObject("today")), windows, limits?.let(::at))
+        }
+    }
+    private fun text(o: JSONObject, k: String): String? = o.optString(k).takeIf { it.isNotEmpty() && !o.isNull(k) }
+    private fun at(o: JSONObject): Long? = o.optDouble("at").takeIf { it.isFinite() && it > 0 }?.toLong()
+
     private fun window(o: JSONObject?): LimitWindow? {
         val pct = o?.optDouble("pct")?.takeIf { it.isFinite() } ?: return null
         return LimitWindow(pct.coerceIn(0.0, 100.0), o.optDouble("resetsAt").takeIf { it.isFinite() && it > 0 }?.toLong())
     }
-    private fun limits(o: JSONObject) = PlanLimits(window(o.optJSONObject("fiveHour")), window(o.optJSONObject("sevenDay")), window(o.optJSONObject("spend")),
-        o.optDouble("at").takeIf { it.isFinite() && it > 0 }?.toLong())
+    private fun limits(o: JSONObject) = PlanLimits(window(o.optJSONObject("fiveHour")), window(o.optJSONObject("sevenDay")), window(o.optJSONObject("spend")), at(o))
 
     /** Every machine merged: rows keyed by name (a model by agent and model, a worktree by its `<repo>/<folder>`), biggest cost first; days oldest first. */
     fun merge(machines: List<MachineState>): UsageTotals {
@@ -157,6 +208,18 @@ object Usage {
                 UsageState.Asking -> MachineLine(m.name, null, null, asking = true)
             }
         }
+        val plans = plansOf(answered)
+        val split = plans.groupingBy { it.agent }.eachCount().filterValues { it > 1 }.keys
+        val unsplit = split.mapNotNull { agent ->
+            val rows = answered.filter { (_, u) -> u.byAccount.none { it.agent == agent } }
+                .mapNotNull { (n, u) -> u.byAgent.firstOrNull { it.name == agent }?.let { n to it.usage } }
+            if (rows.isEmpty()) null else agent to UsageRow(agent, "", rows.fold(UsageBucket()) { s, r -> s + r.second }, rows.map { it.first })
+        }.toMap()
+        // A machine whose Claude plans carry limits has its status line's reading in one of them.
+        val shown = plans.filter { it.agent == "claude" }.map { p -> signature(planLimits(p)) }.toSet()
+        val unsplitAccounts = accounts(answered.mapNotNull { (n, u) ->
+            if (u.byAccount.any { it.agent == "claude" && it.windows.isNotEmpty() }) null else u.limits?.let { n to it }
+        }).filter { signature(it.limits) !in shown }
         return UsageTotals(
             machines = lines,
             today = answered.fold(UsageBucket()) { s, (_, u) -> s + u.today },
@@ -166,8 +229,31 @@ object Usage {
             unpriced = answered.flatMap { it.second.unpriced }.distinct().sorted(),
             accounts = accounts(answered.mapNotNull { (n, u) -> u.limits?.let { n to it } }),
             counted = answered.size,
+            byAccount = plans, unsplit = unsplit, unsplitAccounts = unsplitAccounts,
         )
     }
+
+    /** Every machine's plans, one per agent and account: counts added up, the limits reported last kept. By agent, most tokens first. */
+    private fun plansOf(answered: List<Pair<String, MachineUsage>>): List<PlanUsage> {
+        val out = LinkedHashMap<Pair<String, String>, PlanUsage>()
+        for ((name, u) in answered) for (p in u.byAccount) {
+            val k = p.agent to p.account
+            val was = out[k]
+            out[k] = if (was == null) p.copy(machines = listOf(name)) else {
+                val newer = if (p.windows.isNotEmpty() && (was.windows.isEmpty() || (p.at ?: 0) > (was.at ?: 0))) p else was
+                was.copy(usage = was.usage + p.usage, today = was.today + p.today, windows = newer.windows, at = newer.at, machines = (was.machines + name).distinct())
+            }
+        }
+        return out.values.sortedWith(compareBy<PlanUsage> { it.agent }.thenByDescending { it.usage.tokens })
+    }
+
+    private fun planLimits(p: PlanUsage): PlanLimits {
+        fun of(id: String) = p.windows.firstOrNull { it.id == id }?.window
+        return PlanLimits(of("fiveHour"), of("sevenDay"), of("spend"), p.at)
+    }
+
+    /** What tells two readings of one account's limits apart from another's: rounded percentages and reset times. */
+    private fun signature(l: PlanLimits): List<Pair<Int, Long?>?> = listOf(l.fiveHour, l.sevenDay, l.spend).map { w -> w?.let { it.pct.roundToInt() to it.resetsAt } }
 
     /**
      * The plan limits, one entry per account. A bridge reports the account its Claude Code last
@@ -175,10 +261,10 @@ object Usage {
      * percentages and reset times), so those show once, naming every machine; the newest [PlanLimits.at] is kept.
      */
     fun accounts(limits: List<Pair<String, PlanLimits>>): List<Account> {
-        val out = LinkedHashMap<List<Any?>, Account>()
+        val out = LinkedHashMap<List<Pair<Int, Long?>?>, Account>()
         for ((name, l) in limits) {
             if (!l.any) continue
-            val sig = listOf(l.fiveHour, l.sevenDay, l.spend).map { w -> w?.let { it.pct.roundToInt() to it.resetsAt } }
+            val sig = signature(l)
             val was = out[sig]
             out[sig] = if (was == null) Account(listOf(name), l)
             else Account(was.machines + name, if ((l.at ?: 0) > (was.limits.at ?: 0)) l else was.limits)

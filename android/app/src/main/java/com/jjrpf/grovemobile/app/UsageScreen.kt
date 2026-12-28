@@ -138,7 +138,7 @@ private fun LazyListScope.everything(t: UsageTotals, days: Int, now: Long, allWo
             GroupCard { t.byDay.asReversed().forEachIndexed { i, r -> if (i > 0) RowDivider(16.dp); DayLine(r, top) } }
         }
     }
-    plans(t, now)
+    plans(t, days, now)
     breakdown("By repo", t.byRepo)
     if (t.byWorktree.isNotEmpty()) {
         val shown = if (allWorktrees) t.byWorktree else t.byWorktree.take(WORKTREES_SHOWN)
@@ -147,7 +147,7 @@ private fun LazyListScope.everything(t: UsageTotals, days: Int, now: Long, allWo
             GroupCard {
                 shown.forEachIndexed { i, r ->
                     if (i > 0) RowDivider(16.dp)
-                    UsageLine(r.name, Usage.cost(r.usage.costUsd), Usage.detail(r.usage) + machinesNote(r, t), onClick = { onWorktree(r) })
+                    UsageLine(r.name, Usage.cost(r.usage.costUsd), Usage.detail(r.usage) + machinesNote(r.machines, t), onClick = { onWorktree(r) })
                 }
             }
         }
@@ -155,24 +155,26 @@ private fun LazyListScope.everything(t: UsageTotals, days: Int, now: Long, allWo
     }
 }
 
-/** One card per provider (Claude, OpenCode, …): its own total, plan limits where it reports them, and its models. */
-private fun LazyListScope.plans(t: UsageTotals, now: Long) {
+/** One card per provider (Claude, OpenCode, …): its own total, its plans when it has several, plan limits where it reports them, and its models. */
+private fun LazyListScope.plans(t: UsageTotals, days: Int, now: Long) {
     val plans = Usage.plans(t)
     plans.forEach { p ->
         item { GroupHeader(p.label) }
         item {
             GroupCard {
                 UsageLine(p.label, Usage.cost(p.usage.costUsd), Usage.detail(p.usage))
+                p.split.forEach { s -> RowDivider(16.dp); PlanLines(s, t, days, now) }
+                p.unsplit?.let { r -> RowDivider(16.dp); UsageLine("Not split by plan", Usage.cost(r.usage.costUsd), Usage.detail(r.usage) + machinesNote(r.machines, t)) }
                 p.accounts.forEach { a -> RowDivider(16.dp); AccountLimits(a, now) }
                 p.models.forEach { r -> RowDivider(16.dp); UsageLine(r.name, Usage.cost(r.usage.costUsd), Usage.detail(r.usage)) }
             }
         }
     }
-    if (plans.none { it.accounts.isNotEmpty() }) item { Note("Plan limits show once Claude Code's status line runs on a machine (bun scripts/install-statusline.ts there).") }
+    if (plans.none { p -> p.accounts.isNotEmpty() || (p.agent == "claude" && p.split.any { it.windows.isNotEmpty() }) }) item { Note("Plan limits show once Claude Code's status line runs on a machine (bun scripts/install-statusline.ts there).") }
 }
 
 /** "· on Desk" when more than one machine is counted. */
-private fun machinesNote(r: UsageRow, t: UsageTotals) = if (t.counted > 1) " · on ${r.machines.joinToString(" + ")}" else ""
+private fun machinesNote(machines: List<String>, t: UsageTotals) = if (t.counted > 1) " · on ${machines.joinToString(" + ")}" else ""
 
 private fun LazyListScope.breakdown(title: String, rows: List<UsageRow>) {
     if (rows.isEmpty()) return
@@ -195,7 +197,7 @@ private fun LazyListScope.worktreePage(worktree: String, machines: List<MachineS
         item {
             Note(
                 if (asking) "Asking the machines…"
-                else "No usage recorded for it ${windowWord(days)}. Each machine lists its 50 busiest worktrees, and only agents that record tokens (Claude Code, OpenCode) are counted.",
+                else "No usage recorded for it ${windowWord(days)}. Each machine lists its 50 busiest worktrees, and only agents that record tokens (Claude Code, OpenCode, Antigravity) are counted.",
             )
         }
     } else {
@@ -249,21 +251,33 @@ private fun Stat(value: String, label: String) = Column {
 private fun AccountLimits(a: Account, now: Long) {
     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(listOfNotNull(a.machines.joinToString(" + "), Usage.asOf(a.limits.at, now).takeIf { it.isNotEmpty() }).joinToString(" · "), color = Quiet, fontSize = 13.sp)
-        a.limits.fiveHour?.let { LimitBar("5-hour", it, now) }
-        a.limits.sevenDay?.let { LimitBar("Weekly", it, now) }
-        a.limits.spend?.let { LimitBar("Spend", it, now) }
+        a.limits.fiveHour?.let { LimitBar(Usage.windowLabel("fiveHour"), it, now) }
+        a.limits.sevenDay?.let { LimitBar(Usage.windowLabel("sevenDay"), it, now) }
+        a.limits.spend?.let { LimitBar(Usage.windowLabel("spend"), it, now) }
+    }
+}
+
+/** One plan of an agent used on several: its name and cost, its tokens, and its own limit bars. */
+@Composable
+private fun PlanLines(p: PlanUsage, t: UsageTotals, days: Int, now: Long) {
+    UsageLine(p.name, Usage.cost(p.usage.costUsd), Usage.detail(p.usage) + machinesNote(p.machines, t) +
+        if (days > 1) "\nToday ${Usage.cost(p.today.costUsd)} · ${Usage.tokens(p.today.tokens)} tokens" else "")
+    if (p.windows.isEmpty()) return
+    Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Usage.asOf(p.at, now).takeIf { it.isNotEmpty() }?.let { Text("Limits $it", color = Quiet, fontSize = 13.sp) }
+        p.windows.forEach { w -> LimitBar(Usage.windowLabel(w.id), w.window, now, plan = p.name) }
     }
 }
 
 @Composable
-private fun LimitBar(label: String, w: LimitWindow, now: Long) {
+private fun LimitBar(label: String, w: LimitWindow, now: Long, plan: String? = null) {
     val pct = w.pct.toInt()
     val tone: Color = when { pct >= 90 -> Bad; pct >= 70 -> Warn; else -> Accent }
     Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(label, color = OnBg, fontSize = 15.sp, modifier = Modifier.weight(1f))
         Text(listOf("$pct%", Usage.resets(w.resetsAt, now)).filter { it.isNotEmpty() }.joinToString(" · "), color = Quiet, fontSize = 13.sp)
     }
-    LinearProgressIndicator(progress = { (w.pct / 100).toFloat() }, modifier = Modifier.fillMaxWidth().padding(top = 4.dp).semantics { contentDescription = "$label limit"; stateDescription = "$pct%" }, color = tone, trackColor = Panel2)
+    LinearProgressIndicator(progress = { (w.pct / 100).toFloat() }, modifier = Modifier.fillMaxWidth().padding(top = 4.dp).semantics { contentDescription = listOfNotNull(plan, "$label limit").joinToString(" "); stateDescription = "$pct%" }, color = tone, trackColor = Panel2)
 }
 
 @Composable

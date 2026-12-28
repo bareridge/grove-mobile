@@ -143,10 +143,70 @@ class UsageTest {
         val plans = Usage.plans(t)
         assertEquals(listOf("claude", "opencode"), plans.map { it.agent })
         assertEquals(listOf("Claude", "OpenCode"), plans.map { it.label })
+        // An older bridge sends no plans: the cards are as they were.
+        assertTrue(plans.all { it.split.isEmpty() && it.unsplit == null })
         assertEquals(listOf("claude-sonnet-5-5"), plans[0].models.map { it.name })
         assertEquals(listOf("some-local-model"), plans[1].models.map { it.name })
         // Limits are Claude Code's: they sit under Claude, never under another provider.
         assertEquals(1, plans[0].accounts.size)
         assertTrue(plans[1].accounts.isEmpty())
+    }
+
+    // A machine that used two plans of Claude and of Antigravity (`byAccount`); [work] and [own] are Claude's.
+    private fun split(machine: String, at: Long, workPct: Int) = """{"t":"usage","id":"$machine","machine":"$machine","days":7,
+      "total":{"input":800,"output":200,"responses":8,"costUsd":0.8},
+      "byAgent":[{"agent":"claude","input":500,"output":100,"responses":5,"costUsd":0.5},{"agent":"agy","input":300,"output":100,"responses":3,"costUsd":0.3}],
+      "limits":{"fiveHour":{"pct":$workPct,"resetsAt":1796000000},"at":$at},
+      "byAccount":[
+        {"agent":"claude","account":"work","name":"work","input":400,"output":80,"responses":4,"costUsd":0.4,"today":{"input":40,"responses":1,"costUsd":0.04},
+         "limits":{"at":$at,"windows":[{"id":"fiveHour","pct":$workPct,"resetsAt":1796000000},{"id":"spend","pct":5,"usedUsd":1,"limitUsd":20,"period":"month"}]},"future":1},
+        {"agent":"claude","account":"default","name":"Default","input":100,"output":20,"responses":1,"costUsd":0.1,"today":{}},
+        {"agent":"agy","account":"work","name":"work","input":200,"output":60,"responses":2,"costUsd":0.2,"today":{}},
+        {"agent":"agy","account":"default","name":"Default","input":100,"output":40,"responses":1,"costUsd":0.1,"today":{},
+         "limits":{"at":$at,"windows":[{"id":"gemini-weekly","pct":6.2},{"id":"no-pct"}]}}
+      ]}"""
+
+    @Test fun `each plan of an agent has its own numbers and limits, added up across machines`() {
+        val t = Usage.merge(listOf(answered("Desk", split("Desk", 1_000, 30), "Desk"), answered("Lab", split("Lab", 2_000, 35), "Lab")))
+        val (claude, agy) = Usage.plans(t).let { p -> p.first { it.agent == "claude" } to p.first { it.agent == "agy" } }
+        assertEquals("Antigravity", agy.label)
+        assertEquals(listOf("work", "Default"), claude.split.map { it.name })
+        val work = claude.split[0]
+        assertEquals(UsageBucket(input = 800, output = 160, responses = 8, costUsd = 0.8), work.usage)
+        assertEquals(2L, work.today.responses)
+        assertEquals(listOf("Desk", "Lab"), work.machines)
+        // The reading reported last.
+        assertEquals(2_000L, work.at)
+        assertEquals(listOf("fiveHour", "spend"), work.windows.map { it.id })
+        assertEquals(35.0, work.windows[0].window.pct, 0.0)
+        // The same account name under another agent is another plan.
+        assertEquals(listOf("work", "Default"), agy.split.map { it.name })
+        assertEquals(listOf("gemini-weekly"), agy.split[1].windows.map { it.id })
+        assertEquals("gemini-weekly", Usage.windowLabel("gemini-weekly"))
+        assertEquals("Weekly", Usage.windowLabel("sevenDay"))
+        // The plans carry the limits, so the status line's reading isn't drawn a second time.
+        assertTrue(claude.accounts.isEmpty())
+        assertNull(claude.unsplit)
+    }
+
+    @Test fun `what a machine didn't split is shown as that, with its own limits`() {
+        val t = Usage.merge(listOf(answered("Desk", split("Desk", 1_000, 30), "Desk"), answered("Lab", lab, "usage-2")))
+        val claude = Usage.plans(t).first { it.agent == "claude" }
+        assertEquals(listOf("work", "Default"), claude.split.map { it.name })
+        assertEquals(6L, claude.unsplit?.usage?.responses)
+        assertEquals(listOf("Lab"), claude.unsplit?.machines)
+        // Lab's limits are in no plan; Desk's are in work's.
+        assertEquals(listOf(listOf("Lab")), claude.accounts.map { it.machines })
+        // Plans without limits leave the machine's reading where it was.
+        val bare = split("Desk", 1_000, 30).replace("\"windows\"", "\"none\"")
+        assertEquals(listOf(listOf("Desk")), Usage.plans(Usage.merge(listOf(answered("Desk", bare, "Desk")))).first { it.agent == "claude" }.accounts.map { it.machines })
+    }
+
+    @Test fun `one plan of an agent is not named`() {
+        val one = """{"t":"usage","id":"u","byAgent":[{"agent":"agy","input":10,"responses":1}],
+          "byAccount":[{"agent":"agy","account":"work","name":"work","input":10,"responses":1,"today":{}}]}"""
+        val plan = Usage.plans(Usage.merge(listOf(answered("Desk", one, "u")))).single()
+        assertTrue(plan.split.isEmpty())
+        assertNull(plan.unsplit)
     }
 }
