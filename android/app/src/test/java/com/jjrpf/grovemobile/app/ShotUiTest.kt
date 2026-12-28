@@ -2,10 +2,7 @@ package com.jjrpf.grovemobile.app
 
 import android.app.Application
 import android.graphics.Bitmap
-import android.graphics.Canvas
 import android.graphics.Color
-import android.view.View
-import android.view.inspector.WindowInspector
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.Composable
@@ -19,6 +16,8 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.core.app.ApplicationProvider
@@ -162,6 +161,7 @@ class ShotUiTest {
     private var draw by mutableStateOf(0)
 
     private fun start() {
+        Shots.end() // before anything is composed, as the activity does
         compose.mainClock.autoAdvance = false // spinners never settle
         compose.setContent {
             GroveTheme {
@@ -198,10 +198,11 @@ class ShotUiTest {
         return out.toString()
     }
 
-    /** Every window's pixels, as the camera would put them together. */
-    private fun pictures(): List<Bitmap> = WindowInspector.getGlobalWindowViews()
-        .filter { it.isShown && it.width > 0 && it.height > 0 }
-        .map { v: View -> Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888).also { b -> compose.runOnUiThread { v.draw(Canvas(b)) } } }
+    /** Every window's pixels, drawn as the phone draws them (a software canvas can't do the app's layers). */
+    private fun pictures(): List<Bitmap> {
+        val roots = compose.onAllNodes(isRoot())
+        return roots.fetchSemanticsNodes().indices.map { roots[it].captureToImage().asAndroidBitmap() }
+    }
 
     private fun same(a: List<Bitmap>, b: List<Bitmap>) = a.size == b.size && a.indices.all { a[it].sameAs(b[it]) }
 

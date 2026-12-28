@@ -16,6 +16,8 @@ import org.json.JSONObject
  * [refuse] first, and what goes to a bridge is checked once, at the socket ([allows]).
  */
 object Shots {
+    // The state below must exist before any screen is composed: one made during a composition isn't
+    // watched by it, and that screen would not redraw when the mode starts. The activity sees to it.
     var on by mutableStateOf(false)
         private set
     /** The report page is open. */

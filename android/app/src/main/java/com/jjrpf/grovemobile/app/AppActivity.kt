@@ -23,6 +23,7 @@ class AppActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // Screenshot mode ends when the app is closed: a fresh start never has it on.
+        // Also the first use of Shots, before anything is composed (see its comment).
         if (savedInstanceState == null) { Shots.end(); Shots.report = false; Shots.pictures.clear() }
         val toast = Toast.makeText(applicationContext, "", Toast.LENGTH_SHORT)
         Shots.say = { words -> runOnUiThread { toast.setText(words); toast.show() } }

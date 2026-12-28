@@ -169,7 +169,8 @@ internal class ShotCamera(private val activity: Activity, private val taken: () 
         val origin = IntArray(2).also { page.getLocationOnScreen(it) }
         for (root in windows()) {
             val window = windowOf(root)
-            val pixels = if (window != null) copy(window, root) ?: return null else drawn(root)
+            // A popup that can't be drawn is left out of the picture: less in it, never more.
+            val pixels = if (window != null) copy(window, root) ?: return null else drawn(root) ?: continue
             val at = IntArray(2).also { root.getLocationOnScreen(it) }
             // A dialog's dimming is the system's, not in its pixels.
             val attrs = window?.attributes
@@ -198,7 +199,11 @@ internal class ShotCamera(private val activity: Activity, private val taken: () 
     }
 
     /** A popup has no [Window] to copy from: it draws itself. */
-    private fun drawn(root: View): Bitmap = Bitmap.createBitmap(root.width, root.height, Bitmap.Config.ARGB_8888).also { root.draw(Canvas(it)) }
+    private fun drawn(root: View): Bitmap? = try {
+        Bitmap.createBitmap(root.width, root.height, Bitmap.Config.ARGB_8888).also { root.draw(Canvas(it)) }
+    } catch (e: IllegalArgumentException) {
+        null // a layer software drawing can't do
+    }
 
     private fun dp(v: Int): Int = (v * activity.resources.displayMetrics.density).toInt()
 }
