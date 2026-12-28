@@ -57,7 +57,7 @@ fun rememberPageSorting(clients: List<BridgeClient>): PageSorting {
     clients.forEach { c ->
         key(c.bridge.id) {
             val mine by c.pins.moved.collectAsState()
-            mine.forEach { (k, n) -> moved[k] = (moved[k] ?: 0) + n }
+            mine.forEach { (k, n) -> moved[movedKey(c.bridge.id, k)] = n }
         }
     }
     LaunchedEffect(Unit) { clients.forEach { it.pins.refresh() } }

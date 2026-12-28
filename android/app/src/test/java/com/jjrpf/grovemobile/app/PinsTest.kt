@@ -67,7 +67,7 @@ class PinsTest {
         val order = PageOrder()
         drawn(listOf(row("a", kept = used(5.0)), row("b", kept = used(1.0))), order)
         val later = listOf(row("a", kept = used(5.0)), row("b", kept = used(1.0, pinned = true)))
-        assertEquals(listOf("pinned" to listOf("b"), "active" to listOf("a")), drawn(later, order, moved = mapOf("w:g/demo/quick-b" to 1)))
+        assertEquals(listOf("pinned" to listOf("b"), "active" to listOf("a")), drawn(later, order, moved = mapOf("b1|w:g/demo/quick-b" to 1)))
     }
 
     @Test fun `nothing is held before the board is read in full`() {
@@ -161,6 +161,9 @@ class PinsTest {
         answer(false, first.getString("id"), error = "This grove is older than grove pins: update grove.")
         assertFalse(done)
         assertTrue(refused.isEmpty())
+        // Not again with the next session message: only with the next connection.
+        controller.session(listOf(p))
+        assertEquals(1, ofType("pins.import").size)
         connect(Pins.EXTENSION, panes = listOf(p))
         answer(true, ofType("pins.import").last().getString("id"))
         assertTrue(done)

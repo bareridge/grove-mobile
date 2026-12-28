@@ -156,6 +156,7 @@ class PinsController(
         asked = null
         getId = ""
         importing.clear()
+        importRefused = false
         writes.clear()
     }
 
@@ -172,7 +173,7 @@ class PinsController(
     /** The bridge's session, with herdr connected: the import goes once, and a new or changed agent is asked about. */
     @Synchronized fun session(panes: List<Pane>) {
         if (!offeredFlow.value) return
-        if (!onlyLooking() && !imported() && importing.isEmpty()) sendImport(panes)
+        if (!onlyLooking() && !imported() && !importRefused && importing.isEmpty()) sendImport(panes)
         val now = panes.filter { it.agent.isNotEmpty() }.map { "${it.id} ${it.sessionId}" }.toSet()
         if (now != asked && refresh()) asked = now
         flushOpens()
@@ -181,7 +182,6 @@ class PinsController(
     private fun sendImport(panes: List<Pane>) {
         val batches = Pins.importItems(local(), bridgeId, panes).chunked(Pins.IMPORT_MAX)
         if (batches.isEmpty()) { onImported(); return }
-        importRefused = false
         for (batch in batches) {
             val id = "pins-" + newId()
             if (send(Pins.import(id, batch))) importing.add(id) else importRefused = true

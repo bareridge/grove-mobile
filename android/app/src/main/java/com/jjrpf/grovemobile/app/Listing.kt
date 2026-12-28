@@ -57,6 +57,8 @@ fun usesSharedOrder(bridgeId: String, rows: List<Row>, panes: List<Pane>, book: 
 /** The keys of a row and a pane in a page's [PageOrder]. */
 fun rowKey(bridgeId: String, r: Row) = "$bridgeId|r:${r.id}"
 fun paneKey(bridgeId: String, p: Pane) = "$bridgeId|p:${p.id}"
+/** The key of a bridge's own pin ([PinTarget.moves]) in a page's counts: two machines can have the same one. */
+fun movedKey(bridgeId: String, moves: String) = "$bridgeId|$moves"
 
 /**
  * How a page orders by use: [order] remembers where things were put as it was opened, [moved] counts this
@@ -84,7 +86,7 @@ fun boardList(bridgeId: String, rows: List<Row>, panes: List<Pane>, book: AgentB
             val group = groveGroup(r).let { if (it == "in review") "active" else it }
             r.id to s.order.place(
                 rowKey(bridgeId, r), if (rowPinned(r)) "pinned" else group, r.kept?.use ?: 0.0,
-                s.moved[PinTarget.of(r).moves] ?: 0, hold = s.settled && r.kept != null,
+                s.moved[movedKey(bridgeId, PinTarget.of(r).moves)] ?: 0, hold = s.settled && r.kept != null,
             )
         }
     }
@@ -110,7 +112,7 @@ fun boardList(bridgeId: String, rows: List<Row>, panes: List<Pane>, book: AgentB
                 p.status == "blocked" || p.status == "done" -> "needs"
                 else -> "agents"
             }
-            p.id to s.order.place(paneKey(bridgeId, p), section, kept?.use ?: 0.0, s.moved[PinTarget.OfPane(p.id).moves] ?: 0, hold = kept != null)
+            p.id to s.order.place(paneKey(bridgeId, p), section, kept?.use ?: 0.0, s.moved[movedKey(bridgeId, PinTarget.OfPane(p.id).moves)] ?: 0, hold = kept != null)
         }
     }
     val byUse = if (panePlaces == null) free else free.sortedWith(
