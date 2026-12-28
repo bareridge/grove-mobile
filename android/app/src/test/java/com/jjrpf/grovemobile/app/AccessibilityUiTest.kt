@@ -224,8 +224,8 @@ class AccessibilityUiTest {
         renderAndAudit("BridgeMenu") {
             BridgeMenu(onRename = {}, onUp = {}, onDown = {}, onRemove = {}, name = "Desk")
         }
-        renderAndAudit("AgentDialog") {
-            AgentDialog("b1", samplePane(), onClose = {})
+        renderAndAudit("RenameDialog") {
+            RenameDialog("b1", samplePane(), onClose = {})
         }
         renderAndAudit("EditBridgeDialog") {
             EditBridgeDialog(b1, 0, onSave = { _, _, _ -> }, onClose = {})
@@ -248,6 +248,13 @@ class AccessibilityUiTest {
         }
         renderAndAudit("TicketSheet") {
             TicketSheet(client, TicketRow("g1", "github", "demo-app", "GH-12", "GH-12", "Fix layout", "open", emptyList(), ""), "Main", onClose = {})
+        }
+        // One sheet for every agent: a worktree's, and one for an agent in none.
+        renderAndAudit("RowSheet") {
+            RowSheet(client, sampleRow(), listOf(samplePane()), groveName = "Main", epicsOn = true, onOpenPane = {}, onEpic = {}, onClose = {})
+        }
+        renderAndAudit("AgentSheet") {
+            AgentSheet("b1", samplePane(), "Desk", onOpenPane = {}, onClose = {})
         }
         renderAndAudit("SwitchAgentDialog") {
             SwitchAgentDialog("GH-12-FixThing", "claude", onNo = {}, onYes = { _, _ -> })

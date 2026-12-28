@@ -59,6 +59,8 @@ fun GroveHome(client: BridgeClient, notify: NotifyController, secrets: SecretsCo
     var starting by remember { mutableStateOf(false) }
     var continuing by remember { mutableStateOf<Row?>(null) }
     var sheet by remember { mutableStateOf<Row?>(null) }
+    // The sheet of an agent in no worktree, by its pane.
+    var agentSheet by remember { mutableStateOf<String?>(null) }
     val conn by client.conn.collectAsState()
     val grove by client.grove.collectAsState()
     val session by client.session.collectAsState()
@@ -95,7 +97,7 @@ fun GroveHome(client: BridgeClient, notify: NotifyController, secrets: SecretsCo
                         LargeHeader("Repos", note, noteBad = conn is Conn.Offline, onNote = { reposOpen = false }) { ToolButton("Back", { reposOpen = false }) { Icon(IconKind.Back, OnBg) } }
                         ReposPage(client, g?.groves.orEmpty())
                     } else SettingsScreen(model, embedded = true, onRepos = { reposOpen = true }, notify = notify, online = conn is Conn.Online, groves = g?.groves.orEmpty(), startOn = settingsStart, onBack = { page = Nav.GROVE }, backButton = true)
-                else -> BoardPage(client, header, notify, secrets, g, panes, onOpenPane, onSheet = { sheet = it }, onEpic = { epicOpen = it }, onNotifications = { settingsStart = NOTIFICATIONS; page = Nav.SETTINGS })
+                else -> BoardPage(client, header, notify, secrets, g, panes, onOpenPane, onSheet = { sheet = it }, onAgentSheet = { agentSheet = it.id }, onEpic = { epicOpen = it }, onNotifications = { settingsStart = NOTIFICATIONS; page = Nav.SETTINGS })
             }
         }
         FloatingTabBar(tabs, page, { if (it == Nav.NEW) starting = true else { settingsStart = ""; page = it } }, Modifier.align(Alignment.BottomCenter), backdrop)
@@ -104,6 +106,9 @@ fun GroveHome(client: BridgeClient, notify: NotifyController, secrets: SecretsCo
         val info = g?.groves?.firstOrNull { it.id == r.grove }
         RowSheet(client, r, panes, groveName = info?.name?.takeIf { (g?.groves?.size ?: 0) > 1 }, epicsOn = info?.epics?.available ?: false, secrets = secrets, onOpenPane = { sheet = null; onOpenPane(it) }, onEpic = { sheet = null; epicOpen = EpicRef(r.grove, r.epic) }, onClose = { sheet = null },
             handoffOn = Handoffs.offered(r, info), onContinue = { sheet = null; continuing = r })
+    }
+    agentSheet?.let { id -> panes.firstOrNull { it.id == id } }?.let { p ->
+        AgentSheet(client.bridge.id, p, null, onOpenPane = { agentSheet = null; onOpenPane(it) }, onClose = { agentSheet = null })
     }
     continuing?.let { r -> ContinueSheet(client, r, start, onClose = { continuing = null }) }
     if (starting) StartSheet(client, start.clients, start.hiddenOf, start.openBridge, onClose = { starting = false })
@@ -115,7 +120,7 @@ internal fun groveColorOf(i: Int, info: GroveInfo): Color {
 }
 
 @Composable
-private fun BoardPage(client: BridgeClient, header: HeaderInfo, notify: NotifyController, secrets: SecretsController, g: GroveState?, panes: List<Pane>, onOpenPane: (Pane) -> Unit, onSheet: (Row) -> Unit, onEpic: (EpicRef) -> Unit, onNotifications: () -> Unit) {
+private fun BoardPage(client: BridgeClient, header: HeaderInfo, notify: NotifyController, secrets: SecretsController, g: GroveState?, panes: List<Pane>, onOpenPane: (Pane) -> Unit, onSheet: (Row) -> Unit, onAgentSheet: (Pane) -> Unit, onEpic: (EpicRef) -> Unit, onNotifications: () -> Unit) {
     val conn by client.conn.collectAsState()
     val recent by client.notices.collectAsState()
     val saved by client.saved.collectAsState()
@@ -132,18 +137,14 @@ private fun BoardPage(client: BridgeClient, header: HeaderInfo, notify: NotifyCo
     val names = g?.groves?.associate { it.id to it.name }.orEmpty()
     val hasEpics = { id: String -> g?.groves?.firstOrNull { it.id == id }?.epics?.available ?: false }
     val rows = g?.rows.orEmpty()
-    val groups = groupRows(rows, filter, query)
     val all = filter == "all"
     val reviews = g?.reviews.orEmpty().filter { query.isBlank() || "${it.repo} ${it.title} ${it.author}".contains(query.trim(), ignoreCase = true) }
     val showReviews = (all || filter == "needs") && reviews.isNotEmpty()
     val naming = LocalAgents.current
     val bid = client.bridge.id
-    val matches = { p: Pane -> paneMatches(p, naming.book.label(bid, p), query) }
-    val pinned = panes.filter { it.agent.isNotEmpty() && naming.book.pinned(bid, it) && matches(it) }
-    val claimed = rows.flatMap { panesOf(it, panes) }.map { it.id }.toSet() + pinned.map { it.id }
-    val loose = panes.filter { it.id !in claimed && matches(it) }
-    val looseAgents = if (all) loose.filter { it.agent.isNotEmpty() } else emptyList()
-    val looseTerms = if (all && query.isNotBlank()) loose.filter { it.agent.isEmpty() } else emptyList()
+    val list = boardList(bid, rows, panes, naming.book, filter, query)
+    val groups = list.groups
+    val pruneAt = pruneHeader(groups.map { it.first }, list.pinned)
     val pruneNeeded = remember { mutableStateOf(false) }
     val switchReads by client.switches.collectAsState()
     var switching by remember { mutableStateOf(false) }
@@ -164,26 +165,43 @@ private fun BoardPage(client: BridgeClient, header: HeaderInfo, notify: NotifyCo
         g?.error?.takeIf { it.isNotEmpty() }?.let { item { Note(it, bad = true) } }
         g?.groves?.filter { it.error.isNotEmpty() }?.forEach { x -> item { Note("${x.name} is unavailable: ${x.error}", bad = true) } }
         g?.notes?.forEach { n -> item { Note(n) } }
-        if (pinned.isNotEmpty()) { item(key = "head-pinned") { GroupHeader("Pinned") }; item(key = "card-pinned") { PaneCard(pinned, bid, onOpen = onOpenPane) } }
-        groups.forEach { (key, list) ->
-            item(key = "head-$key") {
-                GroupHeader(groupLabel(key), action = if (key == "done" || (key == "reviewed" && groups.none { it.first == "done" })) ({ LinkButton("Prune") { pruneNeeded.value = true } }) else null)
+        val pruneLink: @Composable () -> Unit = { LinkButton("Prune") { pruneNeeded.value = true } }
+        // One worktree's row, the same in Pinned as in its group.
+        val worktree: @Composable (Row, List<Row>) -> Unit = { r, among ->
+            WorktreeRow(r, panes, nested = nestedUnder(r, among), mark = if (several) colors[r.grove]?.let { MarkStyle(avatarLetter(names[r.grove] ?: r.grove), it.toArgb().toLong() and 0xFFFFFFFFL) } else null, markName = names[r.grove],
+                epic = if (r.epicBranch && r.epic.isNotEmpty() && hasEpics(r.grove)) ({ onEpic(EpicRef(r.grove, r.epic)) }) else null, onOpenPane = onOpenPane, onSheet = onSheet, bridgeId = bid)
+        }
+        if (list.hasPinned) {
+            item(key = "head-pinned") { GroupHeader("Pinned", action = if (pruneAt == "pinned") pruneLink else null) }
+            item(key = "card-pinned") {
+                GroupCard {
+                    list.pinned.forEachIndexed { i, r ->
+                        if (i > 0) RowDivider()
+                        worktree(r, list.pinned)
+                    }
+                    list.pinnedPanes.forEachIndexed { i, p ->
+                        if (i > 0 || list.pinned.isNotEmpty()) RowDivider()
+                        PaneRow(p, bid, onOpen = onOpenPane, onSheet = onAgentSheet)
+                    }
+                }
             }
+        }
+        groups.forEach { (key, group) ->
+            item(key = "head-$key") { GroupHeader(groupLabel(key), action = if (key == pruneAt) pruneLink else null) }
             item(key = "card-$key") {
                 GroupCard {
-                    list.forEachIndexed { i, r ->
+                    group.forEachIndexed { i, r ->
                         if (i > 0) RowDivider()
-                        WorktreeRow(r, panes, nested = r.base.isNotEmpty() && !r.epicBranch && list.any { it.epicBranch && it.branch == r.base && it.repo == r.repo && it.grove == r.grove }, mark = if (several) colors[r.grove]?.let { MarkStyle(avatarLetter(names[r.grove] ?: r.grove), it.toArgb().toLong() and 0xFFFFFFFFL) } else null, markName = names[r.grove],
-                            epic = if (r.epicBranch && r.epic.isNotEmpty() && hasEpics(r.grove)) ({ onEpic(EpicRef(r.grove, r.epic)) }) else null, onOpenPane = onOpenPane, onSheet = onSheet)
+                        worktree(r, group)
                     }
                 }
             }
             if (key == "needs" && showReviews) reviewItems(reviews, uri::openUri)
         }
         if (showReviews && groups.none { it.first == "needs" }) reviewItems(reviews, uri::openUri)
-        if (looseAgents.isNotEmpty()) { item(key = "head-agents") { GroupHeader("Other agents") }; item(key = "card-agents") { PaneCard(looseAgents, bid, onOpen = onOpenPane) } }
-        if (looseTerms.isNotEmpty()) { item(key = "head-terms") { GroupHeader("Other terminals") }; item(key = "card-terms") { PaneCard(looseTerms, bid, onOpen = onOpenPane) } }
-        if (groups.isEmpty() && !showReviews && looseAgents.isEmpty() && looseTerms.isEmpty() && pinned.isEmpty() && g != null) {
+        if (list.agents.isNotEmpty()) { item(key = "head-agents") { GroupHeader("Other agents") }; item(key = "card-agents") { PaneCard(list.agents, bid, onOpen = onOpenPane, onSheet = onAgentSheet) } }
+        if (list.terminals.isNotEmpty()) { item(key = "head-terms") { GroupHeader("Other terminals") }; item(key = "card-terms") { PaneCard(list.terminals, bid, onOpen = onOpenPane) } }
+        if (list.isEmpty && !showReviews && g != null) {
             item { EmptyNote(if (query.isNotBlank() || !all) "Nothing matches." else "No worktrees open. Tap New to start work.") }
         }
         if (recent.isNotEmpty()) { item { GroupHeader("Just now") }; item { RecentNotices(recent) } }
@@ -237,26 +255,44 @@ internal fun androidx.compose.foundation.lazy.LazyListScope.reviewItems(reviews:
 }
 
 @Composable
-internal fun PaneCard(panes: List<Pane>, bridgeId: String, mark: MarkStyle? = null, markName: String? = null, onOpen: (Pane) -> Unit) = GroupCard {
-    val naming = LocalAgents.current
-    var editing by remember { mutableStateOf<Pane?>(null) }
+internal fun PaneCard(panes: List<Pane>, bridgeId: String, mark: MarkStyle? = null, markName: String? = null, onOpen: (Pane) -> Unit, onSheet: (Pane) -> Unit = {}) = GroupCard {
     panes.forEachIndexed { i, p ->
         if (i > 0) RowDivider()
-        // An agent is called by its session's title, its workspace or its folder, or the name given it here; long-press names or pins it.
-        val label = if (p.agent.isEmpty()) p.name else naming.book.label(bridgeId, p)
-        BoardRow(onClick = { onOpen(p) }, onLong = if (p.agent.isNotEmpty()) ({ editing = p }) else null, avatar = { if (mark != null) MachineSquare(mark, markName, ROW_SQUARE) else Avatar(p.name.ifEmpty { "?" }, term = p.agent.isEmpty()) }, end = {
-            if (p.status == "blocked" && p.agent.isNotEmpty()) NeedsDot() else if (p.status == "working") WorkingSpinner()
-        }) {
-            val sub = if (p.agent.isEmpty()) p.workspace else agentSubline(p, label)
-            RowWords(label, sub)
-        }
+        PaneRow(p, bridgeId, mark, markName, onOpen, onSheet)
     }
-    editing?.let { AgentDialog(bridgeId, it) { editing = null } }
+}
+
+/**
+ * A pane in no worktree. An agent is called by its session's title, its workspace or its folder, or the name
+ * given it here, and has its sheet behind a long-press and ⋯; a plain terminal has nothing to name or pin.
+ */
+@Composable
+internal fun PaneRow(p: Pane, bridgeId: String, mark: MarkStyle? = null, markName: String? = null, onOpen: (Pane) -> Unit, onSheet: (Pane) -> Unit) {
+    val naming = LocalAgents.current
+    val agent = p.agent.isNotEmpty()
+    val label = if (agent) naming.book.label(bridgeId, p) else p.name
+    BoardRow(onClick = { onOpen(p) }, onLong = if (agent) ({ onSheet(p) }) else null, avatar = { if (mark != null) MachineSquare(mark, markName, ROW_SQUARE) else Avatar(p.name.ifEmpty { "?" }, term = !agent) }, end = {
+        if (p.status == "blocked" && agent) NeedsDot() else if (p.status == "working") WorkingSpinner()
+        if (agent) MoreButton(label) { onSheet(p) }
+    }) {
+        RowWords(label, if (agent) agentSubline(p, label) else p.workspace)
+    }
+}
+
+/** A row's sheet in a tap you can see; the long-press opens it too. */
+@Composable
+private fun MoreButton(what: String, onClick: () -> Unit) {
+    val buzz = rememberBuzz()
+    Box(
+        Modifier.size(36.dp).clip(androidx.compose.foundation.shape.CircleShape).clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Actions for $what") { buzz(); onClick() }.semantics { contentDescription = "Actions for $what" },
+        contentAlignment = Alignment.Center,
+    ) { Icon(IconKind.More, Quiet, 22.dp) }
 }
 
 @Composable
-internal fun WorktreeRow(r: Row, panes: List<Pane>, nested: Boolean, mark: MarkStyle?, markName: String?, epic: (() -> Unit)?, onOpenPane: (Pane) -> Unit, onSheet: (Row) -> Unit) {
+internal fun WorktreeRow(r: Row, panes: List<Pane>, nested: Boolean, mark: MarkStyle?, markName: String?, epic: (() -> Unit)?, onOpenPane: (Pane) -> Unit, onSheet: (Row) -> Unit, bridgeId: String = "") {
     val mine = panesOf(r, panes)
+    val name = worktreeName(bridgeId, mine, LocalAgents.current.book)
     val chip = prChip(r.pr)
     val square = if (nested) 30.dp else ROW_SQUARE
     BoardRow(
@@ -267,15 +303,10 @@ internal fun WorktreeRow(r: Row, panes: List<Pane>, nested: Boolean, mark: MarkS
             val blocked = r.agentTop == "blocked" || r.needsYou
             if (chip != null) SmallChip(chip.text, chip.tone)
             if (blocked) NeedsDot() else if (r.agentTop == "working") WorkingSpinner()
-            // The worktree's sheet in a tap you can see; the long-press opens it too.
-            val buzz = rememberBuzz()
-            Box(
-                Modifier.size(36.dp).clip(androidx.compose.foundation.shape.CircleShape).clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Actions for ${r.folder}") { buzz(); onSheet(r) }.semantics { contentDescription = "Actions for ${r.folder}" },
-                contentAlignment = Alignment.Center,
-            ) { Icon(IconKind.More, Quiet, 22.dp) }
+            MoreButton(r.folder) { onSheet(r) }
         },
     ) {
-        RowWords(r.folder, rowSubline(r, urgentPane(mine)?.agent.orEmpty()), tag = epic?.let { { SmallChip(r.epic, accent = true, onClick = it) } })
+        RowWords(r.folder, rowSubline(r, urgentPane(mine)?.agent.orEmpty(), name), tag = epic?.let { { SmallChip(r.epic, accent = true, onClick = it) } })
     }
 }
 

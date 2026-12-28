@@ -51,6 +51,7 @@ fun GroupRoot(model: AppModel, group: LinkedGroup, bridges: List<Bridge>, settin
     var last by remember { mutableStateOf<Pair<String, Pane>?>(null) }
     var more by remember { mutableStateOf<Row?>(null) }
     var moreContinuing by remember { mutableStateOf<Row?>(null) }
+    var moreAgent by remember { mutableStateOf(false) }
     val o = openBridge?.let { b -> openPane?.let { OpenPane(b, it) } }
     val close = { openBridge = null; openPane = null; terminal = false }
     val client = o?.let { p -> clients.firstOrNull { it.bridge.id == p.bridge } }
@@ -59,10 +60,10 @@ fun GroupRoot(model: AppModel, group: LinkedGroup, bridges: List<Bridge>, settin
     if (pane != null && client != null) {
         last = client.bridge.id to pane
         BackHandler { close() }
-        // The worktree's sheet from the pane's header; an agent outside any worktree has none.
+        // The worktree's sheet from the pane's header; an agent outside any worktree has its own.
         val member = members.firstOrNull { it.bridge.id == client.bridge.id }
-        val row = member?.grove?.rows?.firstOrNull { r -> panesOf(r, member.panes).any { it.id == pane.id } }
-        val onMore: (() -> Unit)? = row?.let { r -> { more = r } }
+        val row = rowOf(member?.grove?.rows.orEmpty(), member?.panes.orEmpty(), pane.id)
+        val onMore: (() -> Unit)? = row?.let { r -> { more = r } } ?: if (pane.agent.isNotEmpty()) ({ moreAgent = true }) else null
         if (pane.chat && !terminal) ChatScreen(client, pane, onTerminal = { terminal = true }, onMore = onMore, secrets = model.secrets(client.bridge), worktree = member?.let { SecretSelect.worktreeOf(pane, it.grove?.rows.orEmpty(), it.panes) }) { close() }
         else {
             val input by model.input.collectAsState()
@@ -80,6 +81,7 @@ fun GroupRoot(model: AppModel, group: LinkedGroup, bridges: List<Bridge>, settin
                 onOpenPane = { more = null; openPane = it.id; terminal = false }, onEpic = {}, onClose = { more = null },
                 handoffOn = Handoffs.offered(r, info), onContinue = { more = null; moreContinuing = r })
         }
+        if (moreAgent) AgentSheet(client.bridge.id, pane, client.bridge.name, onOpenPane = { moreAgent = false }, onClose = { moreAgent = false })
         moreContinuing?.let { r -> ContinueSheet(client, r, StartWhere(bridges.map { model.client(it) }, { settings.hidden(it) }) { id -> if (id !in group.members) model.open(id) }, onClose = { moreContinuing = null }) }
         return
     }
@@ -96,6 +98,7 @@ private fun GroupHome(group: LinkedGroup, clients: List<BridgeClient>, members: 
     var filter by rememberSaveable { mutableStateOf("all") }
     var sheet by remember { mutableStateOf<OnBridge<Row>?>(null) }
     var continuing by remember { mutableStateOf<OnBridge<Row>?>(null) }
+    var agentSheet by remember { mutableStateOf<OnBridge<String>?>(null) }
     var epicOpen by remember { mutableStateOf<OnBridge<EpicRef>?>(null) }
     var starting by remember { mutableStateOf(false) }
     var pruning by remember { mutableStateOf(false) }
@@ -115,14 +118,12 @@ private fun GroupHome(group: LinkedGroup, clients: List<BridgeClient>, members: 
     val machineMarks = members.associate { m -> m.bridge.id to machineMark(m.bridge, bridges.indexOfFirst { it.id == m.bridge.id }) }
     val naming = LocalAgents.current
     val panesOf = { b: Bridge -> members.firstOrNull { it.bridge.id == b.id }?.panes.orEmpty() }
-    val groups = GroupBoard.groups(shown, filter, query)
     val all = filter == "all"
     val reviews = GroupBoard.reviews(shown, query)
     val showReviews = (all || filter == "needs") && reviews.isNotEmpty()
-    val pinned = GroupBoard.pinned(shown, query, naming.book)
-    val loose = GroupBoard.loose(shown, query, naming.book)
-    val looseAgents = if (all) loose.filter { it.item.agent.isNotEmpty() } else emptyList()
-    val looseTerms = if (all && query.isNotBlank()) loose.filter { it.item.agent.isEmpty() } else emptyList()
+    val list = GroupBoard.list(shown, naming.book, filter, query)
+    val groups = list.groups
+    val pruneAt = pruneHeader(groups.map { it.first }, list.pinned.map { it.item })
     val recent = GroupBoard.notices(shown)
     // Each machine's waiting secret requests, collected so the page follows them.
     val pendingSecrets = members.associate { m -> m.bridge.id to key(m.bridge.id) { model.secrets(m.bridge).ui.collectAsState().value.pending } }
@@ -171,41 +172,55 @@ private fun GroupHome(group: LinkedGroup, clients: List<BridgeClient>, members: 
                     g?.groves?.filter { it.error.isNotEmpty() }?.forEach { x -> item { Note("${GroupBoard.badge(x.id, listOf(x), m.bridge)} is unavailable: ${x.error}", bad = true) } }
                     g?.notes?.forEach { n -> item { Note("${m.bridge.name}: $n") } }
                 }
-                if (pinned.isNotEmpty()) {
-                    item(key = "head-pinned") { GroupHeader("Pinned") }
-                    pinned.groupBy { it.bridge }.forEach { (b, ps) -> item(key = "pinned-${b.id}") { Column(Modifier.padding(bottom = 8.dp)) { PaneCard(ps.map { it.item }, b.id, machineMarks[b.id], b.name) { onOpenPane(b, it) } } } }
+                val pruneLink: @Composable () -> Unit = { LinkButton("Prune") { pruning = true } }
+                val agentRow = { p: OnBridge<Pane> -> agentSheet = OnBridge(p.bridge, p.item.id) }
+                // One worktree's row, the same in Pinned as in its group.
+                val worktree: @Composable (OnBridge<Row>, List<OnBridge<Row>>) -> Unit = { x, among ->
+                    val r = x.item
+                    val b = x.bridge
+                    val g = members.firstOrNull { it.bridge.id == b.id }?.grove
+                    val epicsOn = groveOf(b, r.grove)?.epics?.available ?: false
+                    WorktreeRow(r, panesOf(b), nestedUnder(r, among.filter { it.bridge.id == b.id }.map { it.item }), mark = machineMarks[b.id], markName = GroupBoard.badge(r.grove, g?.groves.orEmpty(), b),
+                        epic = if (r.epicBranch && r.epic.isNotEmpty() && epicsOn) ({ epicOpen = OnBridge(b, EpicRef(r.grove, r.epic)) }) else null,
+                        onOpenPane = { onOpenPane(b, it) }, onSheet = { sheet = OnBridge(b, it) }, bridgeId = b.id)
                 }
-                groups.forEach { (k, list) ->
-                    item(key = "head-$k") {
-                        GroupHeader(groupLabel(k), action = if (k == "done" || (k == "reviewed" && groups.none { it.first == "done" })) ({ LinkButton("Prune") { pruning = true } }) else null)
+                if (list.hasPinned) {
+                    item(key = "head-pinned") { GroupHeader("Pinned", action = if (pruneAt == "pinned") pruneLink else null) }
+                    item(key = "card-pinned") {
+                        GroupCard {
+                            list.pinned.forEachIndexed { i, x ->
+                                if (i > 0) RowDivider()
+                                worktree(x, list.pinned)
+                            }
+                            list.pinnedPanes.forEachIndexed { i, p ->
+                                if (i > 0 || list.pinned.isNotEmpty()) RowDivider()
+                                PaneRow(p.item, p.bridge.id, machineMarks[p.bridge.id], p.bridge.name, onOpen = { onOpenPane(p.bridge, it) }, onSheet = { agentRow(p) })
+                            }
+                        }
                     }
+                }
+                groups.forEach { (k, inGroup) ->
+                    item(key = "head-$k") { GroupHeader(groupLabel(k), action = if (k == pruneAt) pruneLink else null) }
                     item(key = "card-$k") {
                         GroupCard {
-                            list.forEachIndexed { i, x ->
-                                val r = x.item
-                                val b = x.bridge
-                                val g = members.firstOrNull { it.bridge.id == b.id }?.grove
+                            inGroup.forEachIndexed { i, x ->
                                 if (i > 0) RowDivider()
-                                val nested = r.base.isNotEmpty() && !r.epicBranch && list.any { it.bridge.id == b.id && it.item.epicBranch && it.item.branch == r.base && it.item.repo == r.repo && it.item.grove == r.grove }
-                                val epicsOn = groveOf(b, r.grove)?.epics?.available ?: false
-                                WorktreeRow(r, panesOf(b), nested, mark = machineMarks[b.id], markName = GroupBoard.badge(r.grove, g?.groves.orEmpty(), b),
-                                    epic = if (r.epicBranch && r.epic.isNotEmpty() && epicsOn) ({ epicOpen = OnBridge(b, EpicRef(r.grove, r.epic)) }) else null,
-                                    onOpenPane = { onOpenPane(b, it) }, onSheet = { sheet = OnBridge(b, it) })
+                                worktree(x, inGroup)
                             }
                         }
                     }
                     if (k == "needs" && showReviews) reviewItems(reviews.map { it.item }, uri::openUri)
                 }
                 if (showReviews && groups.none { it.first == "needs" }) reviewItems(reviews.map { it.item }, uri::openUri)
-                if (looseAgents.isNotEmpty()) {
+                if (list.agents.isNotEmpty()) {
                     item(key = "head-agents") { GroupHeader("Other agents") }
-                    looseAgents.groupBy { it.bridge }.forEach { (b, ps) -> item(key = "agents-${b.id}") { Column(Modifier.padding(bottom = 8.dp)) { PaneCard(ps.map { it.item }, b.id, machineMarks[b.id], b.name) { onOpenPane(b, it) } } } }
+                    list.agents.groupBy { it.bridge }.forEach { (b, ps) -> item(key = "agents-${b.id}") { Column(Modifier.padding(bottom = 8.dp)) { PaneCard(ps.map { it.item }, b.id, machineMarks[b.id], b.name, onOpen = { onOpenPane(b, it) }, onSheet = { agentRow(OnBridge(b, it)) }) } } }
                 }
-                if (looseTerms.isNotEmpty()) {
+                if (list.terminals.isNotEmpty()) {
                     item(key = "head-terms") { GroupHeader("Other terminals") }
-                    looseTerms.groupBy { it.bridge }.forEach { (b, ps) -> item(key = "terms-${b.id}") { Column(Modifier.padding(bottom = 8.dp)) { PaneCard(ps.map { it.item }, b.id, machineMarks[b.id], b.name) { onOpenPane(b, it) } } } }
+                    list.terminals.groupBy { it.bridge }.forEach { (b, ps) -> item(key = "terms-${b.id}") { Column(Modifier.padding(bottom = 8.dp)) { PaneCard(ps.map { it.item }, b.id, machineMarks[b.id], b.name, onOpen = { onOpenPane(b, it) }) } } }
                 }
-                if (groups.isEmpty() && !showReviews && looseAgents.isEmpty() && looseTerms.isEmpty() && pinned.isEmpty() && shown.any { it.grove != null }) {
+                if (list.isEmpty && !showReviews && shown.any { it.grove != null }) {
                     item { EmptyNote(if (query.isNotBlank() || !all) "Nothing matches." else "No worktrees open. Tap + to start work.") }
                 }
                 if (recent.isNotEmpty()) { item { GroupHeader("Just now") }; item { RecentNotices(recent.map { it.item }) } }
@@ -226,6 +241,9 @@ private fun GroupHome(group: LinkedGroup, clients: List<BridgeClient>, members: 
             onOpenPane = { sheet = null; onOpenPane(s.bridge, it) }, onEpic = { sheet = null; epicOpen = OnBridge(s.bridge, EpicRef(s.item.grove, s.item.epic)) }, onClose = { sheet = null },
             handoffOn = Handoffs.offered(s.item, info), onContinue = { sheet = null; continuing = s })
     }
+    agentSheet?.let { s -> panesOf(s.bridge).firstOrNull { it.id == s.item }?.let { p ->
+        AgentSheet(s.bridge.id, p, s.bridge.name, onOpenPane = { agentSheet = null; onOpenPane(s.bridge, it) }, onClose = { agentSheet = null })
+    } }
     continuing?.let { s -> ContinueSheet(clientOf(s.bridge), s.item, start, onClose = { continuing = null }) }
     if (switching) SwitchesSheet(switches.map { (m, reads) -> switchesOn(clientOf(m.bridge), m.bridge.name, m.grove?.groves.orEmpty(), reads) }, onClose = { switching = false })
     if (starting) {
