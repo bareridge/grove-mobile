@@ -138,7 +138,10 @@ private fun BoardPage(client: BridgeClient, header: HeaderInfo, notify: NotifyCo
     val showReviews = (all || filter == "needs") && reviews.isNotEmpty()
     val naming = LocalAgents.current
     val bid = client.bridge.id
-    val list = boardList(bid, rows, panes, naming.book, filter, query)
+    val sorting = rememberPageSorting(listOf(client))
+    val sharedOrder = usesSharedOrder(bid, rows, panes, naming.book)
+    val list = boardList(bid, rows, panes, naming.book, filter, query, sorting.of(sharedOrder, g?.remote ?: true))
+    val pinErrors by client.pins.errors.collectAsState()
     val groups = list.groups
     val pruneAt = pruneHeader(groups.map { it.first }, list.pinned)
     val pruneNeeded = remember { mutableStateOf(false) }
@@ -146,76 +149,79 @@ private fun BoardPage(client: BridgeClient, header: HeaderInfo, notify: NotifyCo
     var switching by remember { mutableStateOf(false) }
     SwitchReads(client, g?.groves.orEmpty().map { it.id }, rows.joinToString { it.id + it.agentText })
     ListHeader(header, query, { query = it }, "Search worktrees…", listOf(FilterSet(BOARD_FILTERS, filter) { filter = it }))
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 110.dp)) {
-        item { RunBanner(client) }
-        // An agent asking for a secret waits on a fingerprint: first on the page.
-        item { SecretCards(secrets) }
-        // Notifications are on here but the phone blocks them: said at the top, where it is seen.
-        item { DeviceProblems(notify, onlyBlocking = true) }
-        if (hasInbox && Inbox.needsAttention(inbox)) {
-            item(key = "inbox-top") { InboxCard(inbox) { openInbox?.invoke(InboxFocus(listOf(client.bridge.id))) } }
-        }
-        (conn as? Conn.Offline)?.let { item { Note(it.why, bad = true) } }
-        if (conn !is Conn.Online) savedChatsSection(saved, onOpenPane)
-        if (conn is Conn.Connecting && g == null) item { Note("Connecting…") }
-        g?.error?.takeIf { it.isNotEmpty() }?.let { item { Note(it, bad = true) } }
-        g?.groves?.filter { it.error.isNotEmpty() }?.forEach { x -> item { Note("${x.name} is unavailable: ${x.error}", bad = true) } }
-        g?.notes?.forEach { n -> item { Note(n) } }
-        val pruneLink: @Composable () -> Unit = { LinkButton("Prune") { pruneNeeded.value = true } }
-        // One worktree's row, the same in Pinned as in its group.
-        val worktree: @Composable (Row, List<Row>) -> Unit = { r, among ->
-            WorktreeRow(r, panes, nested = nestedUnder(r, among), mark = if (several) colors[r.grove]?.let { MarkStyle(avatarLetter(names[r.grove] ?: r.grove), it.toArgb().toLong() and 0xFFFFFFFFL) } else null, markName = names[r.grove],
-                epic = if (r.epicBranch && r.epic.isNotEmpty() && hasEpics(r.grove)) ({ onEpic(EpicRef(r.grove, r.epic)) }) else null, onOpenPane = onOpenPane, onSheet = onSheet, bridgeId = bid)
-        }
-        if (list.hasPinned) {
-            item(key = "head-pinned") { GroupHeader("Pinned", action = if (pruneAt == "pinned") pruneLink else null) }
-            item(key = "card-pinned") {
-                GroupCard {
-                    list.pinned.forEachIndexed { i, r ->
-                        if (i > 0) RowDivider()
-                        worktree(r, list.pinned)
-                    }
-                    list.pinnedPanes.forEachIndexed { i, p ->
-                        if (i > 0 || list.pinned.isNotEmpty()) RowDivider()
-                        PaneRow(p, bid, onOpen = onOpenPane, onSheet = onAgentSheet)
+    PullToReorder(sharedOrder, sorting) {
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 110.dp)) {
+            item { RunBanner(client) }
+            // An agent asking for a secret waits on a fingerprint: first on the page.
+            item { SecretCards(secrets) }
+            // Notifications are on here but the phone blocks them: said at the top, where it is seen.
+            item { DeviceProblems(notify, onlyBlocking = true) }
+            if (hasInbox && Inbox.needsAttention(inbox)) {
+                item(key = "inbox-top") { InboxCard(inbox) { openInbox?.invoke(InboxFocus(listOf(client.bridge.id))) } }
+            }
+            (conn as? Conn.Offline)?.let { item { Note(it.why, bad = true) } }
+            if (conn !is Conn.Online) savedChatsSection(saved, onOpenPane)
+            if (conn is Conn.Connecting && g == null) item { Note("Connecting…") }
+            g?.error?.takeIf { it.isNotEmpty() }?.let { item { Note(it, bad = true) } }
+            g?.groves?.filter { it.error.isNotEmpty() }?.forEach { x -> item { Note("${x.name} is unavailable: ${x.error}", bad = true) } }
+            g?.notes?.forEach { n -> item { Note(n) } }
+            pinErrors.forEach { e -> item { Note(e) } }
+            val pruneLink: @Composable () -> Unit = { LinkButton("Prune") { pruneNeeded.value = true } }
+            // One worktree's row, the same in Pinned as in its group.
+            val worktree: @Composable (Row, List<Row>) -> Unit = { r, among ->
+                WorktreeRow(r, panes, nested = nestedUnder(r, among), mark = if (several) colors[r.grove]?.let { MarkStyle(avatarLetter(names[r.grove] ?: r.grove), it.toArgb().toLong() and 0xFFFFFFFFL) } else null, markName = names[r.grove],
+                    epic = if (r.epicBranch && r.epic.isNotEmpty() && hasEpics(r.grove)) ({ onEpic(EpicRef(r.grove, r.epic)) }) else null, onOpenPane = onOpenPane, onSheet = onSheet, bridgeId = bid)
+            }
+            if (list.hasPinned) {
+                item(key = "head-pinned") { GroupHeader("Pinned", action = if (pruneAt == "pinned") pruneLink else null) }
+                item(key = "card-pinned") {
+                    GroupCard {
+                        list.pinned.forEachIndexed { i, r ->
+                            if (i > 0) RowDivider()
+                            worktree(r, list.pinned)
+                        }
+                        list.pinnedPanes.forEachIndexed { i, p ->
+                            if (i > 0 || list.pinned.isNotEmpty()) RowDivider()
+                            PaneRow(p, bid, onOpen = onOpenPane, onSheet = onAgentSheet)
+                        }
                     }
                 }
             }
-        }
-        groups.forEach { (key, group) ->
-            item(key = "head-$key") { GroupHeader(groupLabel(key), action = if (key == pruneAt) pruneLink else null) }
-            item(key = "card-$key") {
-                GroupCard {
-                    group.forEachIndexed { i, r ->
-                        if (i > 0) RowDivider()
-                        worktree(r, group)
+            groups.forEach { (key, group) ->
+                item(key = "head-$key") { GroupHeader(groupLabel(key), action = if (key == pruneAt) pruneLink else null) }
+                item(key = "card-$key") {
+                    GroupCard {
+                        group.forEachIndexed { i, r ->
+                            if (i > 0) RowDivider()
+                            worktree(r, group)
+                        }
                     }
                 }
+                if (key == "needs" && showReviews) reviewItems(reviews, uri::openUri)
             }
-            if (key == "needs" && showReviews) reviewItems(reviews, uri::openUri)
+            if (showReviews && groups.none { it.first == "needs" }) reviewItems(reviews, uri::openUri)
+            if (list.agents.isNotEmpty()) { item(key = "head-agents") { GroupHeader("Other agents") }; item(key = "card-agents") { PaneCard(list.agents, bid, onOpen = onOpenPane, onSheet = onAgentSheet) } }
+            if (list.terminals.isNotEmpty()) { item(key = "head-terms") { GroupHeader("Other terminals") }; item(key = "card-terms") { PaneCard(list.terminals, bid, onOpen = onOpenPane) } }
+            if (list.isEmpty && !showReviews && g != null) {
+                item { EmptyNote(if (query.isNotBlank() || !all) "Nothing matches." else "No worktrees open. Tap New to start work.") }
+            }
+            if (recent.isNotEmpty()) { item { GroupHeader("Just now") }; item { RecentNotices(recent) } }
+            item(key = "agent-messages") {
+                AgentMessagesCard(
+                    notify,
+                    conn is Conn.Online,
+                    panes,
+                    onOpenPane,
+                    uri::openUri,
+                    onOpenInbox = if (hasInbox) ({ file -> openInbox?.invoke(InboxFocus(listOf(client.bridge.id), file)) }) else null,
+                )
+            }
+            if (hasInbox && !Inbox.needsAttention(inbox)) {
+                item(key = "inbox-row") { InboxCard(inbox) { openInbox?.invoke(InboxFocus(listOf(client.bridge.id))) } }
+            }
+            item(key = "switches-row") { SwitchesRow(switchReads.values) { switching = true } }
+            item(key = "notifications-row") { NotificationsRow(notify, conn is Conn.Online, onNotifications) }
         }
-        if (showReviews && groups.none { it.first == "needs" }) reviewItems(reviews, uri::openUri)
-        if (list.agents.isNotEmpty()) { item(key = "head-agents") { GroupHeader("Other agents") }; item(key = "card-agents") { PaneCard(list.agents, bid, onOpen = onOpenPane, onSheet = onAgentSheet) } }
-        if (list.terminals.isNotEmpty()) { item(key = "head-terms") { GroupHeader("Other terminals") }; item(key = "card-terms") { PaneCard(list.terminals, bid, onOpen = onOpenPane) } }
-        if (list.isEmpty && !showReviews && g != null) {
-            item { EmptyNote(if (query.isNotBlank() || !all) "Nothing matches." else "No worktrees open. Tap New to start work.") }
-        }
-        if (recent.isNotEmpty()) { item { GroupHeader("Just now") }; item { RecentNotices(recent) } }
-        item(key = "agent-messages") {
-            AgentMessagesCard(
-                notify,
-                conn is Conn.Online,
-                panes,
-                onOpenPane,
-                uri::openUri,
-                onOpenInbox = if (hasInbox) ({ file -> openInbox?.invoke(InboxFocus(listOf(client.bridge.id), file)) }) else null,
-            )
-        }
-        if (hasInbox && !Inbox.needsAttention(inbox)) {
-            item(key = "inbox-row") { InboxCard(inbox) { openInbox?.invoke(InboxFocus(listOf(client.bridge.id))) } }
-        }
-        item(key = "switches-row") { SwitchesRow(switchReads.values) { switching = true } }
-        item(key = "notifications-row") { NotificationsRow(notify, conn is Conn.Online, onNotifications) }
     }
     if (switching) SwitchesSheet(listOf(switchesOn(client, "", g?.groves.orEmpty(), switchReads)), onClose = { switching = false })
     if (pruneNeeded.value) {
@@ -288,11 +294,13 @@ private fun MoreButton(what: String, onClick: () -> Unit) {
 @Composable
 internal fun WorktreeRow(r: Row, panes: List<Pane>, nested: Boolean, mark: MarkStyle?, markName: String?, epic: (() -> Unit)?, onOpenPane: (Pane) -> Unit, onSheet: (Row) -> Unit, bridgeId: String = "") {
     val mine = panesOf(r, panes)
-    val name = worktreeName(bridgeId, mine, LocalAgents.current.book)
+    val book = LocalAgents.current.book
+    val name = worktreeName(bridgeId, mine, book, r)
+    val target = openTarget(bridgeId, mine, book)
     val chip = prChip(r.pr)
     val square = if (nested) 30.dp else ROW_SQUARE
     BoardRow(
-        onClick = { urgentPane(mine)?.let(onOpenPane) ?: onSheet(r) }, onLong = { onSheet(r) }, nested = nested,
+        onClick = { target?.let(onOpenPane) ?: onSheet(r) }, onLong = { onSheet(r) }, nested = nested,
         // Where more than one machine (or grove) shares the page, the square says which; else the repo's letter.
         avatar = { if (mark != null) MachineSquare(mark, markName, square) else Avatar(r.repo.ifEmpty { "?" }, size = square) },
         end = {
@@ -302,7 +310,7 @@ internal fun WorktreeRow(r: Row, panes: List<Pane>, nested: Boolean, mark: MarkS
             MoreButton(r.folder) { onSheet(r) }
         },
     ) {
-        RowWords(r.folder, rowSubline(r, urgentPane(mine)?.agent.orEmpty(), name), tag = epic?.let { { SmallChip(r.epic, accent = true, onClick = it) } })
+        RowWords(r.folder, rowSubline(r, target?.agent.orEmpty(), name), tag = epic?.let { { SmallChip(r.epic, accent = true, onClick = it) } })
     }
 }
 

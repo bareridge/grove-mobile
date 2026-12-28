@@ -36,27 +36,28 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.unit.dp
 
-/** The agent names and pins the pages read, and how to change them (from [AppModel.agents]). */
-class AgentNaming(val book: AgentBook, val update: ((AgentBook) -> AgentBook) -> Unit)
+/** The agent names and pins the pages read, and how to change them ([ProvideAgents]). */
+val LocalAgents = compositionLocalOf { AgentNaming(AgentBook(), {}) }
 
-val LocalAgents = compositionLocalOf { AgentNaming(AgentBook()) {} }
-
-/** The name of an agent, asked from its sheet: blank goes back to the one it gets on its own. */
+/**
+ * The name of an agent [p], or of a worktree [row] with none open, asked from its sheet: blank goes back to the
+ * one it gets on its own. [row] is the sheet's worktree, where it has one.
+ */
 @Composable
-fun RenameDialog(bridgeId: String, p: Pane, onClose: () -> Unit) {
+fun RenameDialog(bridgeId: String, p: Pane?, onClose: () -> Unit, row: Row? = null) {
     val naming = LocalAgents.current
-    val own = agentLabel(p)
-    var name by remember { mutableStateOf(naming.book.label(bridgeId, p)) }
+    val own = p?.let(::agentLabel) ?: row?.folder.orEmpty()
+    var name by remember { mutableStateOf(p?.let { naming.book.label(bridgeId, it) } ?: row?.kept?.name?.ifEmpty { own } ?: own) }
     AlertDialog(
         onDismissRequest = onClose, containerColor = Panel, shape = RoundedCornerShape(22.dp),
-        title = { Text(own("Rename agent"), color = OnBg) },
+        title = { Text(if (p != null) own("Rename agent") else own("Rename worktree"), color = OnBg) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(name, { name = it }, label = { Text(own("Name")) }, singleLine = true, modifier = Modifier.semantics { contentDescription = own("Name") })
                 Text("Blank uses its own: $own", color = Quiet, style = MaterialTheme.typography.bodySmall)
             }
         },
-        confirmButton = { TextButton(onClick = { naming.update { it.withName(bridgeId, p, name) }; onClose() }) { Text(own("Save")) } },
+        confirmButton = { TextButton(onClick = { naming.rename(bridgeId, row, p, if (p == null && name.trim() == own) "" else name); onClose() }) { Text(own("Save")) } },
         dismissButton = { TextButton(onClick = onClose) { Text(own("Cancel")) } },
     )
 }

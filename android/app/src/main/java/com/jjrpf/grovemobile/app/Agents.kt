@@ -40,15 +40,25 @@ fun agentSubline(p: Pane, label: String): String {
  * two keys on its bridge: its session id (it survives a herdr restart that resumes the session) and
  * its pane (it survives a new session in the same pane). Either one finds it.
  */
-data class AgentBook(val names: Map<String, String> = emptyMap(), val pins: Set<String> = emptySet()) {
+data class AgentBook(val names: Map<String, String> = emptyMap(), val pins: Set<String> = emptySet(),
+    /** What grove keeps, by `<bridge>|<pane id>` ([sharedKept]): for those it is the only word. Never saved on the phone. */
+    val shared: Map<String, Kept> = emptyMap()) {
     fun keys(bridgeId: String, p: Pane): List<String> = listOfNotNull(p.sessionId.takeIf { it.isNotEmpty() }?.let { "$bridgeId|s:$it" }, "$bridgeId|p:${p.id}")
 
+    /** What grove keeps of this agent, or null when the phone keeps it. */
+    fun sharedOf(bridgeId: String, p: Pane): Kept? = shared["$bridgeId|${p.id}"]
+
+    fun isShared(bridgeId: String, p: Pane): Boolean = sharedOf(bridgeId, p) != null
+
     /** The given name, or null when it has none. */
-    fun nameOf(bridgeId: String, p: Pane): String? = keys(bridgeId, p).firstNotNullOfOrNull { names[it] }
+    fun nameOf(bridgeId: String, p: Pane): String? {
+        sharedOf(bridgeId, p)?.let { return it.name.ifEmpty { null } }
+        return keys(bridgeId, p).firstNotNullOfOrNull { names[it] }
+    }
 
     fun label(bridgeId: String, p: Pane): String = nameOf(bridgeId, p) ?: agentLabel(p)
 
-    fun pinned(bridgeId: String, p: Pane): Boolean = keys(bridgeId, p).any { it in pins }
+    fun pinned(bridgeId: String, p: Pane): Boolean = sharedOf(bridgeId, p)?.pinned ?: keys(bridgeId, p).any { it in pins }
 
     /** Gives the agent [name]; blank goes back to the name it gets on its own. */
     fun withName(bridgeId: String, p: Pane, name: String): AgentBook {

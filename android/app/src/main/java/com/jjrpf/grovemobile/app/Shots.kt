@@ -33,7 +33,7 @@ object Shots {
     private val reads = setOf(
         "grove.watch", "notices.watch", "notices.history", "secrets.watch", "inbox.watch", "inbox.unwatch", "share.watch", "share.unwatch",
         "watch", "unwatch", "chat", "unchat", "commands", "tickets.list", "repos.list", "usage.summary", "epic.get", "switch.get",
-        "preview.list", "preview.close", "notify.get", "vault.status", "secrets.passkeys", "share.list",
+        "preview.list", "preview.close", "notify.get", "vault.status", "secrets.passkeys", "share.list", "grove.refresh", "pins.get",
     )
 
     fun start() {

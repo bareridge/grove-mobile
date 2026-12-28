@@ -85,6 +85,10 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         BridgeClient(b, http, viewModelScope, chatCache, UploadHub.get(getApplication<Application>())).also {
             // What was shown while the app is open is not shown again when a push wakes it later.
             it.subscription = { pushStore.subId(b.id) }
+            // The names and pins the phone has go to a bridge that keeps them with grove, once.
+            it.pins.local = { agentsFlow.value }
+            it.pins.imported = { b.id in pinsImported() }
+            it.pins.onImported = { prefs.edit().putStringSet("pinsImported", pinsImported() + b.id).apply() }
             it.onNotices = { got ->
                 // An agent message shown only on a page the person may not be on would be lost: the push that follows finds it seen.
                 // So it is posted like the push would have, on its priority's channel.
@@ -177,7 +181,10 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         save(bridgesFlow.value.filterNot { it.id == id })
         saveGroups(LinkedGroups.withoutBridge(groupsFlow.value, id))
         updateAgents { it.withoutBridge(id) }
+        prefs.edit().putStringSet("pinsImported", pinsImported() - id).apply()
     }
+
+    private fun pinsImported(): Set<String> = prefs.getStringSet("pinsImported", null).orEmpty()
 
     fun updateAgents(change: (AgentBook) -> AgentBook) {
         if (Shots.refuse()) return

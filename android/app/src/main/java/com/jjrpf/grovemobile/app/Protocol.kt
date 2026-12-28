@@ -57,6 +57,8 @@ data class Row(
     val removing: Boolean = false,
     /** grove's per-agent permission modes for this worktree (`modes`); empty when this grove doesn't send them. */
     val modes: List<AgentMode> = emptyList(),
+    /** Its pin, name and use as grove keeps them (`grove pins`); null from a grove without it. */
+    val kept: Kept? = null,
 )
 
 /** One entry of a row's `modes`: [agent] kind, its [mode] now, and what [native] setting it maps to and [from] where it was read. */
@@ -67,7 +69,9 @@ data class Nudge(val number: Int, val reviewers: List<String>, val review: Strin
 
 data class Review(val grove: String, val repo: String, val number: Int, val title: String, val author: String, val url: String, val draft: Boolean = false)
 
-data class GroveState(val groves: List<GroveInfo>, val rows: List<Row>, val reviews: List<Review>, val notes: List<String>, val error: String)
+data class GroveState(val groves: List<GroveInfo>, val rows: List<Row>, val reviews: List<Review>, val notes: List<String>, val error: String,
+    /** The board has its network-sourced fields (PRs, tickets): what its rows say of their state is settled. */
+    val remote: Boolean = true)
 
 data class AppEvent(val kind: String, val grove: String, val pane: String, val repo: String, val number: Int, val title: String)
 
@@ -135,6 +139,7 @@ private fun row(o: JSONObject) = Row(
     branch = o.str("branch"), path = o.str("path"), agentTop = o.str("agentTop"), agentText = o.str("agent"), ticketStatus = o.str("ticketStatus"),
     ticketUrl = o.str("ticketUrl"), ahead = o.int("ahead"), behind = o.int("behind"), dirty = o.int("dirty"), base = o.str("base"), removing = o.bool("removing"),
     modes = o.optJSONArray("modes").mapObjects { AgentMode(it.str("agent"), it.str("mode"), it.str("native"), it.str("from")) }.filter { it.mode.isNotEmpty() },
+    kept = Pins.keptOf(o),
 )
 
 private fun callId(m: JSONObject): Int? = if (m.isNull("id")) null else m.optInt("id")
@@ -156,6 +161,7 @@ fun parseMessage(text: String): Msg? {
                     reviews = board?.optJSONArray("reviews").mapObjects { Review(it.str("grove"), it.str("repo"), it.int("number"), it.str("title"), it.str("author"), it.str("url"), it.bool("draft")) },
                     notes = (0 until (board?.optJSONArray("notes")?.length() ?: 0)).map { board!!.optJSONArray("notes")!!.optString(it) },
                     error = m.str("error"),
+                    remote = board?.optBoolean("remote", true) ?: true,
                 ),
             )
         }

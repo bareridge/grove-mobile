@@ -69,22 +69,27 @@ fun ConfirmDialog(title: String, body: String, yes: String, danger: Boolean = fa
 
 /** The sheet for one worktree (web's groveSheet): its facts, links, and the menu [rowActions] says. */
 @Composable
-fun RowSheet(client: BridgeClient, r: Row, panes: List<Pane>, groveName: String?, epicsOn: Boolean, onOpenPane: (Pane) -> Unit, onEpic: () -> Unit, onClose: () -> Unit,
-    handoffOn: Boolean = false, onContinue: () -> Unit = {}, secrets: SecretsController? = null) {
+fun RowSheet(client: BridgeClient, opened: Row, panes: List<Pane>, groveName: String?, epicsOn: Boolean, onOpenPane: (Pane) -> Unit, onEpic: () -> Unit, onClose: () -> Unit,
+    handoffOn: Boolean = false, onContinue: () -> Unit = {}, secrets: SecretsController? = null,
+    /** The agent whose own page the sheet was opened from: it, not the worktree's pinned or most urgent one, is acted on. */
+    focus: Pane? = null) {
+    // The row as it was opened, with its pin and name as grove has them now (a rename leaves the sheet open).
+    val board by client.grove.collectAsState()
+    val r = opened.copy(kept = board?.rows?.firstOrNull { it.id == opened.id }?.kept ?: opened.kept)
     var confirm by remember { mutableStateOf<RowAction?>(null) }
     var picking by remember { mutableStateOf<RowActionKind?>(null) }
     var sharing by remember { mutableStateOf(false) }
     var handing by remember { mutableStateOf(false) }
-    var renaming by remember { mutableStateOf<Pane?>(null) }
+    var renaming by remember { mutableStateOf(false) }
     val extensions by client.extensions.collectAsState()
     val switchRead = client.switches.collectAsState().value[r.grove]
     SwitchReads(client, listOf(r.grove), r.agentText)
     val uri = LocalUriHandler.current
     val mine = panesOf(r, panes)
-    val urgent = urgentPane(mine)
     val naming = LocalAgents.current
     val bid = client.bridge.id
-    val named = sheetAgent(bid, mine, naming.book)
+    val urgent = focus ?: openTarget(bid, mine, naming.book)
+    val named = focus ?: sheetAgent(bid, mine, naming.book)
     val openUsage = LocalOpenUsage.current
     val openPreview = LocalOpenPreview.current
 
@@ -121,7 +126,7 @@ fun RowSheet(client: BridgeClient, r: Row, panes: List<Pane>, groveName: String?
         if (!client.act(id, "switch", subject(r), GroveDo.switch(id, r.grove, r.repo, r.folder, to, account, model))) client.notOnline()
         handing = false; onClose()
     }
-    renaming?.let { RenameDialog(bid, it) { renaming = null } }
+    if (renaming) RenameDialog(bid, named, onClose = { renaming = false }, row = r)
     confirm?.let { a ->
         when (a.kind) {
             RowActionKind.Nudge -> TextPrompt("Nudge on #${r.nudge?.number}", r.nudge?.let(::nudgeDraft).orEmpty(), "Post comment", r.nudge?.let(::nudgeNotice).orEmpty(), onDone = { run(a, it) }, onClose = { confirm = null })
@@ -136,7 +141,7 @@ fun RowSheet(client: BridgeClient, r: Row, panes: List<Pane>, groveName: String?
     GroveSheet(onClose) {
         SheetTitle(r.folder, listOfNotNull(groveName?.let { "In $it" }, r.repo, r.branch.takeIf { it.isNotEmpty() && it != r.folder }).joinToString(" · "))
         if (r.summary.isNotEmpty()) Text(r.summary, color = OnBg, modifier = Modifier.padding(bottom = 6.dp))
-        worktreeName(bid, mine, naming.book)?.let { SheetKv("Name", it) }
+        (if (focus != null) naming.book.nameOf(bid, focus) else worktreeName(bid, mine, naming.book, r))?.let { SheetKv("Name", it) }
         sheetFacts(r, mine).forEach { (k, v) -> SheetKv(k, v) }
         // A secret this worktree's agent is waiting on can be answered from here too.
         secrets?.let { SecretCards(it, "${r.repo}/${r.folder}") }
@@ -160,7 +165,7 @@ fun RowSheet(client: BridgeClient, r: Row, panes: List<Pane>, groveName: String?
             // Only where the row's grove says it has handoff (#48); grove checks the rest after the tap.
             handoff = handoffOn,
         )
-        val items = sheetItems(bid, r, mine, naming.book, offers).map<SheetItem, Triple<CharSequence, Boolean, () -> Unit>> { item ->
+        val items = sheetItems(bid, r, mine, naming.book, offers, focus).map<SheetItem, Triple<CharSequence, Boolean, () -> Unit>> { item ->
             when (item.kind) {
                 SheetItemKind.Action -> {
                     val a = item.action!!
@@ -177,8 +182,8 @@ fun RowSheet(client: BridgeClient, r: Row, panes: List<Pane>, groveName: String?
                 // Its dev servers, and the page of one in the app: the bridge says which ports there are and whether it can show them.
                 SheetItemKind.Serve -> Triple(own("Serve\nPreview a dev server in the app"), false) { onClose(); openPreview?.invoke(PreviewFocus(client.bridge.id, r.grove, r.repo, r.folder)); Unit }
                 SheetItemKind.Continue -> Triple(own("Continue on another machine…"), false, onContinue)
-                SheetItemKind.Rename -> Triple(own("Rename…"), false) { renaming = named }
-                SheetItemKind.Pin, SheetItemKind.Unpin -> Triple(own(pinLabel(item.kind)), false) { naming.update { togglePin(bid, mine, it) }; onClose() }
+                SheetItemKind.Rename -> Triple(own("Rename…"), false) { renaming = true }
+                SheetItemKind.Pin, SheetItemKind.Unpin -> Triple(own(pinLabel(item.kind)), false) { naming.togglePin(bid, r, mine, focus); onClose() }
             }
         }
         SheetMenu(items + Triple<CharSequence, Boolean, () -> Unit>(own("Send feedback"), false) { onClose(); Shots.openReport() })
@@ -193,14 +198,14 @@ private fun pinLabel(kind: SheetItemKind) = if (kind == SheetItemKind.Unpin) "Un
 fun AgentSheet(bridgeId: String, p: Pane, machine: String?, onOpenPane: (Pane) -> Unit, onClose: () -> Unit) {
     var renaming by remember { mutableStateOf(false) }
     val naming = LocalAgents.current
-    if (renaming) RenameDialog(bridgeId, p) { renaming = false }
+    if (renaming) RenameDialog(bridgeId, p, onClose = { renaming = false })
     GroveSheet(onClose) {
         SheetTitle(naming.book.label(bridgeId, p), listOfNotNull(machine?.let { "On $it" }, "No worktree").joinToString(" · "))
         agentFacts(p, naming.book.nameOf(bridgeId, p)).forEach { (k, v) -> SheetKv(k, v) }
         PillButton(own("Open agent"), { onOpenPane(p) }, Modifier.fillMaxWidth().padding(top = 14.dp), primary = true)
         SheetMenu(sheetItems(bridgeId, null, listOf(p), naming.book).map { item ->
             if (item.kind == SheetItemKind.Rename) Triple(own("Rename…"), false) { renaming = true }
-            else Triple(own(pinLabel(item.kind)), false) { naming.update { togglePin(bridgeId, listOf(p), it) }; onClose() }
+            else Triple(own(pinLabel(item.kind)), false) { naming.togglePin(bridgeId, null, listOf(p), p); onClose() }
         } + Triple<CharSequence, Boolean, () -> Unit>(own("Send feedback"), false) { onClose(); Shots.openReport() })
         PillButton(own("Close"), onClose, Modifier.fillMaxWidth().padding(top = 12.dp))
     }

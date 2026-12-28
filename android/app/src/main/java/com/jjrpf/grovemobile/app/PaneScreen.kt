@@ -88,7 +88,7 @@ private val TermText = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 1
 fun PaneScreen(
     client: BridgeClient, pane: Pane, scope: kotlinx.coroutines.CoroutineScope,
     mode: InputMode, onMode: (InputMode) -> Unit, enterAfter: Boolean, onEnterAfter: (Boolean) -> Unit,
-    onChat: (() -> Unit)? = null, onMore: (() -> Unit)? = null, onBack: () -> Unit,
+    onChat: (() -> Unit)? = null, onMore: (() -> Unit)? = null, moreLabel: CharSequence = own("Worktree actions"), onBack: () -> Unit,
 ) {
     val link = remember(pane.id) { PaneLink(client, pane, scope) }
     DisposableEffect(link) { onDispose { link.close() } }
@@ -106,7 +106,7 @@ fun PaneScreen(
 
     Column(Modifier.fillMaxSize().background(Bg).imePadding()) {
         Column(Modifier.statusBarsPadding()) {
-            PaneHeader((if (pane.agent.isEmpty()) pane.name else LocalAgents.current.book.label(client.bridge.id, pane)).ifEmpty { "Terminal" }, paneSub(pane), pane.status, onBack, onMore)
+            PaneHeader((if (pane.agent.isEmpty()) pane.name else LocalAgents.current.book.label(client.bridge.id, pane)).ifEmpty { "Terminal" }, paneSub(pane), pane.status, onBack, onMore, moreLabel)
             if (onChat != null) PaneModes(terminal = true, onChat = onChat, onTerminal = {})
         }
         // A tap on the screen in direct mode brings the keyboard up, as on a desktop terminal.
