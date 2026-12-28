@@ -30,6 +30,11 @@ class ShotTest {
         assertEquals("demo", said("demo"))
     }
 
+    @Test fun `why something was refused can be read`() {
+        Shots.start()
+        assertEquals(Shots.WHY, said(Shots.WHY))
+    }
+
     @Test fun `what is only on the phone isn't removed either`() {
         var forgot = 0
         var cleared = 0

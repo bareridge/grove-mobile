@@ -75,6 +75,37 @@ private val NTFY = Distributor("io.heckel.ntfy", "ntfy")
 private val SUNUP = Distributor("org.example.sunup", "Sunup")
 
 class UnifiedPushTest {
+    @Test fun `in screenshot mode the distributor is left alone`() {
+        val (c, _, mem) = setup(installed = listOf(NTFY, SUNUP))
+        Shots.start()
+        try {
+            c.chooseDistributor(SUNUP.pkg)
+            assertEquals(null, mem.second.saved)
+        } finally {
+            Shots.end()
+        }
+        c.chooseDistributor(SUNUP.pkg)
+        assertEquals(SUNUP.pkg, mem.second.saved)
+    }
+
+    @Test fun `in screenshot mode the way notifications arrive is left alone`() = runBlocking {
+        val (c, bridge, _) = setup()
+        c.refresh()
+        c.turnOn()
+        val asked = bridge.sent.size
+        assertEquals(PushMethod.FCM, c.method())
+        Shots.start()
+        try {
+            c.chooseMethod(PushMethod.UNIFIED)
+            assertEquals(asked, bridge.sent.size)
+            assertEquals(PushMethod.FCM, c.method())
+        } finally {
+            Shots.end()
+        }
+        c.chooseMethod(PushMethod.UNIFIED)
+        assertEquals(PushMethod.UNIFIED, c.method())
+    }
+
     private fun setup(installed: List<Distributor> = listOf(NTFY), firebase: Boolean = true, bridge: UpBridge = UpBridge(), endpoint: String? = "https://push.example/up/abc"): Triple<NotifyController, UpBridge, Pair<Mem, FakeDistributors>> {
         val store = Mem()
         val hub = EndpointHub()

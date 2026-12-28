@@ -381,6 +381,79 @@ internal fun Modifier.belowTop(gap: androidx.compose.ui.unit.Density.() -> Int):
     layout(p.width, p.height) { p.place(0, 0) }
 }
 
+/**
+ * A full-screen dialog window that sits edge-to-edge under the system bars with real insets, instead of
+ * Compose's floating `Dialog` window whose `navigationBarsPadding()` reads zero while reaching under the bar.
+ */
+@Composable
+internal fun FullScreenDialog(onDismissRequest: () -> Unit, content: @Composable () -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val parent = androidx.compose.runtime.rememberCompositionContext()
+    val dark = Pal.dark
+    val currentOnDismiss by androidx.compose.runtime.rememberUpdatedState(onDismissRequest)
+    val currentContent by androidx.compose.runtime.rememberUpdatedState(content)
+    val host = remember(context) {
+        val dialog = androidx.activity.ComponentDialog(context, com.jjrpf.grovemobile.R.style.FullScreenDialog)
+        dialog.setCanceledOnTouchOutside(false)
+        dialog.onBackPressedDispatcher.addCallback(object : androidx.activity.OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() { currentOnDismiss() }
+        })
+        val composeView = androidx.compose.ui.platform.ComposeView(context).apply {
+            setParentCompositionContext(parent)
+            setContent {
+                CompositionLocalProvider(androidx.activity.compose.LocalOnBackPressedDispatcherOwner provides dialog) {
+                    currentContent()
+                }
+            }
+        }
+        val win = dialog.window
+        val root: android.view.View = if (win != null) {
+            object : android.widget.FrameLayout(context), androidx.compose.ui.window.DialogWindowProvider {
+                override val window: android.view.Window = win
+            }.apply {
+                addView(
+                    composeView,
+                    android.widget.FrameLayout.LayoutParams(
+                        android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                        android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                    ),
+                )
+            }
+        } else {
+            composeView
+        }
+        dialog.setContentView(root)
+        win?.let { w ->
+            androidx.core.view.WindowCompat.setDecorFitsSystemWindows(w, false)
+            w.setLayout(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT)
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+                w.attributes = w.attributes.apply {
+                    layoutInDisplayCutoutMode = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                        android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                    } else {
+                        android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                    }
+                }
+            }
+        }
+        dialog to composeView
+    }
+    androidx.compose.runtime.SideEffect {
+        host.first.window?.let { w ->
+            val ctrl = androidx.core.view.WindowCompat.getInsetsController(w, w.decorView)
+            ctrl.isAppearanceLightStatusBars = !dark
+            ctrl.isAppearanceLightNavigationBars = !dark
+        }
+    }
+    androidx.compose.runtime.DisposableEffect(host) {
+        host.first.show()
+        onDispose {
+            host.second.disposeComposition()
+            host.first.dismiss()
+        }
+    }
+}
+
 @Composable
 fun SheetTitle(title: CharSequence, hint: CharSequence = "") {
     Text(title, fontSize = 22.sp, fontWeight = FontWeight.Bold, color = OnBg)
@@ -540,10 +613,10 @@ fun PaneHeader(title: String, sub: String, status: String, onBack: () -> Unit, o
 fun PaneModes(terminal: Boolean, onChat: () -> Unit, onTerminal: () -> Unit) {
     val buzz = rememberBuzz()
     Row(Modifier.padding(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 6.dp).fillMaxWidth().background(Panel, RoundedCornerShape(16.dp)).padding(3.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        listOf("Chat" to !terminal, "Terminal" to terminal).forEach { (label, on) ->
+        listOf(own("Chat") to !terminal, own("Terminal") to terminal).forEach { (label, on) ->
             Box(
                 Modifier.weight(1f).clip(RoundedCornerShape(13.dp)).background(if (on) Panel2 else Color.Transparent)
-                    .clickable(role = Role.Tab) { if (!on) { buzz(); if (label == "Chat") onChat() else onTerminal() } }.semantics { selected = on }.padding(vertical = 7.dp),
+                    .clickable(role = Role.Tab) { if (!on) { buzz(); if (label.text == "Chat") onChat() else onTerminal() } }.semantics { selected = on }.padding(vertical = 7.dp),
                 contentAlignment = Alignment.Center,
             ) { Text(label, fontSize = 14.sp, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal, color = if (on) OnBg else Quiet) }
         }

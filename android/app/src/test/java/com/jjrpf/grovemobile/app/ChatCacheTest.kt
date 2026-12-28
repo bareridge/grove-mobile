@@ -108,6 +108,25 @@ class ChatCacheTest {
 
     private fun ok(key: String) = """{"t":"ok","id":"outbox-$key"}"""
 
+    @Test fun `a prompt waits out screenshot mode, and goes once after it`() {
+        val wire = Wire()
+        val box = outbox(MemoryChatStore(), wire)
+        Shots.start()
+        try {
+            box.add("w1:p1", "waits", false, "api")
+            box.session(listOf(pane("w1:p1")))
+            box.disconnected()
+            box.session(listOf(pane("w1:p1")))
+            assertEquals(0, wire.sent.size)
+            assertEquals("", box.entries.value.single().error)
+        } finally {
+            Shots.end()
+        }
+        box.resume()
+        box.resume()
+        assertEquals(listOf("waits"), wire.sent.map { it.getString("text") })
+    }
+
     @Test fun `prompts written offline wait, then go in order, one at a time, each once`() {
         val store = MemoryChatStore()
         val wire = Wire(up = false)

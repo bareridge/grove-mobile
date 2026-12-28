@@ -105,6 +105,22 @@ class FeedbackTest {
         assertNotNull(c.ui.value.filed)
     }
 
+    @Test fun `send waits until every picture is taken in`() {
+        var sends = 0
+        var waiting = true
+        val bridge = object : FeedbackBridge {
+            override suspend fun feedback(type: String, fields: JSONObject, timeoutMs: Long): JSONObject { sends++; return JSONObject(filed) }
+            override suspend fun uploadPicture(name: String, bytes: ByteArray): Pair<String?, String?> = "/up" to null
+        }
+        val c = FeedbackController(FeedbackDrafts(tmp.root), CoroutineScope(Dispatchers.Unconfined)) { waiting }
+        c.edit { it.copy(text = "Broken") }
+        c.send(bridge, facts)
+        assertEquals(0, sends)
+        waiting = false
+        c.send(bridge, facts)
+        assertEquals(1, sends)
+    }
+
     @Test fun `a report that may have been filed takes a new id to send again`() {
         val bridge = FakeBridge { _, _ -> """{"t":"feedback.sent","ok":false,"reason":"unknown","message":"gh stopped."}""" }
         val c = controller()

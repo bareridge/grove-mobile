@@ -87,9 +87,7 @@ fun AppUpdateBanner(updater: AppUpdateController, modifier: Modifier = Modifier)
                         if (!canInstall) Text(own("Allow installs from this app, then return to install."), color = Quiet, style = MaterialTheme.typography.bodySmall)
                     }
                     TextButton(onClick = {
-                        if (!AppInstaller.launchInstall(context, s.filePath)) {
-                            pendingInstallPath = s.filePath
-                        }
+                        pendingInstallPath = AppInstaller.installOrWait(s.filePath) { AppInstaller.launchInstall(context, it) }
                     }) { Text(if (canInstall) "Install" else "Allow & install") }
                 }
             }
@@ -169,9 +167,7 @@ fun AppUpdateSection(model: AppModel) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text("Downloaded ${s.release.version}.", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
                     TextButton(onClick = {
-                        if (!AppInstaller.launchInstall(context, s.filePath)) {
-                            pendingInstallPath = s.filePath
-                        }
+                        pendingInstallPath = AppInstaller.installOrWait(s.filePath) { AppInstaller.launchInstall(context, it) }
                     }) { Text(if (canInstall) "Install" else "Allow & install") }
                 }
             }

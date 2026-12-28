@@ -45,4 +45,13 @@ object AppInstaller {
         context.startActivity(intent)
         return true
     }
+
+    /**
+     * What a tap on Install does. Returns [filePath] when [launch] did not open the installer (such as
+     * when waiting for install permission); null when screenshot mode refused the tap or the installer opened.
+     */
+    fun installOrWait(filePath: String, launch: (String) -> Boolean): String? {
+        if (Shots.refuse()) return null
+        return if (launch(filePath)) null else filePath
+    }
 }

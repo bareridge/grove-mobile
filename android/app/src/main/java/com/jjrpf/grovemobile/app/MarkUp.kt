@@ -12,12 +12,13 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -67,12 +68,12 @@ internal fun flattened(picture: Bitmap, marks: List<PictureMark>): Bitmap {
 
 /** Draw on picture [number], or cover parts of it. [onDone] gets the flattened picture, or null when nothing changed. */
 @Composable
-internal fun MarkUp(number: Int, png: ByteArray?, onDone: (ByteArray?) -> Unit) {
+internal fun MarkUp(number: Int, png: ByteArray?, onDone: (ByteArray?) -> Unit, bars: WindowInsets = WindowInsets.systemBars) {
     val bitmap = remember(png) { png?.let { BitmapFactory.decodeByteArray(it, 0, it.size) } }
     var covering by remember { mutableStateOf(true) }
     var marks by remember { mutableStateOf(listOf<PictureMark>()) }
     BackHandler { onDone(null) }
-    Column(Modifier.fillMaxSize().background(Bg).statusBarsPadding().navigationBarsPadding()) {
+    Column(Modifier.fillMaxSize().background(Bg).windowInsetsPadding(bars)) {
         LargeHeader(own("Mark up")) { ToolButton(own("Cancel"), { onDone(null) }) { Icon(IconKind.Close, OnBg) } }
         Box(Modifier.weight(1f).fillMaxWidth().padding(12.dp), contentAlignment = Alignment.Center) {
             if (bitmap == null) Text("That picture can't be read.", color = Quiet)

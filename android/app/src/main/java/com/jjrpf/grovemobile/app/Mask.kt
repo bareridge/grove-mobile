@@ -84,7 +84,8 @@ fun masked(text: CharSequence): AnnotatedString {
 }
 
 /** [text] as the screen should show it now. */
-fun shown(text: CharSequence): CharSequence = if (Shots.on) masked(text) else text
+// Why something was refused is kept as a plain string on its way to the screen; it is a fixed sentence, so it stays readable.
+fun shown(text: CharSequence): CharSequence = if (Shots.on && text.toString() != Shots.WHY) masked(text) else text
 
 /** The same as a plain string, for semantics. */
 fun said(text: CharSequence): String = shown(text).toString()

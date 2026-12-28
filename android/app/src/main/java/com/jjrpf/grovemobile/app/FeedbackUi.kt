@@ -9,13 +9,15 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.LinearProgressIndicator
@@ -33,8 +35,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import java.io.ByteArrayOutputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -74,7 +74,7 @@ internal fun FeedbackScreen(model: AppModel) {
         extensions.any { it != null } -> Feedback.UPDATE
         else -> "Not connected to a bridge yet. Your report is kept on the phone."
     }
-    Dialog(onDismissRequest = { Shots.report = false }, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+    FullScreenDialog(onDismissRequest = { Shots.report = false }) {
         FeedbackContent(
             ui, facts, why, bridges = able.map { it.bridge.id to it.bridge.name }, bridge = client?.bridge?.id.orEmpty(), onBridge = { picked = it },
             picture = controller::picture, onEdit = controller::edit, onFlatten = controller::flatten, onRemove = controller::remove,
@@ -90,6 +90,7 @@ internal fun FeedbackContent(
     picture: (String) -> ByteArray?, onEdit: ((FeedbackDraft) -> FeedbackDraft) -> Unit, onFlatten: (String, ByteArray) -> Unit, onRemove: (String) -> Unit,
     onTake: () -> Unit, onSend: (Boolean) -> Unit, onDiscard: () -> Unit, onOpen: (String) -> Unit, onClose: () -> Unit,
     startInPreview: Boolean = false,
+    bars: WindowInsets = WindowInsets.systemBars,
 ) {
     val d = ui.draft
     var preview by rememberSaveable { mutableStateOf(startInPreview) }
@@ -98,12 +99,12 @@ internal fun FeedbackContent(
     val name = marking
     if (name != null && name in d.pictures) {
         val png = remember(name) { picture(name) }
-        MarkUp(d.pictures.indexOf(name) + 1, png, onDone = { flat -> if (flat != null) onFlatten(name, flat); marking = null })
+        MarkUp(d.pictures.indexOf(name) + 1, png, onDone = { flat -> if (flat != null) onFlatten(name, flat); marking = null }, bars = bars)
         return
     }
     BackHandler(enabled = preview) { preview = false }
     val status = ui.status
-    Column(Modifier.fillMaxSize().background(Bg).statusBarsPadding().navigationBarsPadding().imePadding()) {
+    Column(Modifier.fillMaxSize().background(Bg).windowInsetsPadding(bars.union(WindowInsets.ime))) {
         LargeHeader(own("Send feedback")) { ToolButton(own("Close"), onClose) { Icon(IconKind.Close, OnBg) } }
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             val filed = ui.filed
@@ -129,8 +130,9 @@ internal fun FeedbackContent(
                 if (problem.isNotEmpty()) Note(problem, bad = true)
                 if (ui.problem.isNotEmpty()) Note(ui.problem, bad = true)
                 if (ui.sending) LinearProgressIndicator(Modifier.fillMaxWidth().semantics { contentDescription = "Sending"; stateDescription = "In progress" })
-                if (ui.offerTextOnly) PillButton("Send only the text", { onSend(true) }, Modifier.fillMaxWidth(), enabled = !ui.sending)
-                PillButton(if (d.maybeFiled) "Send again as a new report" else "Send", { onSend(false) }, Modifier.fillMaxWidth(), primary = true, enabled = !ui.sending && status?.ready == true && why.isEmpty())
+                val takingIn = Shots.pictures.isNotEmpty()
+                if (ui.offerTextOnly) PillButton("Send only the text", { onSend(true) }, Modifier.fillMaxWidth(), enabled = !ui.sending && !takingIn)
+                PillButton(if (d.maybeFiled) "Send again as a new report" else "Send", { onSend(false) }, Modifier.fillMaxWidth(), primary = true, enabled = !ui.sending && !takingIn && status?.ready == true && why.isEmpty())
                 PillButton("Edit", { preview = false }, Modifier.fillMaxWidth(), enabled = !ui.sending)
                 return@Column
             }
@@ -139,7 +141,8 @@ internal fun FeedbackContent(
             val max = (status?.maxText ?: 16_000) - 300
             OutlinedTextField(d.text, { v -> onEdit { it.copy(text = v.take(max)) } }, modifier = Modifier.fillMaxWidth().semantics { contentDescription = "What happened, or your idea" }, label = { Text("What happened, or your idea") }, minLines = 5)
             if (d.pictures.isNotEmpty()) Pictures(d.pictures, picture) { i, name ->
-                Row {
+                // One under the other: side by side they don't fit under a picture.
+                Column {
                     LinkButton("Mark up") { marking = name }
                     LinkButton("Remove") { onRemove(name) }
                 }
