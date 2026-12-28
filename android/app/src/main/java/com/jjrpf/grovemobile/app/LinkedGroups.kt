@@ -87,7 +87,7 @@ object GroupBoard {
      */
     fun list(members: List<Member>, book: AgentBook, filter: String, query: String, sorting: Sorting? = null): BoardList<OnBridge<Row>, OnBridge<Pane>> {
         val per = members.map { m ->
-            val s = sorting?.let { Sorting(it.order, it.merged, it.moved, m.grove?.remote ?: true) }
+            val s = sorting?.let { Sorting(it.order, it.merged, it.moved, it.settled && (m.grove?.remote ?: true)) }
             m.bridge to boardList(m.bridge.id, m.grove?.rows.orEmpty(), m.panes, book, filter, query, s)
         }
         fun <T> all(of: (BoardList<Row, Pane>) -> List<T>) = per.flatMap { (b, l) -> of(l).map { OnBridge(b, it) } }

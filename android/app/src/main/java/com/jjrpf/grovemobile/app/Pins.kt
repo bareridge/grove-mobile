@@ -2,6 +2,8 @@ package com.jjrpf.grovemobile.app
 
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -330,6 +332,17 @@ class AgentNaming(val book: AgentBook, val update: ((AgentBook) -> AgentBook) ->
 /** Whether a sheet says Unpin: the agent it was opened for is pinned, or anything of its worktree is. */
 fun isPinned(bridgeId: String, row: Row?, panes: List<Pane>, book: AgentBook, focus: Pane? = null): Boolean =
     if (focus != null) book.pinned(bridgeId, focus) else row?.kept?.pinned == true || pinnedAgents(bridgeId, panes, book).isNotEmpty()
+
+/** A count of the answers of one kind, and what it was as one more was asked for. Make it before asking. */
+class Awaited(private val count: StateFlow<Int>) {
+    private val before = count.value
+    suspend fun arrived() { count.first { it > before } }
+}
+
+/** Waits until every one of [awaited] has its answer, at most [limitMs] for all of them together. */
+suspend fun awaitAll(awaited: List<Awaited>, limitMs: Long) {
+    withTimeoutOrNull(limitMs) { awaited.forEach { it.arrived() } }
+}
 
 /** Where a row or a pane was put on a page: its section, its use then, and its place in the order of that day. */
 data class Place(val section: String, val use: Double, val seq: Long, val move: Int)

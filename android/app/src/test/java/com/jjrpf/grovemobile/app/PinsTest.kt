@@ -1,5 +1,9 @@
 package com.jjrpf.grovemobile.app
 
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -112,6 +116,49 @@ class PinsTest {
         val l = GroupBoard.list(members, AgentBook(), "all", "", Sorting(PageOrder(), true))
         assertEquals(listOf("active"), l.groups.map { it.first })
         assertEquals(listOf("b", "e", "s", "a"), l.groups.single().second.map { it.item.id })
+    }
+
+    @Test fun `a pin counted on one machine leaves the other's row of the same key in place`() {
+        val desk = Bridge("b1", "Desk", "https://desk.example.ts.net")
+        val box = Bridge("b2", "Box", "https://box.example.ts.net")
+        fun members(pinned: Boolean): List<Member> {
+            val board = GroveState(emptyList(), listOf(row("a", kept = used(5.0)), row("b", kept = used(1.0, pinned = pinned))), emptyList(), emptyList(), "")
+            return listOf(Member(desk, Conn.Online, board, emptyList()), Member(box, Conn.Online, board, emptyList()))
+        }
+        val order = PageOrder()
+        GroupBoard.list(members(false), AgentBook(), "all", "", Sorting(order, true))
+        val moved = mapOf(movedKey("b1", "w:g/demo/quick-b") to 1)
+        val l = GroupBoard.list(members(true), AgentBook(), "all", "", Sorting(order, true, moved))
+        assertEquals(listOf("b1" to "b"), l.pinned.map { it.bridge.id to it.item.id })
+        assertEquals(listOf("b1" to "a", "b2" to "a", "b2" to "b"), l.groups.single().second.map { it.bridge.id to it.item.id })
+    }
+
+    @Test fun `a linked group holds nothing while its page waits for grove`() {
+        val desk = Bridge("b1", "Desk", "https://desk.example.ts.net")
+        fun members(a: Double) = listOf(Member(desk, Conn.Online, GroveState(emptyList(), listOf(row("a", kept = used(a)), row("b", kept = used(2.0))), emptyList(), emptyList(), ""), emptyList()))
+        val order = PageOrder()
+        GroupBoard.list(members(1.0), AgentBook(), "all", "", Sorting(order, true, settled = false))
+        val l = GroupBoard.list(members(3.0), AgentBook(), "all", "", Sorting(order, true))
+        assertEquals(listOf("a", "b"), l.groups.single().second.map { it.item.id })
+    }
+
+    @Test fun `a wait ends once every answer asked for has come`() = runBlocking {
+        val pins = MutableStateFlow(3)
+        val boards = MutableStateFlow(7)
+        val asked = listOf(Awaited(pins), Awaited(boards))
+        var done = false
+        val wait = launch { awaitAll(asked, 60_000); done = true }
+        yield()
+        pins.value++
+        yield()
+        assertFalse(done)
+        boards.value++
+        wait.join()
+        assertTrue(done)
+    }
+
+    @Test fun `a wait ends at its limit when an answer never comes`() = runBlocking {
+        awaitAll(listOf(Awaited(MutableStateFlow(0))), 10)
     }
 
     // ---- The bridge ----

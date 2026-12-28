@@ -18,8 +18,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.withTimeoutOrNull
 
 // grove's shared pins and order on the screen (#107); what they are and how they are drawn is Pins.kt and Listing.kt.
 
@@ -42,10 +40,18 @@ fun ProvideAgents(model: AppModel, bridges: List<Bridge>, content: @Composable (
     CompositionLocalProvider(LocalAgents provides naming, content = content)
 }
 
-/** A page's order by use: the one taken as it opened or was last pulled, and how to take it again. */
-class PageSorting(val order: PageOrder, val moved: Map<String, Int>, val refreshing: Boolean, val pull: () -> Unit) {
+/** The most a page being opened is held back for grove's answer. */
+private const val OPEN_WAIT_MS = 1_000L
+/** The most a pull waits. The bridge sends a board only when it changed, so an unchanged one takes all of it. */
+private const val PULL_WAIT_MS = 5_000L
+
+/**
+ * A page's order by use: the one taken as it opened or was last pulled, and how to take it again. While
+ * [waiting], the page was just opened and grove hasn't answered: nothing is drawn or remembered yet.
+ */
+class PageSorting(val order: PageOrder, val moved: Map<String, Int>, val waiting: Boolean, val refreshing: Boolean, val pull: () -> Unit) {
     /** [boardList]'s way of ordering a page that has grove's order ([shared]); null leaves it as it was. */
-    fun of(shared: Boolean, settled: Boolean = true): Sorting? = if (shared) Sorting(order, true, moved, settled) else null
+    fun of(shared: Boolean, settled: Boolean = true): Sorting? = if (shared) Sorting(order, true, moved, settled && !waiting) else null
 }
 
 @Composable
@@ -60,16 +66,29 @@ fun rememberPageSorting(clients: List<BridgeClient>): PageSorting {
             mine.forEach { (k, n) -> moved[movedKey(c.bridge.id, k)] = n }
         }
     }
-    LaunchedEffect(Unit) { clients.forEach { it.pins.refresh() } }
+    // Said from the first frame on, so the old order is never drawn and then changed.
+    var waiting by remember { mutableStateOf(clients.any { it.pins.offered.value && it.conn.value == Conn.Online }) }
+    LaunchedEffect(Unit) {
+        val asked = clients.mapNotNull { c ->
+            val answer = Awaited(c.pins.answers)
+            if (c.pins.refresh() && c.conn.value == Conn.Online) answer else null
+        }
+        awaitAll(asked, OPEN_WAIT_MS)
+        waiting = false
+    }
     LaunchedEffect(refreshing) {
         if (!refreshing) return@LaunchedEffect
-        val asked = clients.filter { it.pins.offered.value && it.conn.value == Conn.Online }.map { it to it.pins.answers.value }
-        asked.forEach { (c, _) -> c.send("""{"t":"grove.refresh"}"""); c.pins.refresh() }
-        withTimeoutOrNull(5_000) { asked.forEach { (c, before) -> c.pins.answers.first { it > before } } }
+        val asked = clients.filter { it.pins.offered.value && it.conn.value == Conn.Online }.flatMap { c ->
+            val answers = listOf(Awaited(c.pins.answers), Awaited(c.boards))
+            c.send("""{"t":"grove.refresh"}""")
+            c.pins.refresh()
+            answers
+        }
+        awaitAll(asked, PULL_WAIT_MS)
         taken++
         refreshing = false
     }
-    return PageSorting(order, moved, refreshing) { refreshing = true }
+    return PageSorting(order, moved, waiting, refreshing) { refreshing = true }
 }
 
 /** The page's list, which can be pulled down to take its order again, where it has one to take ([on]). */
@@ -78,7 +97,8 @@ fun rememberPageSorting(clients: List<BridgeClient>): PageSorting {
 fun PullToReorder(on: Boolean, sorting: PageSorting, content: @Composable BoxScope.() -> Unit) {
     val state = rememberPullToRefreshState()
     Box(Modifier.fillMaxSize().pullToRefresh(isRefreshing = sorting.refreshing, state = state, enabled = on, onRefresh = sorting.pull)) {
-        content()
+        // Held back, not reordered in sight: the page's header stays, its rows come once, in their order.
+        if (!(on && sorting.waiting)) content()
         if (on) PullToRefreshDefaults.Indicator(state = state, isRefreshing = sorting.refreshing, modifier = Modifier.align(Alignment.TopCenter))
     }
 }
