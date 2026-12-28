@@ -162,7 +162,8 @@ internal class ShotCamera(private val activity: Activity, private val taken: () 
         }
     }
 
-    private suspend fun picture(): Bitmap? {
+    /** This app's windows as one picture, or null when one couldn't be copied. */
+    suspend fun picture(): Bitmap? {
         val page = activity.window.decorView
         val out = Bitmap.createBitmap(page.width, page.height, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(out)

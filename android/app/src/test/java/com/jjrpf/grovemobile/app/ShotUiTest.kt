@@ -2,7 +2,7 @@ package com.jjrpf.grovemobile.app
 
 import android.app.Application
 import android.graphics.Bitmap
-import android.graphics.Color
+import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.Composable
@@ -11,13 +11,12 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
-import androidx.compose.ui.graphics.asAndroidBitmap
-import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.core.app.ApplicationProvider
@@ -25,6 +24,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import org.json.JSONObject
 import org.junit.After
@@ -34,6 +34,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.GraphicsMode
 
 /**
@@ -198,17 +199,22 @@ class ShotUiTest {
         return out.toString()
     }
 
-    /** Every window's pixels, drawn as the phone draws them (a software canvas can't do the app's layers). */
-    private fun pictures(): List<Bitmap> {
-        val roots = compose.onAllNodes(isRoot())
-        return roots.fetchSemanticsNodes().indices.map { roots[it].captureToImage().asAndroidBitmap() }
+    /** The picture the app's own camera takes. */
+    private fun picture(): Bitmap {
+        var out: Bitmap? = null
+        var done = false
+        compose.runOnUiThread { scope.launch { out = ShotCamera(compose.activity, { 0 }, {}).picture(); done = true } }
+        var turns = 0
+        while (!done && turns++ < 100) {
+            shadowOf(Looper.getMainLooper()).idle()
+            compose.mainClock.advanceTimeByFrame()
+        }
+        return checkNotNull(out) { "no picture was taken" }
     }
 
-    private fun same(a: List<Bitmap>, b: List<Bitmap>) = a.size == b.size && a.indices.all { a[it].sameAs(b[it]) }
-
-    private fun drawn(all: List<Bitmap>) = all.any { b ->
+    private fun drawn(b: Bitmap): Boolean {
         val first = b.getPixel(0, 0)
-        (0 until b.width step 3).any { x -> (0 until b.height step 3).any { y -> b.getPixel(x, y) != first && b.getPixel(x, y) != Color.TRANSPARENT } }
+        return (0 until b.width step 3).any { x -> (0 until b.height step 3).any { y -> b.getPixel(x, y) != first } }
     }
 
     @Test fun nothingPrivateIsDrawnOrSaidInScreenshotMode() {
@@ -220,10 +226,10 @@ class ShotUiTest {
             show(name, a)
             val said = heard()
             for (word in a.words) assertFalse("$name says '$word':\n$said", said.contains(word, ignoreCase = true))
-            val first = pictures()
+            val first = picture()
             assertTrue("$name: nothing was drawn, so nothing was checked", drawn(first))
             show(name, b)
-            assertTrue("$name: the picture changes with the private text, so some of it is drawn", same(first, pictures()))
+            assertTrue("$name: the picture changes with the private text, so some of it is drawn", first.sameAs(picture()))
         }
     }
 
@@ -233,9 +239,9 @@ class ShotUiTest {
         val a = Private(0)
         show("Text", a)
         assertTrue(heard().contains(a.repo))
-        val first = pictures()
+        val first = picture()
         show("Text", Private(3))
-        assertFalse(same(first, pictures()))
+        assertFalse(first.sameAs(picture()))
     }
 
     /** A screen already open changes when the mode starts, names for a screen reader too. */
@@ -243,7 +249,10 @@ class ShotUiTest {
         start()
         val a = Private(0)
         show("Text", a)
-        Shots.start()
+        compose.runOnUiThread { Shots.start() }
+        // With the test's clock held, the change is only heard once the main looper has passed it on.
+        Snapshot.sendApplyNotifications()
+        shadowOf(Looper.getMainLooper()).idle()
         repeat(10) { compose.mainClock.advanceTimeBy(50) }
         val said = heard()
         for (word in a.words) assertFalse("still says '$word':\n$said", said.contains(word, ignoreCase = true))
