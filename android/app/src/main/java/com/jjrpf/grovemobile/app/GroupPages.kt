@@ -136,7 +136,7 @@ private fun GroupHome(group: LinkedGroup, clients: List<BridgeClient>, members: 
     val health = GroupBoard.health(members)
     // The bar has the pages and New; the header keeps only the cog for Settings.
     val tools: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {
-        ToolButton("Settings", { page = Nav.SETTINGS }) { Icon(IconKind.Gear, OnBg) }
+        ToolButton(own("Settings"), { page = Nav.SETTINGS }) { Icon(IconKind.Gear, OnBg) }
     }
     val needs = members.sumOf { m -> m.grove?.let { needsYouCount(it.rows, m.panes) } ?: 0 }
     val tabs = Nav.groupBar.mapNotNull { PAGE_TABS[it] }.map { if (it.key == Nav.GROVE) it.copy(badge = needs) else it }
@@ -172,7 +172,7 @@ private fun GroupHome(group: LinkedGroup, clients: List<BridgeClient>, members: 
                     g?.groves?.filter { it.error.isNotEmpty() }?.forEach { x -> item { Note("${GroupBoard.badge(x.id, listOf(x), m.bridge)} is unavailable: ${x.error}", bad = true) } }
                     g?.notes?.forEach { n -> item { Note("${m.bridge.name}: $n") } }
                 }
-                val pruneLink: @Composable () -> Unit = { LinkButton("Prune") { pruning = true } }
+                val pruneLink: @Composable () -> Unit = { LinkButton(own("Prune")) { pruning = true } }
                 val agentRow = { p: OnBridge<Pane> -> agentSheet = OnBridge(p.bridge, p.item.id) }
                 // One worktree's row, the same in Pinned as in its group.
                 val worktree: @Composable (OnBridge<Row>, List<OnBridge<Row>>) -> Unit = { x, among ->

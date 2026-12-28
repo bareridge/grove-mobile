@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -37,13 +36,13 @@ fun PromptLinkSheet(model: AppModel, opened: OpenedPrompt) {
     val bridge = opened.bridge
     if (bridge == null) {
         GroveSheet(onClose) {
-            SheetTitle("Prompt link", opened.ref.bridge?.let { "It is from $it, a bridge this phone doesn't have." } ?: "It doesn't say which bridge made it.")
+            SheetTitle(own("Prompt link"), opened.ref.bridge?.let { "It is from $it, a bridge this phone doesn't have." } ?: "It doesn't say which bridge made it.")
             Text(
                 if (opened.ref.bridge != null) "Add that bridge to this app, then open the link again."
                 else "This phone has more than one bridge. Open the link's https form, which names its bridge.",
                 color = Quiet, modifier = Modifier.padding(vertical = 8.dp),
             )
-            PillButton("Close", onClose, Modifier.fillMaxWidth().padding(top = 12.dp))
+            PillButton(own("Close"), onClose, Modifier.fillMaxWidth().padding(top = 12.dp))
         }
         return
     }
@@ -56,7 +55,7 @@ fun PromptLinkSheet(model: AppModel, opened: OpenedPrompt) {
     GroveSheet(onClose) {
         when (val r = reply) {
             null -> {
-                SheetTitle("Prompt link", "Asking ${bridge.name} to read it…")
+                SheetTitle(own("Prompt link"), "Asking ${bridge.name} to read it…")
             }
             is ShareReply.Draft -> {
                 val d = r.draft
@@ -66,19 +65,19 @@ fun PromptLinkSheet(model: AppModel, opened: OpenedPrompt) {
                 val state = grove
                 val target = if (state == null) null else Share.target(state, session?.panes.orEmpty(), d)
                 when (target) {
-                    null -> Text("Reading the board…", color = Quiet, modifier = Modifier.padding(top = 10.dp))
+                    null -> Text(own("Reading the board…"), color = Quiet, modifier = Modifier.padding(top = 10.dp))
                     is DraftTarget.Nowhere -> Text(target.why, color = Quiet, modifier = Modifier.padding(top = 10.dp))
-                    is DraftTarget.Chat -> PillButton("Open its chat with this draft", { model.openWithDraft(bridge.id, target.pane.id, d.text) }, Modifier.fillMaxWidth().padding(top = 14.dp), primary = true)
+                    is DraftTarget.Chat -> PillButton(own("Open its chat with this draft"), { model.openWithDraft(bridge.id, target.pane.id, d.text) }, Modifier.fillMaxWidth().padding(top = 14.dp), primary = true)
                 }
-                PillButton("Copy", { clipboard.setText(AnnotatedString(d.text)) }, Modifier.fillMaxWidth().padding(top = 10.dp))
+                PillButton(own("Copy"), { clipboard.setText(AnnotatedString(d.text)) }, Modifier.fillMaxWidth().padding(top = 10.dp))
             }
             is ShareReply.Failed -> {
-                SheetTitle("Prompt link", "")
+                SheetTitle(own("Prompt link"), "")
                 Text(r.message, color = Bad, modifier = Modifier.padding(vertical = 8.dp))
             }
-            else -> SheetTitle("Prompt link", "The bridge answered something unexpected.")
+            else -> SheetTitle(own("Prompt link"), "The bridge answered something unexpected.")
         }
-        PillButton("Close", onClose, Modifier.fillMaxWidth().padding(top = 10.dp))
+        PillButton(own("Close"), onClose, Modifier.fillMaxWidth().padding(top = 10.dp))
     }
 }
 
@@ -116,10 +115,10 @@ fun ShareSheet(client: BridgeClient, r: Row, onClose: () -> Unit) {
     GroveSheet(onClose) {
         SheetTitle("Share ${r.folder}", "Let someone on your tailnet watch this agent's chat, read-only, for a while. What they write waits for you.")
         when {
-            mine == null -> Text("Asking the bridge…", color = Quiet, modifier = Modifier.padding(vertical = 8.dp))
-            !mine.watch -> Text("Watch links are off on this bridge. Its owner turns them on with GM_SHARE_WATCH=on.", color = Quiet, modifier = Modifier.padding(vertical = 8.dp))
+            mine == null -> Text(own("Asking the bridge…"), color = Quiet, modifier = Modifier.padding(vertical = 8.dp))
+            !mine.watch -> Text(own("Watch links are off on this bridge. Its owner turns them on with GM_SHARE_WATCH=on."), color = Quiet, modifier = Modifier.padding(vertical = 8.dp))
             else -> {
-                Text("Lasts", color = Quiet, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
+                Text(own("Lasts"), color = Quiet, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
                 FilterRow(Share.DURATIONS.map { it.first.toString() to it.second }, minutes.toString(), start = 0.dp) { minutes = it.toInt() }
                 SheetField("Only this Tailscale login (optional)", viewer, { viewer = it }, "anyone with the link")
                 PillButton(if (busy) "Working…" else "Make a watch link", {
@@ -130,44 +129,44 @@ fun ShareSheet(client: BridgeClient, r: Row, onClose: () -> Unit) {
         said?.let { Text(it, color = Bad, modifier = Modifier.padding(top = 8.dp)) }
         fresh?.let { l ->
             Column(Modifier.fillMaxWidth().padding(top = 14.dp).background(Panel2, RoundedCornerShape(16.dp)).padding(14.dp)) {
-                Text("New link", fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, color = OnBg)
+                Text(own("New link"), fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, color = OnBg)
                 Text(l.url, color = OnBg, fontSize = 13.sp, modifier = Modifier.padding(vertical = 6.dp))
-                Text("This is the only time it is shown: the bridge keeps no copy of it.", color = Quiet, fontSize = 13.sp)
+                Text(own("This is the only time it is shown: the bridge keeps no copy of it."), color = Quiet, fontSize = 13.sp)
                 Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    PillButton("Copy", { clipboard.setText(AnnotatedString(l.url)) }, Modifier.weight(1f))
-                    PillButton("Send…", {
+                    PillButton(own("Copy"), { clipboard.setText(AnnotatedString(l.url)) }, Modifier.weight(1f))
+                    PillButton(own("Send…"), {
                         val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, l.url)
-                        context.startActivity(Intent.createChooser(send, "Send the link"))
+                        if (!Shots.refuse()) context.startActivity(Intent.createChooser(send, "Send the link"))
                     }, Modifier.weight(1f))
                 }
             }
         }
         if (mine != null && mine.messages.isNotEmpty()) {
-            Text("Waiting for you", fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, color = OnBg, modifier = Modifier.padding(top = 18.dp))
+            Text(own("Waiting for you"), fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, color = OnBg, modifier = Modifier.padding(top = 18.dp))
             mine.messages.forEach { m ->
                 Column(Modifier.fillMaxWidth().padding(top = 8.dp).background(Panel2, RoundedCornerShape(16.dp)).padding(14.dp)) {
                     Text("From ${m.from.ifEmpty { "a viewer" }}", color = Quiet, fontSize = 13.sp)
                     Text(m.text, color = OnBg, modifier = Modifier.padding(vertical = 6.dp))
-                    Text("Approving types it into the agent and presses Enter.", color = Quiet, fontSize = 13.sp)
+                    Text(own("Approving types it into the agent and presses Enter."), color = Quiet, fontSize = 13.sp)
                     Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        PillButton("Approve", { ask("share.decide", Share.decide(m.id, true)) }, Modifier.weight(1f), primary = true, enabled = !busy)
-                        PillButton("Deny", { ask("share.decide", Share.decide(m.id, false)) }, Modifier.weight(1f), danger = true, enabled = !busy)
+                        PillButton(own("Approve"), { ask("share.decide", Share.decide(m.id, true)) }, Modifier.weight(1f), primary = true, enabled = !busy)
+                        PillButton(own("Deny"), { ask("share.decide", Share.decide(m.id, false)) }, Modifier.weight(1f), danger = true, enabled = !busy)
                     }
                 }
             }
         }
         if (mine != null && mine.links.isNotEmpty()) {
-            Text("Links", fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, color = OnBg, modifier = Modifier.padding(top = 18.dp))
+            Text(own("Links"), fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, color = OnBg, modifier = Modifier.padding(top = 18.dp))
             mine.links.forEach { l ->
                 Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(Share.left(l.expires, now), color = OnBg)
                         Text(listOfNotNull("${l.watching} watching", l.viewer.takeIf { it.isNotEmpty() }?.let { "only $it" }).joinToString(" · "), color = Quiet, fontSize = 13.sp)
                     }
-                    LinkButton("Revoke") { revoking = l }
+                    LinkButton(own("Revoke")) { revoking = l }
                 }
             }
         }
-        PillButton("Close", onClose, Modifier.fillMaxWidth().padding(top = 16.dp))
+        PillButton(own("Close"), onClose, Modifier.fillMaxWidth().padding(top = 16.dp))
     }
 }

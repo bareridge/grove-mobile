@@ -3,6 +3,8 @@ package com.jjrpf.grovemobile.app
 import android.graphics.Color
 import android.content.Intent
 import android.os.Bundle
+import android.view.HapticFeedbackConstants
+import android.widget.Toast
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -16,9 +18,19 @@ import androidx.fragment.app.FragmentActivity
 /** The native app: a list of bridges, and each one's Grove page. */
 class AppActivity : FragmentActivity() {
     private val model: AppModel by viewModels()
+    private var camera: ShotCamera? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Screenshot mode ends when the app is closed: a fresh start never has it on.
+        // Also the first use of Shots, before anything is composed (see its comment).
+        if (savedInstanceState == null) { Shots.end(); Shots.report = false; Shots.pictures.clear() }
+        val toast = Toast.makeText(applicationContext, "", Toast.LENGTH_SHORT)
+        Shots.say = { words -> runOnUiThread { toast.setText(words); toast.show() } }
+        val camera = ShotCamera(this, taken = { model.feedback.ui.value.draft.pictures.size + Shots.pictures.size }) {
+            window.decorView.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+        }
+        this.camera = camera
         setContent {
             val settings by model.settings.collectAsState()
             val dark = settings.theme.isDark(isSystemInDarkTheme())
@@ -28,11 +40,21 @@ class AppActivity : FragmentActivity() {
                 enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
                 onDispose {}
             }
+            DisposableEffect(Shots.on) {
+                if (Shots.on) camera.show() else model.resumeOutboxes()
+                onDispose { camera.hide() }
+            }
             GroveTheme(dark) { AppRoot(model) }
         }
         openFrom(intent)
         // A prompt link opens once: not again when the screen turns and this is made anew.
         if (savedInstanceState == null) openLink(intent)
+    }
+
+    override fun onDestroy() {
+        camera?.hide()
+        if (isFinishing) Shots.end()
+        super.onDestroy()
     }
 
     // A tap on a notification opens that bridge's page, and the agent's pane when it names one.

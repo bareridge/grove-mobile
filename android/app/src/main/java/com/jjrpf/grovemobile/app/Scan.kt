@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -29,7 +28,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import java.util.concurrent.Executors
@@ -53,13 +51,13 @@ fun ScanScreen(onText: (String) -> Unit, onClose: () -> Unit) {
         if (granted) {
             CameraPreview(onText)
             Column(Modifier.align(Alignment.BottomCenter).padding(24.dp), verticalArrangement = Arrangement.spacedBy(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("Point the camera at the code the bridge shows (bun run pair)", color = Color.White)
-                TextButton(onClick = onClose) { Text("Type the address instead") }
+                Text(own("Point the camera at the code the bridge shows (bun run pair)"), color = Color.White)
+                TextButton(onClick = onClose) { Text(own("Type the address instead")) }
             }
         } else {
             Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(if (asked) "Without the camera, this phone can't read the code. You can still type the bridge's address." else "Waiting for the camera permission…")
-                TextButton(onClick = onClose) { Text("Type the address instead") }
+                TextButton(onClick = onClose) { Text(own("Type the address instead")) }
             }
         }
     }

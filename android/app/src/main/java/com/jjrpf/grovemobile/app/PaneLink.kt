@@ -77,7 +77,7 @@ class PaneLink(private val client: BridgeClient, val pane: Pane, scope: Coroutin
     fun sendText(text: String, submit: Boolean = true) {
         if (text.isEmpty() && !submit) return
         problemFlow.value = null
-        if (!client.send(PaneRequests.send(id(), pane.id, text, submit))) problemFlow.value = NOT_CONNECTED
+        if (!client.send(PaneRequests.send(id(), pane.id, text, submit))) problemFlow.value = notSent()
     }
 
     /** Sends what was typed or tapped, in order: text as it is (no Enter), keys by name. */
@@ -88,18 +88,18 @@ class PaneLink(private val client: BridgeClient, val pane: Pane, scope: Coroutin
                 is Typed.Text -> t.text.isEmpty() || client.send(PaneRequests.send(id(), pane.id, t.text, submit = false))
                 is Typed.Keys -> t.keys.isEmpty() || client.send(PaneRequests.keys(id(), pane.id, t.keys))
             }
-            if (!ok) { problemFlow.value = NOT_CONNECTED; return }
+            if (!ok) { problemFlow.value = notSent(); return }
         }
     }
 
     fun key(key: String) {
         problemFlow.value = null
-        if (!client.send(PaneRequests.keys(id(), pane.id, listOf(key)))) problemFlow.value = NOT_CONNECTED
+        if (!client.send(PaneRequests.keys(id(), pane.id, listOf(key)))) problemFlow.value = notSent()
     }
 
     fun choose(option: PromptOption) {
         problemFlow.value = null
-        if (!client.send(PaneRequests.choose(id(), pane.id, option))) problemFlow.value = NOT_CONNECTED
+        if (!client.send(PaneRequests.choose(id(), pane.id, option))) problemFlow.value = notSent()
     }
 
     /** Leaves the pane: stops the stream and the chat, and stops listening. */
@@ -114,6 +114,7 @@ class PaneLink(private val client: BridgeClient, val pane: Pane, scope: Coroutin
 
     companion object {
         const val ID_PREFIX = "pane-"
+        fun notSent() = if (Shots.on) Shots.WHY else NOT_CONNECTED
         const val NOT_CONNECTED = "Not connected to the bridge."
     }
 }

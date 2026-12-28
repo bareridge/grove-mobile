@@ -449,3 +449,13 @@ A pinned agent used to open a small name-and-pin box while the same agent in its
 - **Pins outrank the filter chips, not the search**, as before. When every finished worktree is pinned, Prune moves to the Pinned header rather than vanish.
 - **Unpin clears the worktree.** A worktree can have several agents; unpinning its row unpins all of them, so it can't stay in Pinned by one left behind. Rename and Pin act on the pinned one, else the most urgent.
 - **Plain Kotlin.** Who is listed where and what a sheet offers are `Listing.kt`, tested on the JVM; ordering the page by use (#107) builds on it.
+
+## Send feedback, and screenshot mode (#108)
+
+A report is public and its pictures are of somebody's work, so the mode has to be safe without the person checking every picture. Decisions, so they aren't undone:
+- **One place masks.** `Mask.kt` has a function of the same name for everything that draws text, takes input, names something for a screen reader or shows a picture (`Text`, the text fields, `clickable`, `semantics`, `contentDescription`, `Image`, `AndroidView`). Screens call those without knowing about the mode, and `ShotSourceTest` fails a file that imports Compose's own. Masking the text itself, not painting over the screen, covers semantics and pixels at once.
+- **It fails closed.** A text is a placeholder unless its characters were marked with `own("…")`. A list of readable words would let through any private text that happened to match one. Forgetting a mark costs a readable label; it never costs a leak. Never mark anything that was read from anywhere.
+- **The picture test is a comparison.** Each main screen is drawn with two sets of private names of the same shape; the pixels must be identical, which they can only be if no name is drawn.
+- **Read-only is checked at the socket.** What a bridge is sent is checked against a list of messages that only read (`Shots.allows`), so a new action is off until someone lists it. Uploads and the phone's own saves ask `Shots.refuse()`.
+- **Pictures are the app's windows, composed by the app.** No screen capture permission, so nothing of other apps or the status bar can be in one. The camera button is a window of its own, so it floats over sheets and is in no picture.
+- **The bridge files it** (`feedback.check`, `/upload`, `feedback.send`), and the app keeps the report's `request` id with the draft so sending twice files once. When the grove can't say whether it was filed, the person decides, and sending again takes a new id.

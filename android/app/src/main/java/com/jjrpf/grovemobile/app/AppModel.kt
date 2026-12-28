@@ -78,6 +78,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         lastCheckWrite = { ts -> prefs.edit().putLong("app_update_checked_at", ts).apply() },
     )
 
+    /** The report being written (GH-108): one, kept on the phone until it is filed. */
+    val feedback = FeedbackController(FeedbackDrafts(File(app.filesDir, "feedback")), viewModelScope)
+
     fun client(b: Bridge): BridgeClient = clients.getOrPut(b.id) {
         BridgeClient(b, http, viewModelScope, chatCache, UploadHub.get(getApplication<Application>())).also {
             // What was shown while the app is open is not shown again when a push wakes it later.
@@ -135,6 +138,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Screenshot mode ended: the prompts that waited go now. */
+    fun resumeOutboxes() = clients.values.forEach { it.outbox?.resume() }
+
     fun start() {
         started = true
         watchOngoing()
@@ -150,6 +156,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     /** Returns why the bridge wasn't added, or null when it was. */
     fun add(name: String, address: String): String? {
+        if (Shots.refuse()) return Shots.WHY
         val (list, problem) = BridgeList.add(bridgesFlow.value, name, address) { UUID.randomUUID().toString() }
         if (problem != null) return problem
         save(list)
@@ -158,6 +165,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun remove(id: String) {
+        if (Shots.refuse()) return
         // Tell the bridge to stop pushing to this phone, if it is reachable; then forget it either way.
         val client = clients.remove(id)
         val controller = controllers.remove(id)
@@ -172,6 +180,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun updateAgents(change: (AgentBook) -> AgentBook) {
+        if (Shots.refuse()) return
         val next = change(agentsFlow.value)
         agentsFlow.value = next
         prefs.edit().putString("agents", next.encode()).apply()
@@ -182,12 +191,14 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     /** Makes a group ([id] null) or changes one; returns why it wasn't saved, or null when it was. */
     fun saveGroup(id: String?, name: String, members: Collection<String>): String? {
+        if (Shots.refuse()) return Shots.WHY
         val (list, problem) = LinkedGroups.save(groupsFlow.value, bridgesFlow.value, id, name, members) { UUID.randomUUID().toString() }
         if (problem == null) saveGroups(list)
         return problem
     }
 
     fun removeGroup(id: String) {
+        if (Shots.refuse()) return
         if (LinkedGroups.groupIdOf(selectedFlow.value) == id) selectedFlow.value = null
         saveGroups(LinkedGroups.remove(groupsFlow.value, id))
     }
@@ -298,18 +309,21 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun updateSettings(change: (Settings) -> Settings) {
+        if (Shots.refuse()) return
         val next = change(settingsFlow.value)
         settingsFlow.value = next
         prefs.edit().putString("settings", next.encode()).apply()
     }
 
     fun updateInput(change: (InputPrefs) -> InputPrefs) {
+        if (Shots.refuse()) return
         val next = change(inputFlow.value)
         inputFlow.value = next
         prefs.edit().putString("input", next.encode()).apply()
     }
 
     private fun save(list: List<Bridge>) {
+        if (Shots.refuse()) return
         bridgesFlow.value = list
         prefs.edit().putString("bridges", BridgeList.encode(list)).apply()
     }

@@ -425,6 +425,21 @@ class AccessibilityUiTest {
         }
     }
 
+    @Test fun feedbackScreensAreAccessible() {
+        val png = java.io.ByteArrayOutputStream().also { android.graphics.Bitmap.createBitmap(8, 16, android.graphics.Bitmap.Config.ARGB_8888).compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+        val draft = FeedbackDraft(text = "The list is cut off", pictures = listOf("a.png"))
+        val ready = FeedbackStatus(true, true, login = "octo-dev", footer = "Sent with grove feedback.")
+        val facts = FeedbackFacts("9.9.9", "abc1234", "15", "Example Phone")
+        @Composable fun page(ui: FeedbackUi, preview: Boolean) = FeedbackContent(
+            ui, facts, "", listOf("b1" to "Desk", "b2" to "Laptop"), "b1", {}, { png }, {}, { _, _ -> }, {}, {}, {}, {}, {}, {}, startInPreview = preview,
+        )
+        renderAndAudit("Feedback-Write") { page(FeedbackUi(draft, status = ready), false) }
+        renderAndAudit("Feedback-Preview") { androidx.compose.runtime.key("preview") { page(FeedbackUi(draft, status = ready, offerTextOnly = true), true) } }
+        renderAndAudit("Feedback-Sending", ticks = true) { androidx.compose.runtime.key("sending") { page(FeedbackUi(draft, status = ready, sending = true), true) } }
+        renderAndAudit("Feedback-Filed") { page(FeedbackUi(filed = FeedbackSent.Filed("https://example.test/issues/1")), false) }
+        renderAndAudit("MarkUp") { MarkUp(1, png, onDone = {}) }
+    }
+
     @Test fun secureFieldExposesLabelAndNeverExposesSecretText() {
         val secretValue = "example-secret-token-99"
         var visible by mutableStateOf(false)

@@ -1,7 +1,6 @@
 package com.jjrpf.grovemobile.app
 
 import android.net.Uri
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.ui.graphics.asImageBitmap
 import kotlinx.coroutines.withContext
@@ -16,7 +15,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -43,9 +41,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
@@ -67,11 +63,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.progressBarRangeInfo
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withLink
@@ -197,31 +189,31 @@ fun ChatScreen(client: BridgeClient, pane: Pane, onTerminal: () -> Unit, draft: 
             // selection across a lazy list loses its ends when they scroll out of composition.
             items(st.items, key = { it.id }) { ProvideVisuals(visuals) { Column { SelectionContainer { ChatRow(it, running = working || blocked) }; ItemVisuals(it) } } }
             if (st.queued.isNotEmpty()) {
-                item(key = "queued-label") { Text("Queued", color = Quiet, style = MaterialTheme.typography.labelMedium) }
+                item(key = "queued-label") { Text(own("Queued"), color = Quiet, style = MaterialTheme.typography.labelMedium) }
                 items(st.queued, key = { "q" + it.id }) { SelectionContainer { UserBubble(it.text, queued = true) } }
             }
             if (pending.isNotEmpty()) {
-                item(key = "pending-label") { Text("Not sent yet", color = Quiet, style = MaterialTheme.typography.labelMedium) }
+                item(key = "pending-label") { Text(own("Not sent yet"), color = Quiet, style = MaterialTheme.typography.labelMedium) }
                 items(pending, key = { "o" + it.key }) { e ->
                     Column(horizontalAlignment = Alignment.End, modifier = Modifier.fillMaxWidth()) {
                         SelectionContainer { UserBubble(e.text, queued = true) }
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(pendingWords(e, sending = e.key == sendingKey, online = conn is Conn.Online), color = if (e.error.isNotEmpty()) Bad else Quiet, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f, fill = false))
-                            if (e.error.isNotEmpty()) LinkButton("Retry") { chat.retry(e.key) }
-                            if (e.key != sendingKey) LinkButton("Discard") { chat.discard(e.key) }
+                            if (e.error.isNotEmpty()) LinkButton(own("Retry")) { chat.retry(e.key) }
+                            if (e.key != sendingKey) LinkButton(own("Discard")) { chat.discard(e.key) }
                         }
                     }
                 }
             }
             st.prompt?.let { p -> item(key = "prompt") { PromptCard(p, onChoose = chat::choose, onKeys = chat::keys) } }
-            if (working) item(key = "working") { Row(Modifier.semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically) { CircularProgressIndicator(Modifier.size(16.dp).clearAndSetSemantics {}, strokeWidth = 2.dp, color = Accent); Spacer(Modifier.width(8.dp)); Text("Working…", color = Quiet) } }
+            if (working) item(key = "working") { Row(Modifier.semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically) { CircularProgressIndicator(Modifier.size(16.dp).clearAndSetSemantics {}, strokeWidth = 2.dp, color = Accent); Spacer(Modifier.width(8.dp)); Text(own("Working…"), color = Quiet) } }
         }
         Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().onSizeChanged { dockHeight = with(density) { it.height.toDp() } }) {
         Box(Modifier.matchParentSize().backdropBlur(backdrop, androidx.compose.ui.graphics.RectangleShape, Panel2.copy(alpha = Palette.PROMPT_BAR_TINT), opaque = true))
         Column(Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (notice.isNotEmpty()) Text(notice, color = Bad, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 4.dp))
             // A request waiting behind the closed sheet: one tap brings it back.
-            if (mySecrets.isNotEmpty() && !secretsOpen) PillButton("Secret request", { secretsOpen = true }, Modifier.fillMaxWidth(), primary = true)
+            if (mySecrets.isNotEmpty() && !secretsOpen) PillButton(own("Secret request"), { secretsOpen = true }, Modifier.fillMaxWidth(), primary = true)
             if (attachments.isNotEmpty()) {
                 if (attachments.any { it.upload == null }) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     for (a in attachments) if (a.upload == null) AttachmentChip(a) { chat.removeAttachment(a.id) }
@@ -324,7 +316,7 @@ internal fun AttachmentChip(a: Attachment, onRemove: () -> Unit) {
     Row(Modifier.height(if (thumb != null) 56.dp else 36.dp).border(1.dp, OnBg.copy(alpha = 0.14f), RoundedCornerShape(18.dp)).padding(start = if (thumb != null) 4.dp else 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         thumb?.let { Image(it, "Preview of ${a.name}", Modifier.size(48.dp).clip(RoundedCornerShape(14.dp)), contentScale = androidx.compose.ui.layout.ContentScale.Crop); Spacer(Modifier.width(8.dp)) }
         if (a.state == Attachment.State.Uploading) {
-            CircularProgressIndicator(Modifier.size(12.dp).semantics { contentDescription = "Uploading ${a.name}"; stateDescription = "In progress" }, strokeWidth = 2.dp, color = Accent)
+            CircularProgressIndicator(Modifier.size(12.dp).semantics { contentDescription = "Uploading ${a.name}"; stateDescription = own("In progress") }, strokeWidth = 2.dp, color = Accent)
             Spacer(Modifier.width(6.dp))
         }
         Text(if (failed) "${a.name}: ${a.error}" else a.name, color = if (failed) Bad else MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.bodySmall, maxLines = 1, modifier = Modifier.widthIn(max = 180.dp))
@@ -333,7 +325,7 @@ internal fun AttachmentChip(a: Attachment, onRemove: () -> Unit) {
                 .clickable(role = Role.Button, onClickLabel = "Remove ${a.name}", onClick = onRemove)
                 .semantics { contentDescription = "Remove ${a.name}" },
             contentAlignment = Alignment.Center,
-        ) { Text("✕", color = Quiet, modifier = Modifier.clearAndSetSemantics {}) }
+        ) { Text(own("✕"), color = Quiet, modifier = Modifier.clearAndSetSemantics {}) }
     }
 }
 
@@ -356,11 +348,11 @@ internal fun UploadCard(a: Attachment, v: UploadView, onPause: () -> Unit, onRes
         Text(UploadText.line(v), color = if (bad) Bad else Quiet, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             when (v.phase) {
-                UploadPhase.Hashing, UploadPhase.Starting, UploadPhase.Sending, UploadPhase.Waiting -> TextButton(onPause, Modifier.heightIn(min = 48.dp)) { Text("Pause", color = Accent) }
-                UploadPhase.Unreadable -> TextButton(onPick, Modifier.heightIn(min = 48.dp)) { Text("Pick the file again", color = Accent) }
-                UploadPhase.AskMobile -> TextButton(onMobile, Modifier.heightIn(min = 48.dp)) { Text("Send on mobile data", color = Accent) }
+                UploadPhase.Hashing, UploadPhase.Starting, UploadPhase.Sending, UploadPhase.Waiting -> TextButton(onPause, Modifier.heightIn(min = 48.dp)) { Text(own("Pause"), color = Accent) }
+                UploadPhase.Unreadable -> TextButton(onPick, Modifier.heightIn(min = 48.dp)) { Text(own("Pick the file again"), color = Accent) }
+                UploadPhase.AskMobile -> TextButton(onMobile, Modifier.heightIn(min = 48.dp)) { Text(own("Send on mobile data"), color = Accent) }
                 UploadPhase.Paused, UploadPhase.Interrupted, UploadPhase.Failed, UploadPhase.CancelPending ->
-                    if (v.needsFile && v.phase != UploadPhase.CancelPending) TextButton(onPick, Modifier.heightIn(min = 48.dp)) { Text("Pick the file again", color = Accent) }
+                    if (v.needsFile && v.phase != UploadPhase.CancelPending) TextButton(onPick, Modifier.heightIn(min = 48.dp)) { Text(own("Pick the file again"), color = Accent) }
                     else TextButton(onResume, Modifier.heightIn(min = 48.dp)) { Text(if (v.phase == UploadPhase.Failed || v.phase == UploadPhase.CancelPending) "Try again" else "Resume", color = Accent) }
                 else -> {}
             }
@@ -467,8 +459,8 @@ internal fun PromptCard(p: ScreenPrompt, onChoose: (PromptOption) -> Unit, onKey
                     }
                 }
             }
-            Text("To answer in your own words, write below. Photos and files go along.", color = Quiet, style = MaterialTheme.typography.bodySmall)
-            TextButton(onClick = { onKeys(listOf("esc")) }) { Text("Esc", color = Quiet) }
+            Text(own("To answer in your own words, write below. Photos and files go along."), color = Quiet, style = MaterialTheme.typography.bodySmall)
+            TextButton(onClick = { onKeys(listOf("esc")) }) { Text(own("Esc"), color = Quiet) }
         }
     }
 }
@@ -477,10 +469,10 @@ internal fun PromptCard(p: ScreenPrompt, onChoose: (PromptOption) -> Unit, onKey
 @Composable
 internal fun AttachSheet(onTakePhoto: () -> Unit, onChooseFiles: () -> Unit, onClose: () -> Unit) {
     GroveSheet(onClose) {
-        SheetTitle("Attach", "Photos and files go to the computer your agent runs on.")
-        PillButton("Take a photo", onTakePhoto, Modifier.fillMaxWidth(), primary = true)
+        SheetTitle(own("Attach"), "Photos and files go to the computer your agent runs on.")
+        PillButton(own("Take a photo"), onTakePhoto, Modifier.fillMaxWidth(), primary = true)
         Spacer(Modifier.height(8.dp))
-        PillButton("Choose photos or files", onChooseFiles, Modifier.fillMaxWidth())
+        PillButton(own("Choose photos or files"), onChooseFiles, Modifier.fillMaxWidth())
     }
 }
 
@@ -490,7 +482,7 @@ private val MODELS = listOf(Triple("Default", "default", "The model your account
 @Composable
 internal fun ModelSheet(busy: Boolean, current: String, onPick: (String) -> Unit, onClose: () -> Unit) {
     GroveSheet(onClose) {
-        SheetTitle("Model", if (busy) "The agent is working. Wait until it's idle to switch." else "Switches the model for this conversation.")
+        SheetTitle(own("Model"), if (busy) "The agent is working. Wait until it's idle to switch." else "Switches the model for this conversation.")
         val buzz = rememberBuzz()
         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Panel2)) {
             MODELS.forEachIndexed { i, (label, alias, desc) ->
@@ -501,7 +493,7 @@ internal fun ModelSheet(busy: Boolean, current: String, onPick: (String) -> Unit
                         Text(label, fontSize = 17.sp, color = if (busy) Quiet else OnBg, fontWeight = if (now) FontWeight.Bold else FontWeight.Normal)
                         Text(desc, fontSize = 13.sp, color = Quiet)
                     }
-                    if (now) Text("Current", fontSize = 13.sp, color = Accent)
+                    if (now) Text(own("Current"), fontSize = 13.sp, color = Accent)
                 }
             }
         }
@@ -514,9 +506,9 @@ internal fun UsageSheet(meta: ChatMeta?, onCompact: () -> Unit, onOpenUsage: () 
     GroveSheet(onClose) {
         val pct = meta?.let { contextPercent(it) } ?: 0
         val window = meta?.let { maxOf(1_000_000L, it.context) } ?: 1_000_000L
-        SheetTitle("Usage", if (meta != null && meta.context > 0) "Context: ${tokens(meta.context)} of ${tokens(window)} tokens ($pct%)" else "No usage yet in this conversation.")
+        SheetTitle(own("Usage"), if (meta != null && meta.context > 0) "Context: ${tokens(meta.context)} of ${tokens(window)} tokens ($pct%)" else "No usage yet in this conversation.")
         val color = if (pct >= 90) Bad else if (pct >= 70) Warn else Accent
-        Box(Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)).background(Panel2).semantics { contentDescription = "Context usage"; stateDescription = "$pct%"; progressBarRangeInfo = ProgressBarRangeInfo(pct / 100f, 0f..1f) }) { Box(Modifier.fillMaxWidth(pct / 100f).fillMaxHeight().background(color)) }
+        Box(Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)).background(Panel2).semantics { contentDescription = own("Context usage"); stateDescription = "$pct%"; progressBarRangeInfo = ProgressBarRangeInfo(pct / 100f, 0f..1f) }) { Box(Modifier.fillMaxWidth(pct / 100f).fillMaxHeight().background(color)) }
         if (meta != null) {
             SheetKv("Model", modelName(meta.model))
             meta.totals?.let { t ->
@@ -528,9 +520,9 @@ internal fun UsageSheet(meta: ChatMeta?, onCompact: () -> Unit, onOpenUsage: () 
             }
         }
         Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            PillButton("Agent's /usage", onOpenUsage, Modifier.weight(1f), primary = true)
-            PillButton("Compact", onCompact, Modifier.weight(1f))
+            PillButton(own("Agent's /usage"), onOpenUsage, Modifier.weight(1f), primary = true)
+            PillButton(own("Compact"), onCompact, Modifier.weight(1f))
         }
-        Text("“Agent's /usage” runs the command in the terminal view. Press Esc there to close it.", fontSize = 13.sp, color = Quiet, modifier = Modifier.padding(top = 10.dp))
+        Text(own("“Agent's /usage” runs the command in the terminal view. Press Esc there to close it."), fontSize = 13.sp, color = Quiet, modifier = Modifier.padding(top = 10.dp))
     }
 }

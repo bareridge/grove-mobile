@@ -534,6 +534,17 @@ The bridge works out the diff (`diff.get` and `diff`, from its `diff` extension:
 
 Nothing changes for a machine that hasn't turned it on: the bridge needs `GM_PREVIEW=1` and `tailscale serve --bg --https=8443 http://127.0.0.1:7342` (grove-bridge's [Previews](https://github.com/bareridge/grove/blob/v1.2.1/docs/bridge-protocol.md#previews)); otherwise the page says previews aren't on for that machine. The bridge sends the address when it knows it; if not, the app uses the bridge's host on the preview's https port.
 
+### Send feedback (native app)
+
+**Send feedback** (in Settings, and on an agent's **⋯** sheet) reports a problem or an idea about the app or grove as a **public** GitHub issue, filed with the `gh` login of the machine whose bridge sends it.
+
+- **Pictures that don't show your work.** **Take pictures** turns on screenshot mode: the app goes on as usual, but all text is a placeholder of the same size, so layout problems still show. Only the app's own fixed words (such as *Settings*) stay readable, and terminals, web pages, pictures and avatar letters are covered whole; a screen reader hears the same. A floating button (drag it by its handle) takes up to six pictures, and **Done** ends the mode. Meanwhile the app only looks: anything that sends, starts, removes, saves or changes something is off and says so. A screen that takes a secret can't be pictured. Closing the app ends the mode. Only the app's own windows are in a picture, never the status bar, notifications or keyboard. On Android 8 and 9 a sheet or dialog is left out of the picture.
+- **Mark up.** Each picture can be drawn on and have parts covered (solid black), with undo. It is flattened on the phone, so what was covered can't be brought back.
+- **The report.** Your text, **The app** or **grove**, problem or idea, and the pictures; **Preview** shows the whole issue as it will be posted, with **Edit** and **Send**. The app adds its version, the bridge's, the Android version and the phone model, and the grove adds its own version and system; no machine, repo, folder or agent names. Your own words are sent as you wrote them (grove masks what looks like a secret).
+- **Nothing is lost.** The draft stays on the phone until it is filed. Sending again after a lost connection files it once.
+
+It needs a bridge with the [`feedback` extension](https://github.com/bareridge/grove/blob/edge/docs/bridge-protocol.md#feedback); with an older one the page says grove needs an update, and keeps your report.
+
 ### Pairing a phone
 
 The bridge shows its own `https://<machine>.<tailnet>.ts.net` address as a QR code when it starts, and again whenever you run `bun run pair` on its machine. In the native app tap **+**, then **Scan QR**, and point the camera at it: the bridge is added, one scan per machine. The code holds only the address (the one `tailscale serve` gives the machine), never a secret, because who gets in is Tailscale's business: the phone must be on the tailnet, and `GM_ALLOW_USERS` still decides which logins are let in. If `tailscale serve` isn't set up yet, `bun run pair` says to run `tailscale serve --bg 7341`. `GM_PUBLIC_URL` gives the address by hand when `tailscale` can't be asked.

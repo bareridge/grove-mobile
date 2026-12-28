@@ -126,7 +126,7 @@ class NotifyController(
 
     private fun distributorsNow(): Pair<List<Distributor>, String?> = unified?.let { it.distributors() to it.chosen() } ?: (emptyList<Distributor>() to null)
 
-    suspend fun turnOn() = guarded { subscribe(state.value.subscription?.prefs ?: defaults()) }
+    suspend fun turnOn() = if (Shots.refuse()) Unit else guarded { subscribe(state.value.subscription?.prefs ?: defaults()) }
 
     private suspend fun subscribe(prefs: NoticePrefs) {
         val src = source()
@@ -141,7 +141,7 @@ class NotifyController(
         update { copy(subscription = sub, message = null) }
     }
 
-    suspend fun turnOff() = guarded { unsubscribe() }
+    suspend fun turnOff() = if (Shots.refuse()) Unit else guarded { unsubscribe() }
 
     private suspend fun unsubscribe() {
         val sub = state.value.subscription ?: return
@@ -158,7 +158,7 @@ class NotifyController(
      * Everything the new way needs (the bridge offers it, a distributor, an address) is had first: a switch that can't
      * be made leaves the old subscription and the old choice as they were.
      */
-    suspend fun chooseMethod(method: String) = guarded {
+    suspend fun chooseMethod(method: String) = if (Shots.refuse()) Unit else guarded {
         if (method == method() || (method == PushMethod.UNIFIED && unified == null) || (method == PushMethod.FCM && !tokens.supported)) return@guarded
         val had = state.value.subscription
         if (had != null) {
@@ -183,6 +183,7 @@ class NotifyController(
 
     /** Which installed UnifiedPush distributor delivers. A change gives a new endpoint, which the service then hands to the bridge. */
     fun chooseDistributor(pkg: String) {
+        if (Shots.refuse()) return
         val u = unified ?: return
         u.choose(pkg)
         if (state.value.subscription != null && method() == PushMethod.UNIFIED) u.reregister()

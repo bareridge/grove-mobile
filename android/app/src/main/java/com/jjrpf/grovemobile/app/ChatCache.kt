@@ -264,7 +264,12 @@ class Outbox(
         flow.value = flow.value.map { if (it.key == key) change(it).also(store::putOutbox) else it }
     }
 
+    /** Sends what waited out screenshot mode. */
+    @Synchronized fun resume() = flush()
+
     private fun flush() {
+        // Nothing is typed in screenshot mode: prompts wait, and [resume] sends them.
+        if (Shots.on) return
         val live = panes ?: return
         if (sendingFlow.value != null) return
         val held = mutableSetOf<String>()
