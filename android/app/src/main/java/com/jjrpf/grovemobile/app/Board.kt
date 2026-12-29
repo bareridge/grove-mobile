@@ -128,11 +128,12 @@ fun urgentPane(panes: List<Pane>): Pane? {
     return panes.minByOrNull { order[it.status] ?: 4 }
 }
 
-fun panesOf(r: Row, panes: List<Pane>): List<Pane> = if (r.workspace == null) emptyList() else panes.filter { it.workspaceId == r.workspace }
+/** The panes of a row's own agents. A helper's pane, listed while it waits at a prompt, is reached from the row's helpers instead. */
+fun panesOf(r: Row, panes: List<Pane>): List<Pane> = if (r.workspace == null) emptyList() else panes.filter { p -> p.workspaceId == r.workspace && r.helpers.none { it.pane == p.id } }
 
 /** Rows and panes that need a person, for the Grove tab's badge. */
 fun needsYouCount(rows: List<Row>, panes: List<Pane>): Int {
-    val claimed = rows.flatMap { panesOf(it, panes) }.map { it.id }.toSet()
+    val claimed = claimedPanes(rows, panes)
     return rows.count { groveGroup(it) == "needs" } + panes.count { it.agent.isNotEmpty() && it.status == "blocked" && it.id !in claimed }
 }
 

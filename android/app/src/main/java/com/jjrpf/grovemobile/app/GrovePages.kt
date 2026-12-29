@@ -45,7 +45,7 @@ internal val PAGE_TABS = mapOf(
 class StartWhere(val clients: List<BridgeClient>, val hiddenOf: (String) -> Set<String>, val openBridge: (String) -> Unit)
 
 @Composable
-fun GroveHome(client: BridgeClient, notify: NotifyController, secrets: SecretsController, onOpenPane: (Pane) -> Unit, hiddenGroves: Set<String>, model: AppModel, start: StartWhere, onBack: () -> Unit, updater: AppUpdateController? = null) {
+fun GroveHome(client: BridgeClient, notify: NotifyController, secrets: SecretsController, onOpenPane: (Pane) -> Unit, hiddenGroves: Set<String>, model: AppModel, start: StartWhere, onBack: () -> Unit, updater: AppUpdateController? = null, onHelpers: (Row) -> Unit = {}) {
     var page by rememberSaveable { mutableStateOf(Nav.GROVE) }
     // Settings' Repos entry opens the Repos page over Settings; Back goes back to Settings.
     var reposOpen by rememberSaveable { mutableStateOf(false) }
@@ -93,7 +93,7 @@ fun GroveHome(client: BridgeClient, notify: NotifyController, secrets: SecretsCo
                         LargeHeader(own("Repos"), note, noteBad = conn is Conn.Offline, onNote = { reposOpen = false }) { ToolButton("Back", { reposOpen = false }) { Icon(IconKind.Back, OnBg) } }
                         ReposPage(client, g?.groves.orEmpty())
                     } else SettingsScreen(model, embedded = true, onRepos = { reposOpen = true }, notify = notify, online = conn is Conn.Online, groves = g?.groves.orEmpty(), startOn = settingsStart, onBack = { page = Nav.GROVE }, backButton = true)
-                else -> BoardPage(client, header, notify, secrets, g, panes, onOpenPane, onSheet = { sheet = it }, onAgentSheet = { agentSheet = it.id }, onEpic = { epicOpen = it }, onNotifications = { settingsStart = NOTIFICATIONS; page = Nav.SETTINGS })
+                else -> BoardPage(client, header, notify, secrets, g, panes, onOpenPane, onHelpers = onHelpers, onSheet = { sheet = it }, onAgentSheet = { agentSheet = it.id }, onEpic = { epicOpen = it }, onNotifications = { settingsStart = NOTIFICATIONS; page = Nav.SETTINGS })
             }
         }
         FloatingTabBar(tabs, page, { if (it == Nav.NEW) starting = true else { settingsStart = ""; page = it } }, Modifier.align(Alignment.BottomCenter), backdrop)
@@ -116,7 +116,7 @@ internal fun groveColorOf(i: Int, info: GroveInfo): Color {
 }
 
 @Composable
-private fun BoardPage(client: BridgeClient, header: HeaderInfo, notify: NotifyController, secrets: SecretsController, g: GroveState?, panes: List<Pane>, onOpenPane: (Pane) -> Unit, onSheet: (Row) -> Unit, onAgentSheet: (Pane) -> Unit, onEpic: (EpicRef) -> Unit, onNotifications: () -> Unit) {
+private fun BoardPage(client: BridgeClient, header: HeaderInfo, notify: NotifyController, secrets: SecretsController, g: GroveState?, panes: List<Pane>, onOpenPane: (Pane) -> Unit, onHelpers: (Row) -> Unit, onSheet: (Row) -> Unit, onAgentSheet: (Pane) -> Unit, onEpic: (EpicRef) -> Unit, onNotifications: () -> Unit) {
     val conn by client.conn.collectAsState()
     val recent by client.notices.collectAsState()
     val saved by client.saved.collectAsState()
@@ -170,7 +170,7 @@ private fun BoardPage(client: BridgeClient, header: HeaderInfo, notify: NotifyCo
             // One worktree's row, the same in Pinned as in its group.
             val worktree: @Composable (Row, List<Row>) -> Unit = { r, among ->
                 WorktreeRow(r, panes, nested = nestedUnder(r, among), mark = if (several) colors[r.grove]?.let { MarkStyle(avatarLetter(names[r.grove] ?: r.grove), it.toArgb().toLong() and 0xFFFFFFFFL) } else null, markName = names[r.grove],
-                    epic = if (r.epicBranch && r.epic.isNotEmpty() && hasEpics(r.grove)) ({ onEpic(EpicRef(r.grove, r.epic)) }) else null, onOpenPane = onOpenPane, onSheet = onSheet, bridgeId = bid)
+                    epic = if (r.epicBranch && r.epic.isNotEmpty() && hasEpics(r.grove)) ({ onEpic(EpicRef(r.grove, r.epic)) }) else null, onOpenPane = onOpenPane, onSheet = onSheet, bridgeId = bid, onHelpers = onHelpers)
             }
             if (list.hasPinned) {
                 item(key = "head-pinned") { GroupHeader("Pinned", action = if (pruneAt == "pinned") pruneLink else null) }
@@ -292,7 +292,7 @@ private fun MoreButton(what: String, onClick: () -> Unit) {
 }
 
 @Composable
-internal fun WorktreeRow(r: Row, panes: List<Pane>, nested: Boolean, mark: MarkStyle?, markName: String?, epic: (() -> Unit)?, onOpenPane: (Pane) -> Unit, onSheet: (Row) -> Unit, bridgeId: String = "") {
+internal fun WorktreeRow(r: Row, panes: List<Pane>, nested: Boolean, mark: MarkStyle?, markName: String?, epic: (() -> Unit)?, onOpenPane: (Pane) -> Unit, onSheet: (Row) -> Unit, bridgeId: String = "", onHelpers: (Row) -> Unit = {}) {
     val mine = panesOf(r, panes)
     val book = LocalAgents.current.book
     val name = worktreeName(bridgeId, mine, book, r)
@@ -311,6 +311,8 @@ internal fun WorktreeRow(r: Row, panes: List<Pane>, nested: Boolean, mark: MarkS
         },
     ) {
         RowWords(r.folder, rowSubline(r, target?.agent.orEmpty(), name), tag = epic?.let { { SmallChip(r.epic, accent = true, onClick = it) } })
+        // On a line of its own, so it never cuts the folder's name short.
+        if (r.helpers.isNotEmpty()) Box(Modifier.padding(top = 3.dp)) { HelpersChip(r.helpers) { onHelpers(r) } }
     }
 }
 

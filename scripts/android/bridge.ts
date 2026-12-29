@@ -16,7 +16,7 @@ import { join, resolve } from "node:path";
 import { startBridge } from "grove-bridge/bridge/server";
 import { mobile } from "grove-bridge/bridge/mobile";
 import { startFakeHerdr } from "../../test/fake-herdr";
-import { DEMO_PANES, DEMO_WORKSPACES, demoGh, demoGrove, demoHttp, demoJira } from "../../test/e2e/demo";
+import { DEMO_HELPER_SCREEN, DEMO_HELPER_TABS, DEMO_PANES, DEMO_WORKSPACES, demoGh, demoGrove, demoHelperPanes, demoHttp, demoJira, withHelpers, writeDemoChats } from "../../test/e2e/demo";
 
 const [dirArg, certFile, keyFile] = process.argv.slice(2);
 if (!dirArg || !certFile || !keyFile) {
@@ -27,7 +27,9 @@ const dir = resolve(dirArg);
 const home = join(dir, "home");
 mkdirSync(home, { recursive: true });
 
-const fake = await startFakeHerdr({ panes: DEMO_PANES, workspaces: DEMO_WORKSPACES });
+const fake = await startFakeHerdr({ panes: [...DEMO_PANES, ...demoHelperPanes()], workspaces: DEMO_WORKSPACES, tabs: DEMO_HELPER_TABS });
+fake.setScreen("w1:p3", DEMO_HELPER_SCREEN);
+writeDemoChats(home);
 const calls: { args: string[]; env?: Record<string, string> }[] = [];
 const bridge = startBridge({
   host: "127.0.0.1",
@@ -43,7 +45,7 @@ const bridge = startBridge({
   name: "Throwaway test bridge",
   version: "test",
   channel: "edge",
-  runGrove: demoGrove(calls),
+  runGrove: withHelpers(demoGrove(calls)),
   runGh: demoGh,
   jira: demoJira,
   http: demoHttp,

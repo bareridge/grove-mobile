@@ -390,3 +390,13 @@ a.btn { text-decoration: none; display: inline-flex; align-items: center; justif
 .queue-item { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border: 1.5px dashed #4a4c54; border-radius: 12px; color: var(--muted); }
 .queue-text { flex: 1; min-width: 0; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; white-space: pre-wrap; overflow-wrap: anywhere; }
 .queue-item button { padding: 6px 10px; min-height: 36px; border-radius: 14px; border: 1px solid var(--line); font-size: 13px; }
+
+/* A task's helpers: the count on its card and under its pane's header, and the list behind it. */
+.chip.helpers { flex: none; cursor: pointer; }
+.helper-bar { display: flex; align-items: center; gap: 10px; padding: 2px 16px 4px; font-size: 13px; color: var(--muted); }
+.helper-bar[hidden] { display: none; }
+.helper-bar > span:not(.chip) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.helper-list .menu-item:disabled { cursor: default; }
+.helper-list .helper-task { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.helper-list .helper-stage.waits { color: var(--blocked); }
+.row .row-main > .chip.helpers { display: inline-block; margin-top: 3px; }

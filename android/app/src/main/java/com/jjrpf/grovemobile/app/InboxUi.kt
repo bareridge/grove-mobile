@@ -71,7 +71,7 @@ fun InboxScreen(model: AppModel, focus: InboxFocus, onBack: () -> Unit) {
             val grove by client.grove.collectAsState()
             val session by client.session.collectAsState()
             val g = grove?.without(settings.hidden(b.id))
-            val panes = session?.panes.orEmpty()
+            val panes = withoutHelpers(grove?.rows.orEmpty(), session?.panes.orEmpty())
             val (running, other) = InboxTargets.build(g, panes, agents, b.id)
             ComputerInbox(
                 bridge = b,

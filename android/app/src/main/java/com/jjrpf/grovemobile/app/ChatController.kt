@@ -73,6 +73,9 @@ class ChatController(
             watchingUploads = m?.let { mm -> scope.launch { mm.views.collect { syncUploads(it) } } }
         }
     private var info: ThreadInfo? = null
+    /** A helper's chat is only passing through: it isn't saved on the phone (it is no chat-list entry), and what
+     *  you write is sent at once, since the outbox waits for panes the session lists and it mostly doesn't list a helper's. */
+    private var passing = false
     private var saving: Job? = null
     /** Called after the chat was written to the phone. */
     var onSaved: (() -> Unit)? = null
@@ -86,9 +89,10 @@ class ChatController(
 
     /** Opens [pane]'s chat; [about] is the pane as the session has it, kept with the saved chat. */
     fun open(pane: String, about: Pane? = null) {
-        if (paneFlow.value == pane) return
+        if (paneFlow.value == pane && passing == !about?.helper.isNullOrEmpty()) return
         paneFlow.value = pane
-        info = about?.let { ThreadInfo.of(bridge.id, it) } ?: ThreadInfo(bridge.id, pane)
+        passing = !about?.helper.isNullOrEmpty()
+        info = if (passing) null else about?.let { ThreadInfo.of(bridge.id, it) } ?: ThreadInfo(bridge.id, pane)
         stateFlow.value = ChatState()
         // Uploads that went on while the chat was closed (or that a kill interrupted) are still this chat's.
         attachFlow.value = emptyList()
@@ -98,7 +102,7 @@ class ChatController(
         val sent = send(ChatSend.open(pane))
         if (sent) send(ChatSend.commands(pane))
         if (!sent) stateFlow.value = ChatState(note = "Not connected. It will open when the bridge is back.")
-        val c = cache ?: return
+        val c = cache?.takeUnless { passing } ?: return
         scope.launch {
             val saved = withContext(io) { c.load(bridge.id, pane) } ?: return@launch
             // Only if the bridge hasn't sent the conversation meanwhile.
@@ -179,7 +183,7 @@ class ChatController(
         if (Shots.refuse()) return false
         if (attachFlow.value.any { it.state == Attachment.State.Uploading }) { noticeFlow.value = "Still uploading…"; return false }
         val text = ChatSend.text(typed, attachFlow.value.filter { it.state == Attachment.State.Done }.map { it.path }) ?: return false
-        if (outbox != null) {
+        if (outbox != null && !passing) {
             // Saved first, then typed when the bridge can: written offline, it waits and shows as pending.
             noticeFlow.value = ""
             outbox.add(pane, text, ChatSend.clears(text, agent), info?.workspace.orEmpty())

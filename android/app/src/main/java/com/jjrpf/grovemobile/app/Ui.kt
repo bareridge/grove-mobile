@@ -127,8 +127,16 @@ private fun BridgeRoot(model: AppModel, client: BridgeClient, notify: NotifyCont
     // An agent with a chat opens as one; the terminal is a tap away, and back again.
     var terminal by rememberSaveable { mutableStateOf(false) }
     // Every way into a pane goes through here: opening an agent is one use of it (`pins.open`).
+    val grove by client.grove.collectAsState()
+    val g = grove?.without(hiddenGroves)
+    val rows = g?.rows.orEmpty()
+    // The helper whose pane was opened last, kept so its screen still knows its task once it has ended.
+    var lastHelper by remember { mutableStateOf<HelperAt?>(null) }
+    var helpersOf by remember { mutableStateOf<String?>(null) }
     val openPane = { id: String ->
-        if (openId != id) client.pins.opened(id)
+        lastHelper = helperAt(rows, id)
+        // A helper is no agent of its own to keep or order.
+        if (openId != id && lastHelper == null) client.pins.opened(id)
         openId = id
         terminal = false
     }
@@ -137,23 +145,36 @@ private fun BridgeRoot(model: AppModel, client: BridgeClient, notify: NotifyCont
     androidx.compose.runtime.LaunchedEffect(paneToOpen) { paneToOpen?.let { openPane(it); model.paneOpened() } }
     var last by remember { mutableStateOf<Pane?>(null) }
     // The worktree's sheet, opened from the pane's header: over the chat or terminal, so the agent stays one tap away.
-    val grove by client.grove.collectAsState()
-    val g = grove?.without(hiddenGroves)
     var more by remember { mutableStateOf<Row?>(null) }
     var moreContinuing by remember { mutableStateOf<Row?>(null) }
     var moreAgent by remember { mutableStateOf(false) }
     // The pane as the session has it now; if it vanished, the last we knew, so its screen can say it is gone.
     // With the bridge away and no session yet (the app opened offline), a saved chat opens from the phone's copy.
-    val pane = openId?.let { id -> session?.panes?.firstOrNull { it.id == id } ?: last?.takeIf { it.id == id } ?: saved.firstOrNull { it.pane == id }?.toPane() }
+    val helperNow = openId?.let { helperAt(rows, it) }
+    if (helperNow != null) lastHelper = helperNow
+    val helper = helperNow ?: lastHelper?.takeIf { it.helper.pane == openId }
+    val pane = helper?.let { helperPane(it, session?.panes.orEmpty()) }
+        ?: openId?.let { id -> session?.panes?.firstOrNull { it.id == id } ?: last?.takeIf { it.id == id } ?: saved.firstOrNull { it.pane == id }?.toPane() }
+    // Each pane's typed text is its own, so going to a helper and back keeps what was written to the task's agent.
+    val drafts = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
     if (pane != null) {
         last = pane
-        BackHandler { openId = null; terminal = false }
+        // From a helper, Back is its task's agent; with none open for the task, the list.
+        val toTask = {
+            val row = helper?.let { h -> rows.firstOrNull { it.id == h.row.id } ?: h.row }
+            val target = row?.let { openTarget(client.bridge.id, panesOf(it, session?.panes.orEmpty()), model.agents.value) }
+            if (target != null) openPane(target.id) else { openId = null; terminal = false }
+        }
+        BackHandler { if (helper != null) toTask() else { openId = null; terminal = false } }
         val draft by model.draft.collectAsState()
         val mine = draft?.takeIf { it.bridge == client.bridge.id && it.pane == pane.id }
         // An agent outside any worktree has a sheet of its own; a plain terminal there has none.
-        val row = rowOf(g?.rows.orEmpty(), session?.panes.orEmpty(), pane.id)
-        val onMore: (() -> Unit)? = row?.let { r -> { more = r } } ?: if (pane.agent.isNotEmpty()) ({ moreAgent = true }) else null
+        val row = if (helper != null) null else rowOf(g?.rows.orEmpty(), session?.panes.orEmpty(), pane.id)
+        val onMore: (() -> Unit)? = row?.let { r -> { more = r } } ?: if (pane.agent.isNotEmpty() && helper == null) ({ moreAgent = true }) else null
         val moreLabel = if (row != null) own("Worktree actions") else own("Actions")
+        val bar: (@Composable () -> Unit)? = if (helper != null) ({ HelperBar(helper, ended = helperNow == null, onBack = toTask) })
+        else row?.takeIf { it.helpers.isNotEmpty() }?.let { r -> { TaskHelpersBar(r) { helpersOf = r.id } } }
+        drafts.SaveableStateProvider(pane.id) { androidx.compose.runtime.CompositionLocalProvider(LocalPaneBar provides bar) {
         if (pane.chat && !terminal) ChatScreen(client, pane, onTerminal = { terminal = true }, draft = mine?.text.orEmpty(), onDraftUsed = model::draftUsed, onMore = onMore, moreLabel = moreLabel, secrets = secrets, worktree = SecretSelect.worktreeOf(pane, g?.rows.orEmpty(), session?.panes.orEmpty())) { openId = null }
         else {
             val input by model.input.collectAsState()
@@ -165,6 +186,7 @@ private fun BridgeRoot(model: AppModel, client: BridgeClient, notify: NotifyCont
                 onChat = if (pane.chat) ({ terminal = false }) else null, onMore = onMore, moreLabel = moreLabel,
             ) { openId = null; terminal = false }
         }
+        } }
         more?.let { r ->
             val info = g?.groves?.firstOrNull { it.id == r.grove }
             // Its epic plan is a page of the Grove page, so the entry isn't offered from here.
@@ -173,7 +195,10 @@ private fun BridgeRoot(model: AppModel, client: BridgeClient, notify: NotifyCont
         }
         if (moreAgent) AgentSheet(client.bridge.id, pane, null, onOpenPane = { moreAgent = false }, onClose = { moreAgent = false })
         moreContinuing?.let { r -> ContinueSheet(client, r, start, onClose = { moreContinuing = null }) }
-    } else GroveHome(client, notify, secrets, onOpenPane = { openPane(it.id) }, hiddenGroves = hiddenGroves, model = model, start = start, onBack = onBack, updater = model.appUpdater)
+    } else GroveHome(client, notify, secrets, onOpenPane = { openPane(it.id) }, hiddenGroves = hiddenGroves, model = model, start = start, onBack = onBack, updater = model.appUpdater, onHelpers = { helpersOf = it.id })
+    rows.firstOrNull { it.id == helpersOf && it.helpers.isNotEmpty() }?.let { r ->
+        HelpersSheet(r, onOpen = { helpersOf = null; openPane(it.pane) }, onClose = { helpersOf = null })
+    }
 }
 
 @Composable

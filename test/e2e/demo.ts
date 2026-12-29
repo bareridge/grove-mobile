@@ -1,5 +1,7 @@
 // A made-up workspace for the browser tests and the screenshots: four repos, seven
 // worktrees in every state, tickets on GitHub and Jira. Nothing here is real.
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import type { RunGrove } from "grove-bridge/bridge/grove";
 import type { RunGh, Fetch } from "grove-bridge/bridge/grove-actions";
 
@@ -214,3 +216,44 @@ export const demoHttp: Fetch = async () =>
     }),
     { status: 200 },
   );
+
+/**
+ * Helpers (grove helper) of GH-142-RateLimiter, in tabs of its workspace labelled as grove labels them: one at a
+ * permission prompt, one waiting to start, one working. Kept apart from the rows above, which have none.
+ */
+export const DEMO_HELPERS = [
+  { name: "tests", task: "Write the tests for the rate limiter", stage: "waiting_user", merged: false, agent: "claude", pane: "w1:p3" },
+  { name: "docs", task: "Document the limits for API users", stage: "queued", merged: false, agent: "claude", pane: "" },
+  { name: "bench", task: "Time the endpoint under load", stage: "working", merged: true, agent: "claude", pane: "w1:p4" },
+];
+const helperTab = (n: number, name: string) => ({ tab_id: `w1:t${n}`, workspace_id: "w1", number: n, label: `helper-GH-142-RateLimiter.${name}`, focused: false, pane_count: 1, agent_status: "idle" });
+export const DEMO_HELPER_TABS = [helperTab(3, "tests"), helperTab(4, "bench")];
+const helperPane = (n: number, status: string, title: string) => ({ pane_id: `w1:p${n}`, terminal_id: `h${n}`, workspace_id: "w1", tab_id: `w1:t${n}`, focused: false, agent: "claude", agent_status: status, terminal_title_stripped: title, cwd: `/dev/acme-api/helper-GH-142-RateLimiter.${n === 3 ? "tests" : "bench"}` });
+export const demoHelperPanes = () => [helperPane(3, "blocked", "Tests for the limiter"), helperPane(4, "working", "Load timing")];
+/** What the helper at its prompt has on its screen. */
+export const DEMO_HELPER_SCREEN = ["Bash command", "  bun test limiter", "Do you want to proceed?", "❯ 1. Yes", "  2. No, and tell Claude what to do differently (esc)"].join("\n");
+
+/** [run] with those helpers on GH-142's row, as `grove board --json` says it; [now] is read at each board, so a test can change them. */
+export function withHelpers(run: RunGrove, now: () => any[] = () => DEMO_HELPERS): RunGrove {
+  return async (args, opts) => {
+    const out = await run(args, opts);
+    if (args[0] !== "board") return out;
+    const doc = JSON.parse(out);
+    const helpers = now();
+    doc.rows = doc.rows.map((r: any) => (r.folder === "GH-142-RateLimiter" && helpers.length ? { ...r, helpers, needs_you: helpers.some((h) => h.stage === "waiting_user") } : r));
+    return JSON.stringify(doc);
+  };
+}
+
+/** Made-up Claude Code transcripts for the task's agent and its two helpers, under [home], so their chats have words. */
+export function writeDemoChats(home: string) {
+  const chat = (cwd: string, turns: [string, string][]) => {
+    const dir = join(home, ".claude", "projects", cwd.replace(/[^A-Za-z0-9]/g, "-"));
+    mkdirSync(dir, { recursive: true });
+    const lines = turns.map(([role, text], i) => JSON.stringify({ type: role, uuid: `u${i}`, timestamp: new Date(Date.UTC(2026, 0, 1, 9, i)).toISOString(), message: { role, model: "claude-sonnet-5-5", content: role === "user" ? text : [{ type: "text", text }] } }));
+    writeFileSync(join(dir, "00000000-0000-4000-8000-000000000000.jsonl"), lines.join("\n") + "\n");
+  };
+  chat("/dev/acme-api/GH-142-RateLimiter", [["user", "Rate limit the export endpoint."], ["assistant", "I split this up: one helper writes the tests, one the docs, and one times the endpoint."]]);
+  chat("/dev/acme-api/helper-GH-142-RateLimiter.tests", [["user", "Write the tests for the rate limiter."], ["assistant", "The tests are written. I need to run them once."]]);
+  chat("/dev/acme-api/helper-GH-142-RateLimiter.bench", [["user", "Time the endpoint under load."], ["assistant", "At 200 requests a second the median stays under 40 ms."]]);
+}

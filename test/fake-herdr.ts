@@ -40,14 +40,14 @@ export interface FakeHerdr {
   close(): void;
 }
 
-export function snapshotFor(panes: any[], extra?: { workspaces: any[] }) {
+export function snapshotFor(panes: any[], extra?: { workspaces: any[]; tabs?: any[] }) {
   if (extra)
     return {
       version: "0.9.5",
       protocol: 22,
       focused_pane_id: panes[0]?.pane_id ?? "",
       workspaces: extra.workspaces,
-      tabs: extra.workspaces.map((w) => ({ tab_id: `${w.workspace_id}:t1`, workspace_id: w.workspace_id, number: 1, label: "main", focused: false, pane_count: w.pane_count, agent_status: w.agent_status })),
+      tabs: [...extra.workspaces.map((w) => ({ tab_id: `${w.workspace_id}:t1`, workspace_id: w.workspace_id, number: 1, label: "main", focused: false, pane_count: w.pane_count, agent_status: w.agent_status })), ...(extra.tabs ?? [])],
       panes,
       layouts: [],
       agents: [],
@@ -79,7 +79,7 @@ export function snapshotFor(panes: any[], extra?: { workspaces: any[] }) {
   };
 }
 
-export function startFakeHerdr(opts?: { panes?: any[]; workspaces?: any[] }): Promise<FakeHerdr> {
+export function startFakeHerdr(opts?: { panes?: any[]; workspaces?: any[]; tabs?: any[] }): Promise<FakeHerdr> {
   const dir = mkdtempSync(join(tmpdir(), "gm-fake-"));
   const socketPath = join(dir, "herdr.sock");
   const panes = opts?.panes ?? [
@@ -122,7 +122,7 @@ export function startFakeHerdr(opts?: { panes?: any[]; workspaces?: any[] }): Pr
         };
         switch (req.method) {
           case "session.snapshot":
-            reply({ type: "session_snapshot", snapshot: snapshotFor(panes, opts?.workspaces ? { workspaces: opts.workspaces } : undefined) });
+            reply({ type: "session_snapshot", snapshot: snapshotFor(panes, opts?.workspaces ? { workspaces: opts.workspaces, tabs: opts.tabs } : undefined) });
             break;
           case "pane.read":
             reply({
