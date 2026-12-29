@@ -7,6 +7,7 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import okhttp3.OkHttpClient
 import org.json.JSONObject
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -125,5 +126,32 @@ class HelpersTest {
         scope.advanceUntilIdle()
         assertNull(cache.load("b1", "w1:p3"))
         assertNull(helperAt(listOf(board("""{"id":"r1","workspace":"w1"}""")), "w1:p3"))
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun `a chat opened before the board said it was a helper's is not kept`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val scope = TestScope(dispatcher)
+        val cache = ChatCache(MemoryChatStore())
+        val wire = Wire()
+        // Saved already, or still waiting to be: a notification opened the pane as any agent's.
+        for (savedFirst in listOf(true, false)) {
+            val chat = ChatController(Bridge("b1", "test", "https://bridge.example"), OkHttpClient(), scope, cache, io = dispatcher, saveDelayMs = 10, send = wire::send)
+            chat.open("w1:p3", pane("w1:p3", "w1", "blocked"))
+            chat.onMessage("""{"t":"chat","pane":"w1:p3","reset":true,"guessed":false,"items":[{"id":"a1","kind":"assistant","text":"May I run the tests?"}]}""")
+            if (savedFirst) {
+                scope.advanceUntilIdle()
+                assertNotNull(cache.load("b1", "w1:p3"))
+            }
+            chat.helpers(setOf("w1:p3"))
+            chat.close()
+            scope.advanceUntilIdle()
+            assertNull(cache.load("b1", "w1:p3"))
+        }
+    }
+
+    @Test fun `offline, a helper's chat does not promise to send later`() {
+        assertTrue(offlineWords(true, 0, 0, "test")!!.contains("what you send waits"))
+        assertFalse(offlineWords(true, 0, 0, "test", helper = true)!!.contains("waits"))
     }
 }

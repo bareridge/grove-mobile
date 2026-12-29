@@ -2130,6 +2130,8 @@
       return;
     }
     if (!p) return showClosed("This pane was closed.");
+    // A helper that was only out of sight (its bridge dropped and returned) hasn't ended after all.
+    if (openHelper && $("closed").textContent === "This helper has ended.") $("closed").hidden = true;
     $("pane-name").textContent = p.name;
     $("pane-sub").textContent = [multi() && p.grove ? groveName(p.grove) : "", p.workspace, p.tab].filter(Boolean).join(" › ");
     const pill = $("pane-status");
@@ -2140,11 +2142,12 @@
     $("diff-btn").hidden = !p.agent || !!openHelper || !Diff.supported(bridges && bridges.infoOf(current));
   }
 
-  const typed = new Map(); // pane id -> what was in the box when going to a helper or back
+  // Each pane's unsent words are its own: kept when it is left, however it is left, and put back when it is opened.
+  const typed = new Map(); // pane id -> what was in its box
   function openPane(id) {
     const from = current;
-    if (from && from !== id) {
-      typed.set(from, $("text").value);
+    if (from !== id) {
+      if (from) typed.set(from, $("text").value);
       $("text").value = typed.get(id) || "";
       autosize();
     }
@@ -2209,9 +2212,9 @@
   function closePane() {
     send({ t: "unwatch" });
     send({ t: "unchat" });
+    if (current) typed.set(current, $("text").value);
+    $("text").value = "";
     current = null;
-    // What was being written to a helper is not for whatever opens next.
-    if (openHelper) $("text").value = "";
     openHelper = null;
     $("pad").hidden = true;
     $("pad-toggle").setAttribute("aria-expanded", "false");

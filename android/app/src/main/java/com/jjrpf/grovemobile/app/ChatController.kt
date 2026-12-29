@@ -76,6 +76,7 @@ class ChatController(
     /** A helper's chat is only passing through: it isn't saved on the phone (it is no chat-list entry), and what
      *  you write is sent at once, since the outbox waits for panes the session lists and it mostly doesn't list a helper's. */
     private var passing = false
+    @Volatile private var helperPanes: Set<String> = emptySet()
     private var saving: Job? = null
     /** Called after the chat was written to the phone. */
     var onSaved: (() -> Unit)? = null
@@ -111,6 +112,23 @@ class ChatController(
                 stateFlow.value = now.fromCache(saved)
                 if (info?.agent.isNullOrEmpty()) info = saved.info.copy(savedAt = 0, bytes = 0)
             }
+        }
+    }
+
+    /** The board's helpers' panes. One opened before the board named it (from a notification) was an ordinary chat:
+     *  what that saved, or was about to, is dropped. */
+    fun helpers(panes: Set<String>) {
+        helperPanes = panes
+        if (info?.pane in panes) {
+            saving?.cancel()
+            info = null
+            passing = true
+        }
+        val c = cache ?: return
+        if (panes.isEmpty()) return
+        scope.launch {
+            // Every one is tried, so no short circuit.
+            if (withContext(io) { panes.count { c.delete(bridge.id, it) } } > 0) onSaved?.invoke()
         }
     }
 
@@ -162,7 +180,8 @@ class ChatController(
         val c = cache ?: return
         // What came from the phone itself needn't be written back; an empty chat isn't worth keeping.
         if (st.savedAt > 0 || st.items.isEmpty()) return
-        withContext(io) { c.save(i, st.items, st.meta) }
+        // Asked again on the way out: the board may have named it a helper's while this save waited.
+        withContext(io) { if (i.pane !in helperPanes) c.save(i, st.items, st.meta) }
         onSaved?.invoke()
     }
 
