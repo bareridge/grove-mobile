@@ -1,11 +1,12 @@
 // Drives the real app in headless Chromium against a real bridge, with a fake herdr, grove,
 // gh and Jira. Run with `bun run e2e [screenshot-dir]`. Needs Chromium (or CHROME=/path).
-import { mkdirSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startBridge } from "grove-bridge/bridge/server";
 import { mobile, type MobileExtension } from "grove-bridge/bridge/mobile";
 import { startFakeHerdr } from "../fake-herdr";
-import { DEMO_DOC_B, DEMO_PANES, DEMO_PANES_B, DEMO_ROWS, DEMO_WORKSPACES, DEMO_WORKSPACES_B, demoGh, demoGrove, demoGroves, demoHttp, demoJira, demoRooms } from "./demo";
+import { DEMO_DOC_B, DEMO_HELPERS, DEMO_HELPER_SCREEN, DEMO_HELPER_TABS, demoHelperPanes, withHelpers, writeDemoChats, DEMO_PANES, DEMO_PANES_B, DEMO_ROWS, DEMO_WORKSPACES, DEMO_WORKSPACES_B, demoGh, demoGrove, demoGroves, demoHttp, demoJira, demoRooms } from "./demo";
 import { parseGroves } from "grove-bridge/bridge/groves";
 import { launch } from "./cdp";
 import type { Delivery, Payload } from "grove-bridge/bridge/mobile/notify";
@@ -861,6 +862,96 @@ await check("Changes: a turn's diff, a comment on a line, and the comments go to
   await p.eval("history.back()");
   await p.waitFor("document.getElementById('pane').hidden");
 });
+
+// ---- a task's helpers (GH-119), on a bridge of their own ----
+let helpers: any[] = DEMO_HELPERS;
+const helperPanes = [...DEMO_PANES, ...demoHelperPanes()];
+const fakeH = await startFakeHerdr({ panes: helperPanes, workspaces: DEMO_WORKSPACES, tabs: DEMO_HELPER_TABS });
+fakeH.setScreen("w1:p3", DEMO_HELPER_SCREEN);
+const homeH = mkdtempSync(join(tmpdir(), "gm-helpers-"));
+writeDemoChats(homeH);
+const bridgeH = startBridge({
+  host: "127.0.0.1",
+  port: 0,
+  socketPath: fakeH.socketPath,
+  herdrBin: fakeH.herdrBin,
+  webRoot: join(import.meta.dir, "..", "..", "web"),
+  allowUsers: [],
+  allowLocal: true,
+  env: { HOME: homeH, PATH: process.env.PATH },
+  runGrove: withHelpers(demoGrove(calls), () => helpers),
+  runGh: demoGh,
+  jira: demoJira,
+  http: demoHttp,
+  extensions: [mobile({})],
+});
+await bridgeH.ready;
+const helperRowText = () => p.eval<string>("[...document.querySelectorAll('#list .row')].find((x) => x.innerText.includes('GH-142-RateLimiter')).innerText");
+const stageSet = (stage: string) => (helpers = DEMO_HELPERS.map((h) => (h.name === "tests" ? { ...h, stage } : h)));
+const snap = (name: string) => p.shot(join(shots, `${name}.png`));
+
+await check("a task with helpers says how many, needs you for one that waits, and gives them no rows", async () => {
+  await p.goto(`http://127.0.0.1:${bridgeH.server.port}/?layout=two`);
+  await p.waitFor("!!document.querySelector('#list .chip.helpers')");
+  expect((await helperRowText()).includes("3 helpers"), await helperRowText());
+  expect((await p.eval<number>("document.querySelectorAll('#list .chip.helpers').length")) === 1, "a task without helpers shows a count");
+  const t = await body();
+  expect(!t.includes("Other agents") && !t.includes("Tests for the limiter"), "a helper has a row of its own");
+  expect((await p.text("#badge")) === "2", `the badge says ${await p.text("#badge")}: the blocked agent and the task whose helper waits`);
+  await snap("h1-card");
+});
+await check("the list names each helper, its part and its state, and a queued one opens nothing", async () => {
+  await p.click("#list .chip.helpers");
+  await sheetOpen();
+  const t = await p.text("#sheet-card");
+  for (const s of ["tests", "Write the tests for the rate limiter", "Waiting for you", "docs", "Waiting to start", "bench", "Working · merged"]) expect(t.includes(s), `missing "${s}" in ${t}`);
+  expect(await p.eval<boolean>("[...document.querySelectorAll('#sheet-card .menu-item')].find((x) => x.innerText.startsWith('docs')).disabled"), "a queued helper can be opened");
+  await snap("h2-list");
+  for (const [stage, words] of [["waiting_leader", "Waiting for the task's agent"], ["done", "Done"], ["stopped", "Stopped"], ["hibernating", "hibernating"]]) {
+    stageSet(stage);
+    await p.waitFor(`document.querySelector('#sheet-card .helper-stage').innerText === ${JSON.stringify(words)}`, 9000);
+    expect((await p.eval<boolean>("document.querySelector('#sheet-card .menu-item').disabled")) === (stage === "stopped"), `${stage}: opens or not`);
+  }
+  stageSet("waiting_user");
+  await p.waitFor("document.querySelector('#sheet-card .helper-stage').innerText === 'Waiting for you'", 9000);
+});
+await check("a helper's prompt is answered under its name, and Back goes to the task's agent", async () => {
+  await p.clickText("tests", "#sheet-card", ".menu-item");
+  await p.waitFor("!document.getElementById('prompt').hidden", 9000);
+  expect((await p.text("#pane-name")) === "tests", await p.text("#pane-name"));
+  expect((await p.text(".prompt-head")).toLowerCase() === "tests is waiting for you", await p.text(".prompt-head"));
+  expect((await p.text("#helper-bar")).includes("Helper of GH-142-RateLimiter"), await p.text("#helper-bar"));
+  await snap("h3-prompt");
+  const before = fakeH.calls.length;
+  await p.clickText("Yes", "#prompt-options", ".opt");
+  const typed = () => fakeH.calls.slice(before).filter((c) => c.method.startsWith("pane.send") && c.params.pane_id === "w1:p3");
+  for (let i = 0; i < 60 && !typed().length; i++) await Bun.sleep(50);
+  expect(typed().length, "the choice didn't reach the helper's pane");
+  await p.eval("history.back()");
+  await p.waitFor("document.getElementById('helper-bar').innerText.includes('3 helpers')", 9000);
+  expect((await p.text("#pane-name")) !== "tests", "Back didn't go to the task");
+  await p.eval("history.back()");
+  await p.waitFor("document.getElementById('pane').hidden");
+});
+await check("a helper that ends while its chat is open says so, and leads back to the task", async () => {
+  await p.click("#list .chip.helpers");
+  await sheetOpen();
+  await p.clickText("bench", "#sheet-card", ".menu-item");
+  await p.waitFor("document.getElementById('helper-bar').innerText.includes('Helper of')");
+  await snap("h4-chat");
+  helpers = DEMO_HELPERS.filter((h) => h.name !== "bench");
+  helperPanes.splice(helperPanes.findIndex((x) => x.pane_id === "w1:p4"), 1);
+  fakeH.push({ event: "pane.closed", data: { pane_id: "w1:p4" } });
+  await p.waitFor("document.getElementById('helper-bar').innerText.includes('Ended')", 12000);
+  expect((await p.text("#closed")).includes("This helper has ended."), await p.text("#closed"));
+  await p.clickText("Back to the task", "#helper-bar", "button");
+  await p.waitFor("document.getElementById('helper-bar').innerText.includes('2 helpers')", 9000);
+  await p.click("#back");
+  await p.waitFor("document.getElementById('pane').hidden");
+});
+bridgeH.stop();
+fakeH.close();
+rmSync(homeH, { recursive: true, force: true });
 
 console.log(failed ? `\n${failed} check(s) failed` : "\nall checks passed");
 browser.close();

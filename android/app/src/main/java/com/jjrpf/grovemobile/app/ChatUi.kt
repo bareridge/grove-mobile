@@ -78,7 +78,7 @@ import androidx.compose.ui.unit.sp
 fun ChatScreen(client: BridgeClient, pane: Pane, onTerminal: () -> Unit, draft: String = "", onDraftUsed: () -> Unit = {}, onMore: (() -> Unit)? = null, moreLabel: CharSequence = own("Worktree actions"), secrets: SecretsController? = null, worktree: String? = null, onBack: () -> Unit) {
     val chat = client.chat
     val st by chat.state.collectAsState()
-    androidx.compose.runtime.DisposableEffect(pane.id) { chat.open(pane.id, pane); onDispose { chat.close() } }
+    androidx.compose.runtime.DisposableEffect(pane.id, pane.helper) { chat.open(pane.id, pane); onDispose { chat.close() } }
     val conn by client.conn.collectAsState()
     val pending by chat.pending.collectAsState(emptyList())
     val sendingKey by (client.outbox?.sending ?: kotlinx.coroutines.flow.MutableStateFlow<String?>(null)).collectAsState()
@@ -179,7 +179,7 @@ fun ChatScreen(client: BridgeClient, pane: Pane, onTerminal: () -> Unit, draft: 
     val onPaste: (Uri, String) -> Unit = { u, mime -> attachUri(u, nameOf(u) ?: AttachNames.pasted(mime, stamp(), pasted++)) }
 
     Column(Modifier.fillMaxSize().background(Bg).statusBarsPadding()) {
-        PaneHeader((if (pane.agent.isEmpty()) pane.name else LocalAgents.current.book.label(client.bridge.id, pane)).ifEmpty { "Terminal" }, paneSub(pane), pane.status, onBack, onMore, moreLabel)
+        PaneHeader((if (pane.agent.isEmpty() || pane.helper.isNotEmpty()) pane.name else LocalAgents.current.book.label(client.bridge.id, pane)).ifEmpty { "Terminal" }, paneSub(pane), pane.status, onBack, onMore, moreLabel)
         PaneModes(terminal = false, onChat = {}, onTerminal = onTerminal)
         Box(Modifier.weight(1f).fillMaxWidth()) {
         LazyColumn(Modifier.fillMaxSize().backdropSource(backdrop), state = list, contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = dockHeight + 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -205,7 +205,7 @@ fun ChatScreen(client: BridgeClient, pane: Pane, onTerminal: () -> Unit, draft: 
                     }
                 }
             }
-            st.prompt?.let { p -> item(key = "prompt") { PromptCard(p, onChoose = chat::choose, onKeys = chat::keys) } }
+            st.prompt?.let { p -> item(key = "prompt") { PromptCard(p, onChoose = chat::choose, onKeys = chat::keys, from = pane.helper) } }
             if (working) item(key = "working") { Row(Modifier.semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically) { CircularProgressIndicator(Modifier.size(16.dp).clearAndSetSemantics {}, strokeWidth = 2.dp, color = Accent); Spacer(Modifier.width(8.dp)); Text(own("Working…"), color = Quiet) } }
         }
         Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().onSizeChanged { dockHeight = with(density) { it.height.toDp() } }) {
@@ -444,9 +444,10 @@ private fun CardView(c: ChatCard) {
 
 /** A permission ask or question on the agent's screen: its choices as buttons, or arrow keys when they couldn't be read. */
 @Composable
-internal fun PromptCard(p: ScreenPrompt, onChoose: (PromptOption) -> Unit, onKeys: (List<String>) -> Unit) {
+internal fun PromptCard(p: ScreenPrompt, onChoose: (PromptOption) -> Unit, onKeys: (List<String>) -> Unit, from: String = "") {
     Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Surface)) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (from.isNotEmpty()) Text(waitsFor(from), color = Warn, style = MaterialTheme.typography.labelLarge)
             if (p.context.isNotEmpty()) SelectionContainer { Text(p.context, fontFamily = FontFamily.Monospace, fontSize = 12.sp) }
             if (p.options.isNotEmpty()) {
                 for (o in p.options) OutlinedButton(onClick = { onChoose(o) }, Modifier.fillMaxWidth()) { Text(o.label, fontWeight = if (o.index == p.selected) FontWeight.Bold else FontWeight.Normal) }

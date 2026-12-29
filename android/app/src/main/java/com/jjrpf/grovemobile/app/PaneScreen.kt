@@ -106,7 +106,7 @@ fun PaneScreen(
 
     Column(Modifier.fillMaxSize().background(Bg).imePadding()) {
         Column(Modifier.statusBarsPadding()) {
-            PaneHeader((if (pane.agent.isEmpty()) pane.name else LocalAgents.current.book.label(client.bridge.id, pane)).ifEmpty { "Terminal" }, paneSub(pane), pane.status, onBack, onMore, moreLabel)
+            PaneHeader((if (pane.agent.isEmpty() || pane.helper.isNotEmpty()) pane.name else LocalAgents.current.book.label(client.bridge.id, pane)).ifEmpty { "Terminal" }, paneSub(pane), pane.status, onBack, onMore, moreLabel)
             if (onChat != null) PaneModes(terminal = true, onChat = onChat, onTerminal = {})
         }
         // A tap on the screen in direct mode brings the keyboard up, as on a desktop terminal.
@@ -117,7 +117,7 @@ fun PaneScreen(
         Terminal(link, Modifier.weight(1f).fillMaxWidth().then(tapToType))
         notice?.let { Text(it, color = Warn, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)) }
         problem?.let { Text(it, color = Bad, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)) }
-        prompt?.let { PromptCard(it, onChoose = link::choose) }
+        prompt?.let { PromptCard(it, onChoose = link::choose, from = pane.helper) }
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 8.dp, end = 8.dp, top = 6.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             KeyGrid(armed, more) { k ->
                 when {
@@ -311,9 +311,9 @@ private fun ComposedBox(link: PaneLink, pane: Pane, enterAfter: Boolean) {
 }
 
 @Composable
-private fun PromptCard(p: ScreenPrompt, onChoose: (PromptOption) -> Unit) {
+private fun PromptCard(p: ScreenPrompt, onChoose: (PromptOption) -> Unit, from: String = "") {
     Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp).background(Panel, RoundedCornerShape(10.dp)).padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(own("Waiting for you"), color = Warn, style = MaterialTheme.typography.labelLarge)
+        Text(if (from.isEmpty()) own("Waiting for you") else waitsFor(from), color = Warn, style = MaterialTheme.typography.labelLarge)
         if (p.context.isNotBlank()) Text(p.context.trim().takeLast(600), style = TermText, color = MaterialTheme.colorScheme.onSurface)
         if (p.options.isEmpty()) Text(own("The choices couldn't be read. Use the keys below, or Esc."), color = Quiet, style = MaterialTheme.typography.bodySmall)
         p.options.forEach { o ->

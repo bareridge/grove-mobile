@@ -299,7 +299,7 @@
           at: Math.max(...boards.map(({ d }) => d.at || 0)),
           remote: boards.some(({ d }) => d.remote),
           herdr: boards.every(({ d }) => d.herdr),
-          rows: boards.flatMap(({ b, d }) => (d.rows || []).map((r) => ({ ...tag(b, r), id: qualify(b.id, r.id), workspace: r.workspace ? qualify(b.id, r.workspace) : r.workspace }))),
+          rows: boards.flatMap(({ b, d }) => (d.rows || []).map((r) => ({ ...tag(b, r), id: qualify(b.id, r.id), workspace: r.workspace ? qualify(b.id, r.workspace) : r.workspace, ...(r.helpers ? { helpers: r.helpers.map((h) => ({ ...h, pane: h.pane ? qualify(b.id, h.pane) : "" })) } : {}) }))),
           reviews,
           mine,
           notes: [...boards.flatMap(({ b, d }) => (d.notes || []).map((n) => (several() ? `${label(b)}: ${n}` : n))), ...notes],

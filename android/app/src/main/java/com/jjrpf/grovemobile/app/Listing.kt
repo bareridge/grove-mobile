@@ -102,7 +102,7 @@ fun boardList(bridgeId: String, rows: List<Row>, panes: List<Pane>, book: AgentB
     // A row placed in Pinned that the search hides is listed nowhere.
     val others = ordered.filter { it.id !in sectionIds && (places == null || groupOf(it) != "pinned") }
 
-    val claimed = rows.flatMap { panesOf(it, panes) }.map { it.id }.toSet()
+    val claimed = claimedPanes(rows, panes)
     val free = panes.filter { it.id !in claimed && paneMatches(it, book.label(bridgeId, it), query) }
     val panePlaces = sort?.let { s ->
         free.filter { it.agent.isNotEmpty() }.associate { p ->

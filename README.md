@@ -233,6 +233,10 @@ The phone mirrors `grove tui`. **Grove** lists every worktree with its agent, ti
 
 Jira needs `JIRA_SITE`, `JIRA_EMAIL` and `JIRA_API_TOKEN` in the bridge's environment. GitHub uses `gh`.
 
+### Helpers
+
+A task whose agent has helpers ([`grove helper`](https://github.com/bareridge/grove)) says **3 helpers** on its card and under the header of its agent's chat or screen. Helpers get no card, list entry or count of their own. The chip opens the list: each helper's name, its part of the work and where it stands (*Waiting to start*, *Working*, *Waiting for the task's agent*, *Waiting for you*, *Done*, *Stopped*; a stage this app doesn't know is shown as it is). A tap opens its chat, or its live screen where it has none; a queued or stopped one opens nothing. **‹ Back to the task** (or Back) returns to the task's agent. While a helper waits for you its task is under **Needs you**, the chip turns amber, and its prompt, answered in its chat, says whose it is. A helper's chat is not saved on the phone. All of this needs a grove and bridge that send helpers; with older ones, or a task without helpers, nothing changes.
+
 ### More than one grove
 
 One bridge can serve several groves on its machine. The common case is a Windows PC with WSL: Windows and WSL each have their own grove, with their own repos and worktrees, and the same repo can be in both. `GM_GROVES` lists them as JSON:

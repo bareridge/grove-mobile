@@ -15,6 +15,7 @@
 
   let bridges = null; // every bridge this phone talks to (web/bridges.js)
   let view = { connected: false, panes: [] };
+  let allView = view; // as the bridges sent it: `view` is it without the helpers' panes
   let current = null; // pane id being viewed
   let mode = "term"; // "chat" or "term"
   const Chat = window.GMChat;
@@ -86,7 +87,8 @@
     switch (m.t) {
       case "session":
         noteVersion(m.version);
-        view = m.view;
+        allView = m.view;
+        applyView();
         if (openWanted && paneById(openWanted)) {
           const id = openWanted;
           openWanted = null;
@@ -169,6 +171,19 @@
           groveBoard = m.board;
           groveError = "";
         } else if (m.error) groveError = m.error;
+        applyView();
+        if (helpersPaint && !$("sheet").hidden) helpersPaint();
+        if (current) {
+          renderPaneHeader();
+          if (paneById(current)) Chat.status(paneById(current).status);
+          flushQueues();
+          renderQueue();
+        }
+        if (openWanted && paneById(openWanted)) {
+          const id = openWanted;
+          openWanted = null;
+          setTimeout(() => openPane(id));
+        }
         if (tab === "grove" || tab === "epic") renderList();
         else renderGrovePick();
         if (settingsPaint) settingsPaint();
@@ -324,7 +339,9 @@
     const blockedPanes = view.panes.filter((p) => p.agent && p.status === "blocked");
     // A blocked agent is counted by its pane; one whose pane the bridge can't see (a grove's
     // own herdr it can't reach, or doesn't read) is counted by its row.
-    const waiting = groveBoard ? groveBoard.rows.filter((r) => (r.needsYou && r.agentTop !== "blocked") || (r.agentTop === "blocked" && !grovePanes(r, view.panes).length)).length : 0;
+    // A task with helpers can be blocked by one of them, whose pane isn't counted: then its row is.
+    const rowWaits = (r) => (r.helpers ? (r.needsYou || r.agentTop === "blocked") && !grovePanes(r, view.panes).some((p) => p.status === "blocked") : (r.needsYou && r.agentTop !== "blocked") || (r.agentTop === "blocked" && !grovePanes(r, view.panes).length));
+    const waiting = groveBoard ? groveBoard.rows.filter(rowWaits).length : 0;
     const blocked = blockedPanes.length + waiting;
     const badge = $("badge");
     badge.textContent = String(blocked);
@@ -533,6 +550,107 @@
   function grovePanes(r, panes) {
     return r.workspace ? panes.filter((p) => p.workspace_id === r.workspace) : [];
   }
+  // ---- a task's helpers (`grove helper`): no row, pane or count of their own, only "3 helpers"
+  // on their task and the list behind it. An older grove or bridge sends none.
+  const helpersOf = (r) => r.helpers || [];
+  const STAGES = { queued: "Waiting to start", working: "Working", waiting_leader: "Waiting for the task's agent", waiting_user: "Waiting for you", done: "Done", stopped: "Stopped" };
+  /** A stage in plain words; one this app doesn't know is shown as it is. */
+  const stageWords = (s) => STAGES[s] || s || "";
+  const helperOpens = (h) => !!h.pane && h.stage !== "queued" && h.stage !== "stopped";
+  /** {row, helper} for a helper's pane id, or null. */
+  function helperAt(id) {
+    for (const r of (groveBoard && groveBoard.rows) || []) {
+      const h = helpersOf(r).find((x) => x.pane && x.pane === id);
+      if (h) return { row: r, helper: h };
+    }
+    return null;
+  }
+  /** `view` is what the bridges sent less the helpers' panes: the session lists one while it waits at a prompt. */
+  function applyView() {
+    const ids = new Set(((groveBoard && groveBoard.rows) || []).flatMap((r) => helpersOf(r).map((h) => h.pane).filter(Boolean)));
+    view = ids.size ? { ...allView, panes: allView.panes.filter((p) => !ids.has(p.pane_id)) } : allView;
+  }
+  /** A helper's pane as its chat or screen wants it: the session's while it lists it, else from the row. */
+  function helperPane({ row: r, helper: h }) {
+    const listed = allView.panes.find((p) => p.pane_id === h.pane);
+    const status = listed ? listed.status : h.stage === "waiting_user" ? "blocked" : h.stage === "working" ? "working" : "idle";
+    return { ...(listed || {}), pane_id: h.pane, name: h.name, workspace: r.folder, tab: "", grove: r.grove, agent: h.agent, agent_id: h.agent, status, chat: h.chat };
+  }
+  function helpersChip(r) {
+    const n = helpersOf(r).length;
+    const waits = helpersOf(r).some((h) => h.stage === "waiting_user");
+    const chip = el("span", "chip small helpers" + (waits ? " warn" : ""), n === 1 ? "1 helper" : `${n} helpers`);
+    chip.setAttribute("role", "button");
+    chip.tabIndex = 0;
+    return chip;
+  }
+  let helpersPaint = null; // redraws the helpers' list while it is open
+  function helpersSheet(rowId) {
+    const paint = () => {
+      const r = groveBoard && groveBoard.rows.find((x) => x.id === rowId);
+      if (!r || !helpersOf(r).length) return closeSheet();
+      const card = $("sheet-card");
+      card.textContent = "";
+      card.append(el("h2", "", "Helpers"), el("p", "hint", r.folder));
+      const menu = el("div", "menu helper-list");
+      for (const h of helpersOf(r)) {
+        const b = el("button", "menu-item");
+        b.disabled = !helperOpens(h);
+        b.append(el("span", "helper-name", h.name));
+        if (h.task) b.append(el("small", "helper-task", h.task));
+        const words = [stageWords(h.stage), h.merged ? "merged" : ""].filter(Boolean).join(" · ");
+        if (words) b.append(el("small", "helper-stage" + (h.stage === "waiting_user" ? " waits" : ""), words));
+        b.onclick = () => (closeSheet(), openPane(h.pane));
+        menu.append(b);
+      }
+      const close = el("button", "btn", "Close");
+      close.style.marginTop = "12px";
+      close.style.width = "100%";
+      close.onclick = closeSheet;
+      card.append(menu, close);
+    };
+    openSheet(() => {});
+    helpersPaint = paint;
+    paint();
+  }
+  let openHelper = null; // {row, helper} while the open pane is a helper's, kept once it has ended
+  /** The task's own agent's pane, for the way back from its helper. */
+  function taskPane(at) {
+    const r = ((groveBoard && groveBoard.rows) || []).find((x) => x.id === at.row.id) || at.row;
+    const mine = grovePanes(r, view.panes);
+    return mine.length ? urgent(mine).pane_id : "";
+  }
+  /** Under the pane's header: whose helper this is and the way back, or the task's own helpers. */
+  function renderHelperBar() {
+    const bar = $("helper-bar");
+    const p = current && paneById(current);
+    const now = current && helperAt(current);
+    if (now) openHelper = now;
+    const at = openHelper;
+    bar.textContent = "";
+    const row = !at && p && groveBoard && groveBoard.rows.find((r) => helpersOf(r).length && grovePanes(r, view.panes).some((x) => x.pane_id === current));
+    bar.hidden = !at && !row;
+    document.querySelector(".prompt-head").textContent = at ? `${at.helper.name} is waiting for you` : "Needs your answer";
+    if (at) {
+      const back = el("button", "link-btn", "‹ Back to the task");
+      back.type = "button";
+      back.onclick = () => {
+        const id = taskPane(at);
+        if (id) openPane(id);
+        else leavePane();
+      };
+      bar.append(back, el("span", "", `${now ? "Helper of" : "Ended · helper of"} ${at.row.folder}`));
+    } else if (row) {
+      const chip = helpersChip(row);
+      chip.onclick = () => helpersSheet(row.id);
+      bar.append(chip);
+    }
+  }
+  let toList = false; // the header's button leaves a helper for the list, not for its task
+  function leavePane() {
+    toList = true;
+    history.back();
+  }
   function groveRow(r, panes, nested) {
     const b = el("button", "row" + (nested ? " nested" : ""));
     const av = el("span", "avatar", (r.repo || "?").charAt(0).toUpperCase());
@@ -560,6 +678,12 @@
     if (r.summary) {
       const t = el("div", "row-title2", r.summary);
       main.append(t);
+    }
+    // On a line of its own, so it never cuts the folder's name short.
+    if (helpersOf(r).length) {
+      const chip = helpersChip(r);
+      chip.onclick = (e) => (e.stopPropagation(), helpersSheet(r.id));
+      main.append(chip);
     }
     const end = el("span", "row-end");
     for (const pb of pluginBadges(r)) end.append(pb);
@@ -1726,6 +1850,7 @@
   // ---- sheets: new space, space menu, settings --------------------------------
   let sheetCancel = null;
   function openSheet(build, onCancel) {
+    helpersPaint = null;
     sheetCancel = onCancel || null;
     const card = $("sheet-card");
     card.textContent = "";
@@ -1992,11 +2117,18 @@
 
   // ---- pane view ------------------------------------------------------------
   function paneById(id) {
-    return view.panes.find((p) => p.pane_id === id);
+    const at = helperAt(id);
+    return at ? helperPane(at) : view.panes.find((p) => p.pane_id === id);
   }
   function renderPaneHeader() {
     if (!current) return;
     const p = paneById(current);
+    renderHelperBar();
+    if (!p && openHelper) {
+      $("closed").textContent = "This helper has ended.";
+      $("closed").hidden = false;
+      return;
+    }
     if (!p) return showClosed("This pane was closed.");
     $("pane-name").textContent = p.name;
     $("pane-sub").textContent = [multi() && p.grove ? groveName(p.grove) : "", p.workspace, p.tab].filter(Boolean).join(" › ");
@@ -2005,10 +2137,18 @@
     pill.className = `pill ${p.status}`;
     pill.hidden = !p.agent;
     // Only where the bridge lists the extension that serves it; an older bridge never sees the button.
-    $("diff-btn").hidden = !p.agent || !Diff.supported(bridges && bridges.infoOf(current));
+    $("diff-btn").hidden = !p.agent || !!openHelper || !Diff.supported(bridges && bridges.infoOf(current));
   }
 
+  const typed = new Map(); // pane id -> what was in the box when going to a helper or back
   function openPane(id) {
+    const from = current;
+    if (from && from !== id) {
+      typed.set(from, $("text").value);
+      $("text").value = typed.get(id) || "";
+      autosize();
+    }
+    openHelper = helperAt(id);
     current = id;
     const opened = paneById(id);
     if (opened && opened.status === "done") {
@@ -2018,7 +2158,8 @@
     $("inbox").hidden = true;
     $("pane").hidden = false;
     $("closed").hidden = true;
-    history.pushState({ pane: id }, "", `#${encodeURIComponent(id)}`);
+    // One pane at a time in the history, so Back from a pane is the list however it was reached.
+    history[from ? "replaceState" : "pushState"]({ pane: id }, "", `#${encodeURIComponent(id)}`);
     renderPaneHeader();
     commands = [];
     meta = null;
@@ -2069,6 +2210,9 @@
     send({ t: "unwatch" });
     send({ t: "unchat" });
     current = null;
+    // What was being written to a helper is not for whatever opens next.
+    if (openHelper) $("text").value = "";
+    openHelper = null;
     $("pad").hidden = true;
     $("pad-toggle").setAttribute("aria-expanded", "false");
     renderList();
@@ -2571,7 +2715,7 @@
   };
   $("zoom-in").onclick = () => zoom(1);
   $("zoom-out").onclick = () => zoom(-1);
-  $("back").onclick = () => history.back();
+  $("back").onclick = leavePane;
   $("compose").addEventListener("submit", submit);
   $("text").addEventListener("input", () => {
     autosize();
@@ -2581,7 +2725,15 @@
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing && matchMedia("(pointer: fine)").matches) submit(e);
   });
   window.addEventListener("popstate", () => {
-    if (current) closePane();
+    const at = openHelper;
+    const leaving = toList;
+    toList = false;
+    if (!current) return;
+    // Back from a helper is its task's agent, unless the header's button asked for the list.
+    const task = !leaving && at ? taskPane(at) : "";
+    if (!task) return closePane();
+    history.pushState({ pane: task }, "", `#${encodeURIComponent(task)}`);
+    openPane(task);
   });
   window.addEventListener("resize", fit);
 

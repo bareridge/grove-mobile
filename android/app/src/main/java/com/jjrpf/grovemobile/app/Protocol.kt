@@ -12,7 +12,9 @@ data class Pane(val id: String, val workspaceId: String, val workspace: String, 
     /** The terminal title the agent set (Claude Code's is its conversation's name). */
     val title: String = "",
     /** The agent's own session id, when herdr knows it (`session.kind` "id"). */
-    val sessionId: String = "")
+    val sessionId: String = "",
+    /** The helper's name, when this is a helper's pane as its task's row names it (Helpers.kt); "" for any other. */
+    val helper: String = "")
 
 data class SessionView(val connected: Boolean, val error: String, val panes: List<Pane>)
 
@@ -59,7 +61,12 @@ data class Row(
     val modes: List<AgentMode> = emptyList(),
     /** Its pin, name and use as grove keeps them (`grove pins`); null from a grove without it. */
     val kept: Kept? = null,
+    /** The task's helpers; empty for a task with none, and from an older grove. */
+    val helpers: List<Helper> = emptyList(),
 )
+
+/** One of a task's helpers (`helpers[]`): its part, where it stands as grove says it, and the pane to open ("" for none). */
+data class Helper(val name: String, val task: String = "", val stage: String = "", val merged: Boolean = false, val agent: String = "", val pane: String = "", val chat: Boolean = false)
 
 /** One entry of a row's `modes`: [agent] kind, its [mode] now, and what [native] setting it maps to and [from] where it was read. */
 data class AgentMode(val agent: String, val mode: String, val native: String = "", val from: String = "")
@@ -140,6 +147,7 @@ private fun row(o: JSONObject) = Row(
     ticketUrl = o.str("ticketUrl"), ahead = o.int("ahead"), behind = o.int("behind"), dirty = o.int("dirty"), base = o.str("base"), removing = o.bool("removing"),
     modes = o.optJSONArray("modes").mapObjects { AgentMode(it.str("agent"), it.str("mode"), it.str("native"), it.str("from")) }.filter { it.mode.isNotEmpty() },
     kept = Pins.keptOf(o),
+    helpers = o.optJSONArray("helpers").mapObjects { Helper(it.str("name"), it.str("task"), it.str("stage"), it.bool("merged"), it.str("agent"), it.str("pane"), it.bool("chat")) }.filter { it.name.isNotEmpty() },
 )
 
 private fun callId(m: JSONObject): Int? = if (m.isNull("id")) null else m.optInt("id")

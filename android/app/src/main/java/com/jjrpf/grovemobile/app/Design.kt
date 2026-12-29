@@ -591,6 +591,8 @@ fun WithHaptics(level: String, content: @Composable () -> Unit) = CompositionLoc
 @Composable
 fun PaneHeader(title: String, sub: String, status: String, onBack: () -> Unit, onMore: (() -> Unit)? = null, moreLabel: CharSequence = own("Worktree actions")) {
     val buzz = rememberBuzz()
+    val bar = LocalPaneBar.current
+    Column {
     Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Box(Modifier.size(42.dp).clip(CircleShape).clickable(role = Role.Button, onClickLabel = own("Back to the list")) { buzz(); onBack() }.semantics { contentDescription = own("Back to the list") }, contentAlignment = Alignment.Center) { Icon(IconKind.Inbox, Accent, 26.dp) }
         Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -605,6 +607,8 @@ fun PaneHeader(title: String, sub: String, status: String, onBack: () -> Unit, o
         Text(status.replaceFirstChar { it.uppercase() }.ifEmpty { "Idle" }, Modifier.defaultMinSize(minWidth = 42.dp).background(bg, RoundedCornerShape(12.dp)).padding(horizontal = 10.dp, vertical = 5.dp), color = fg, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
         // The worktree's sheet (finish, mode, usage, remove...), the same one a row's long-press opens.
         if (onMore != null) Box(Modifier.size(42.dp).clip(CircleShape).clickable(role = Role.Button, onClickLabel = moreLabel) { buzz(); onMore() }.semantics { contentDescription = moreLabel }, contentAlignment = Alignment.Center) { Icon(IconKind.More, OnBg, 24.dp) }
+    }
+    bar?.invoke()
     }
 }
 

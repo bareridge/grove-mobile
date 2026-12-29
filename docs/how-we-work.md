@@ -299,6 +299,12 @@ Typing into an agent mid-turn interrupts it, so a prompt written while a pane's 
 - **`together` has a smaller limit.** One message carries a vault file and an input file; two 5 MiB files are about 14 MB against a 16 MiB socket message, so a file that is remembered and sent in one go is held to 5.8 MB.
 - **Built (GH-85): saving a stored file to the phone.** A bridge's `vault.result` for a stored file carries `kind: "file"` and `filename` (`docs/bridge-protocol.md`, "Files as secrets"); a bridge that doesn't say so keeps today's text `reveal`. `VaultController.revealItem` returns `Revealed.File` (one `PickedSecretFile` owner, wiped on save, dismiss, or leaving the page), never putting bytes on the clipboard or in `VaultUi`. `textPreview` decodes only small (<= 64 KiB) valid UTF-8 with no ISO control bytes (allowing `\n`, `\r`, `\t`), so binary data is never previewed. **Save to phone** uses the system's `CreateDocument` dialog so nothing is written until the person picks a place; `SaveSink`/`DocumentSink` writes in chunks off the main thread with a **Cancel** and cleans up any half-written document by deleting it, or renaming it to `.incomplete` when the provider can't delete.
 
+## Helpers are almost hidden (#119)
+
+A task's helpers work for its agent, not for the person, so the app shows a count on the task and nothing else until it is tapped. They come on the task's board row (`helpers[]`); the session lists a helper's pane only while it waits at a prompt, and the app takes it out of every list by the ids the row names, so it is never a second agent or a draft's target. What a helper is doing and whether its task needs you are grove's words; the app draws them.
+
+Two choices the issue did not settle: a helper's chat is not saved on the phone or queued offline (it would become a chat-list entry, and the outbox waits for panes the session lists), and Back from a helper always goes to its task's agent, however it was opened.
+
 ## Keep it generic
 
 grove-mobile is a personal project that also gets used at work, so it stays clean of anything work-specific:

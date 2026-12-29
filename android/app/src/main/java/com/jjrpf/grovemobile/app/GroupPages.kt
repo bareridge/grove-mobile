@@ -52,19 +52,44 @@ fun GroupRoot(model: AppModel, group: LinkedGroup, bridges: List<Bridge>, settin
     var more by remember { mutableStateOf<Row?>(null) }
     var moreContinuing by remember { mutableStateOf<Row?>(null) }
     var moreAgent by remember { mutableStateOf(false) }
+    // As on a bridge's own page: the helper whose pane was opened last, and the task whose helpers are listed.
+    var lastHelper by remember { mutableStateOf<OnBridge<HelperAt>?>(null) }
+    var helpersOf by remember { mutableStateOf<OnBridge<String>?>(null) }
+    val rowsOf = { bridge: String -> members.firstOrNull { it.bridge.id == bridge }?.grove?.rows.orEmpty() }
+    val open = { b: Bridge, id: String ->
+        val h = helperAt(rowsOf(b.id), id)
+        lastHelper = h?.let { OnBridge(b, it) }
+        if (h == null && (openBridge != b.id || openPane != id)) model.client(b).pins.opened(id)
+        openBridge = b.id; openPane = id; terminal = false
+    }
     val o = openBridge?.let { b -> openPane?.let { OpenPane(b, it) } }
     val close = { openBridge = null; openPane = null; terminal = false }
     val client = o?.let { p -> clients.firstOrNull { it.bridge.id == p.bridge } }
     // The pane as its bridge's session has it now; if it vanished, the last we knew, so its screen can say it is gone.
-    val pane = if (o == null || client == null) null else members.firstOrNull { it.bridge.id == o.bridge }?.panes?.firstOrNull { it.id == o.pane } ?: last?.takeIf { it.first == o.bridge && it.second.id == o.pane }?.second
+    val helperNow = o?.let { helperAt(rowsOf(it.bridge), it.pane) }
+    if (helperNow != null && client != null) lastHelper = OnBridge(client.bridge, helperNow)
+    val helper = helperNow ?: lastHelper?.takeIf { it.bridge.id == o?.bridge && it.item.helper.pane == o?.pane }?.item
+    val pane = if (o == null || client == null) null else members.firstOrNull { it.bridge.id == o.bridge }?.panes.orEmpty().let { live ->
+        helper?.let { helperPane(it, live) } ?: live.firstOrNull { it.id == o.pane } ?: last?.takeIf { it.first == o.bridge && it.second.id == o.pane }?.second
+    }
+    val drafts = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
     if (pane != null && client != null) {
         last = client.bridge.id to pane
-        BackHandler { close() }
-        // The worktree's sheet from the pane's header; an agent outside any worktree has its own.
         val member = members.firstOrNull { it.bridge.id == client.bridge.id }
-        val row = rowOf(member?.grove?.rows.orEmpty(), member?.panes.orEmpty(), pane.id)
-        val onMore: (() -> Unit)? = row?.let { r -> { more = r } } ?: if (pane.agent.isNotEmpty()) ({ moreAgent = true }) else null
+        // From a helper, Back is its task's agent; with none open for the task, the list.
+        val toTask = {
+            val row = helper?.let { h -> rowsOf(client.bridge.id).firstOrNull { it.id == h.row.id } ?: h.row }
+            val target = row?.let { openTarget(client.bridge.id, panesOf(it, member?.panes.orEmpty()), model.agents.value) }
+            if (target != null) open(client.bridge, target.id) else close()
+        }
+        BackHandler { if (helper != null) toTask() else close() }
+        // The worktree's sheet from the pane's header; an agent outside any worktree has its own.
+        val row = if (helper != null) null else rowOf(member?.grove?.rows.orEmpty(), member?.panes.orEmpty(), pane.id)
+        val onMore: (() -> Unit)? = row?.let { r -> { more = r } } ?: if (pane.agent.isNotEmpty() && helper == null) ({ moreAgent = true }) else null
         val moreLabel = if (row != null) own("Worktree actions") else own("Actions")
+        val bar: (@Composable () -> Unit)? = if (helper != null) ({ HelperBar(helper, ended = helperNow == null, onBack = toTask) })
+        else row?.takeIf { it.helpers.isNotEmpty() }?.let { r -> { TaskHelpersBar(r) { helpersOf = OnBridge(client.bridge, r.id) } } }
+        drafts.SaveableStateProvider("${client.bridge.id}|${pane.id}") { androidx.compose.runtime.CompositionLocalProvider(LocalPaneBar provides bar) {
         if (pane.chat && !terminal) ChatScreen(client, pane, onTerminal = { terminal = true }, onMore = onMore, moreLabel = moreLabel, secrets = model.secrets(client.bridge), worktree = member?.let { SecretSelect.worktreeOf(pane, it.grove?.rows.orEmpty(), it.panes) }) { close() }
         else {
             val input by model.input.collectAsState()
@@ -76,10 +101,14 @@ fun GroupRoot(model: AppModel, group: LinkedGroup, bridges: List<Bridge>, settin
                 onChat = if (pane.chat) ({ terminal = false }) else null, onMore = onMore, moreLabel = moreLabel,
             ) { close() }
         }
+        } }
+        helpersOf?.let { s -> rowsOf(s.bridge.id).firstOrNull { it.id == s.item && it.helpers.isNotEmpty() }?.let { r ->
+            HelpersSheet(r, onOpen = { helpersOf = null; open(s.bridge, it.pane) }, onClose = { helpersOf = null })
+        } }
         more?.let { r ->
             val info = member?.grove?.groves?.firstOrNull { it.id == r.grove }
             RowSheet(client, r, member?.panes.orEmpty(), groveName = GroupBoard.badge(r.grove, member?.grove?.groves.orEmpty(), client.bridge), epicsOn = false,
-                onOpenPane = { more = null; if (openPane != it.id) client.pins.opened(it.id); openPane = it.id; terminal = false }, onEpic = {}, onClose = { more = null }, focus = pane.takeIf { it.agent.isNotEmpty() },
+                onOpenPane = { more = null; open(client.bridge, it.id) }, onEpic = {}, onClose = { more = null }, focus = pane.takeIf { it.agent.isNotEmpty() },
                 handoffOn = Handoffs.offered(r, info), onContinue = { more = null; moreContinuing = r })
         }
         if (moreAgent) AgentSheet(client.bridge.id, pane, client.bridge.name, onOpenPane = { moreAgent = false }, onClose = { moreAgent = false })
@@ -87,11 +116,14 @@ fun GroupRoot(model: AppModel, group: LinkedGroup, bridges: List<Bridge>, settin
         return
     }
     val start = StartWhere(bridges.map { model.client(it) }, { settings.hidden(it) }) { id -> if (id !in group.members) model.open(id) }
-    GroupHome(group, clients, members, bridges, start, onOpenPane = { b, p -> model.client(b).pins.opened(p.id); openBridge = b.id; openPane = p.id; terminal = false }, model = model, onBack = onBack)
+    GroupHome(group, clients, members, bridges, start, onOpenPane = { b, p -> open(b, p.id) }, model = model, onBack = onBack, onHelpers = { b, r -> helpersOf = OnBridge(b, r.id) })
+    helpersOf?.let { s -> rowsOf(s.bridge.id).firstOrNull { it.id == s.item && it.helpers.isNotEmpty() }?.let { r ->
+        HelpersSheet(r, onOpen = { helpersOf = null; open(s.bridge, it.pane) }, onClose = { helpersOf = null })
+    } }
 }
 
 @Composable
-private fun GroupHome(group: LinkedGroup, clients: List<BridgeClient>, members: List<Member>, bridges: List<Bridge>, start: StartWhere, onOpenPane: (Bridge, Pane) -> Unit, model: AppModel, onBack: () -> Unit) {
+private fun GroupHome(group: LinkedGroup, clients: List<BridgeClient>, members: List<Member>, bridges: List<Bridge>, start: StartWhere, onOpenPane: (Bridge, Pane) -> Unit, model: AppModel, onBack: () -> Unit, onHelpers: (Bridge, Row) -> Unit) {
     var page by rememberSaveable { mutableStateOf(Nav.GROVE) }
     BackHandler(enabled = page != Nav.GROVE) { page = Nav.GROVE }
     var machine by rememberSaveable { mutableStateOf("") }
@@ -188,7 +220,7 @@ private fun GroupHome(group: LinkedGroup, clients: List<BridgeClient>, members: 
                         val epicsOn = groveOf(b, r.grove)?.epics?.available ?: false
                         WorktreeRow(r, panesOf(b), nestedUnder(r, among.filter { it.bridge.id == b.id }.map { it.item }), mark = machineMarks[b.id], markName = GroupBoard.badge(r.grove, g?.groves.orEmpty(), b),
                             epic = if (r.epicBranch && r.epic.isNotEmpty() && epicsOn) ({ epicOpen = OnBridge(b, EpicRef(r.grove, r.epic)) }) else null,
-                            onOpenPane = { onOpenPane(b, it) }, onSheet = { sheet = OnBridge(b, it) }, bridgeId = b.id)
+                            onOpenPane = { onOpenPane(b, it) }, onSheet = { sheet = OnBridge(b, it) }, bridgeId = b.id, onHelpers = { onHelpers(b, it) })
                     }
                     if (list.hasPinned) {
                         item(key = "head-pinned") { GroupHeader("Pinned", action = if (pruneAt == "pinned") pruneLink else null) }
