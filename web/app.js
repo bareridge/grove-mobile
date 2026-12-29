@@ -2149,7 +2149,6 @@
     if (from !== id) {
       if (from) typed.set(from, $("text").value);
       $("text").value = typed.get(id) || "";
-      autosize();
     }
     openHelper = helperAt(id);
     current = id;
@@ -2160,6 +2159,7 @@
     }
     $("inbox").hidden = true;
     $("pane").hidden = false;
+    autosize(); // only now: a hidden box has no height to measure
     $("closed").hidden = true;
     // One pane at a time in the history, so Back from a pane is the list however it was reached.
     history[from ? "replaceState" : "pushState"]({ pane: id }, "", `#${encodeURIComponent(id)}`);

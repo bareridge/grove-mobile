@@ -980,6 +980,9 @@ await check("unsent words stay with their own pane, however it was left", async 
   await toList();
   await openTask();
   expect((await box()) === "for the task's agent", `the task's box has "${await box()}"`);
+  // Opened from the list with words in it, the box is as tall as they are: it is sized once the pane shows.
+  const size = await p.eval<number[]>("[document.getElementById('text').clientHeight, document.getElementById('text').scrollHeight]");
+  expect(size[0]! >= size[1]!, `the box is ${size[0]}px high for ${size[1]}px of words`);
   await toList();
   await openTests();
   expect((await box()) === "for the helper", `the helper's box has "${await box()}"`);
