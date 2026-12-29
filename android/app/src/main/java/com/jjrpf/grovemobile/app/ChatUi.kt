@@ -183,7 +183,7 @@ fun ChatScreen(client: BridgeClient, pane: Pane, onTerminal: () -> Unit, draft: 
         PaneModes(terminal = false, onChat = {}, onTerminal = onTerminal)
         Box(Modifier.weight(1f).fillMaxWidth()) {
         LazyColumn(Modifier.fillMaxSize().backdropSource(backdrop), state = list, contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = dockHeight + 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            offlineWords(conn !is Conn.Online, st.savedAt, System.currentTimeMillis(), client.bridge.name)?.let { w -> item(key = "offline") { Note(w) } }
+            offlineWords(conn !is Conn.Online, st.savedAt, System.currentTimeMillis(), client.bridge.name, helper = pane.helper.isNotEmpty())?.let { w -> item(key = "offline") { Note(w) } }
             if (st.note.isNotEmpty()) item(key = "note") { Text(st.note, color = Quiet, fontSize = 13.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) }
             // Each item is its own selection (long-press, drag the handles, the system's Copy); one
             // selection across a lazy list loses its ends when they scroll out of composition.
@@ -264,10 +264,12 @@ private fun SlashMenuList(items: List<SlashCommand>, onPick: (SlashCommand) -> U
  * The line over a chat while its bridge is away: what you're reading is the phone's copy,
  * and how old it is. Null while online.
  */
-internal fun offlineWords(offline: Boolean, savedAt: Long, now: Long, bridge: String): String? {
+internal fun offlineWords(offline: Boolean, savedAt: Long, now: Long, bridge: String, helper: Boolean = false): String? {
     if (!offline) return null
     val saved = if (savedAt > 0) " Showing the copy saved on this phone ${ago(now - savedAt)}." else ""
-    return "Offline.$saved It refreshes when $bridge is back; what you send waits until then."
+    // Nothing written to a helper is queued: it is refused while the bridge is away.
+    val sending = if (helper) "you can write to a helper then" else "what you send waits until then"
+    return "Offline.$saved It refreshes when $bridge is back; $sending."
 }
 
 internal fun ago(ms: Long): String {

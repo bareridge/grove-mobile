@@ -944,10 +944,49 @@ await check("a helper that ends while its chat is open says so, and leads back t
   fakeH.push({ event: "pane.closed", data: { pane_id: "w1:p4" } });
   await p.waitFor("document.getElementById('helper-bar').innerText.includes('Ended')", 12000);
   expect((await p.text("#closed")).includes("This helper has ended."), await p.text("#closed"));
+  // Only out of sight, as when its bridge drops and returns: the banner goes with its return.
+  helpers = DEMO_HELPERS;
+  await p.waitFor("document.getElementById('closed').hidden", 9000);
+  helpers = DEMO_HELPERS.filter((h) => h.name !== "bench");
+  await p.waitFor("!document.getElementById('closed').hidden", 9000);
   await p.clickText("Back to the task", "#helper-bar", "button");
   await p.waitFor("document.getElementById('helper-bar').innerText.includes('2 helpers')", 9000);
   await p.click("#back");
   await p.waitFor("document.getElementById('pane').hidden");
+});
+await check("unsent words stay with their own pane, however it was left", async () => {
+  const box = () => p.eval<string>("document.getElementById('text').value");
+  const write = (s: string) => p.eval(`(document.getElementById('text').value = ${JSON.stringify(s)})`);
+  const openTask = async () => {
+    await p.eval("[...document.querySelectorAll('#list .row')].find((x) => x.innerText.includes('GH-142-RateLimiter')).click()");
+    await p.waitFor("!document.getElementById('pane').hidden && !!document.querySelector('#helper-bar .chip.helpers')", 9000);
+  };
+  const openTests = async () => {
+    await p.click("#list .chip.helpers");
+    await sheetOpen();
+    await p.clickText("tests", "#sheet-card", ".menu-item");
+    await p.waitFor("document.getElementById('pane-name').innerText === 'tests'", 9000);
+  };
+  const toList = async () => {
+    await p.click("#back");
+    await p.waitFor("document.getElementById('pane').hidden");
+  };
+  await openTask();
+  await write("for the task's agent");
+  await toList();
+  await openTests();
+  expect((await box()) === "", `the helper's box starts with "${await box()}"`);
+  await write("for the helper");
+  await toList();
+  await openTask();
+  expect((await box()) === "for the task's agent", `the task's box has "${await box()}"`);
+  // Opened from the list with words in it, the box is as tall as they are: it is sized once the pane shows.
+  const size = await p.eval<number[]>("[document.getElementById('text').clientHeight, document.getElementById('text').scrollHeight]");
+  expect(size[0]! >= size[1]!, `the box is ${size[0]}px high for ${size[1]}px of words`);
+  await toList();
+  await openTests();
+  expect((await box()) === "for the helper", `the helper's box has "${await box()}"`);
+  await toList();
 });
 bridgeH.stop();
 fakeH.close();

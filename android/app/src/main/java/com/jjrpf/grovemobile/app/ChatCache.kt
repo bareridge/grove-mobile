@@ -109,6 +109,13 @@ class ChatCache(val store: ChatStore, val limits: CacheLimits = CacheLimits(), p
         return decode(info, blob)
     }
 
+    /** Drops one saved chat; false when there was none. */
+    @Synchronized fun delete(bridge: String, pane: String): Boolean {
+        if (store.threads().none { it.bridge == bridge && it.pane == pane }) return false
+        store.delete(bridge, pane)
+        return true
+    }
+
     /** A bridge's saved chats, the most recently saved first. */
     @Synchronized fun recent(bridge: String): List<ThreadInfo> =
         store.threads().filter { it.bridge == bridge && now() - it.savedAt <= limits.maxAgeMs }.sortedByDescending { it.savedAt }

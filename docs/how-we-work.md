@@ -303,7 +303,7 @@ Typing into an agent mid-turn interrupts it, so a prompt written while a pane's 
 
 A task's helpers work for its agent, not for the person, so the app shows a count on the task and nothing else until it is tapped. They come on the task's board row (`helpers[]`); the session lists a helper's pane only while it waits at a prompt, and the app takes it out of every list by the ids the row names, so it is never a second agent or a draft's target. What a helper is doing and whether its task needs you are grove's words; the app draws them.
 
-Two choices the issue did not settle: a helper's chat is not saved on the phone or queued offline (it would become a chat-list entry, and the outbox waits for panes the session lists), and Back from a helper always goes to its task's agent, however it was opened.
+Two choices the issue did not settle: a helper's chat is not saved on the phone or queued offline (it would become a chat-list entry, and the outbox waits for panes the session lists); one a notification opened before the board arrived is dropped when the board names it, and Back from a helper always goes to its task's agent, however it was opened.
 
 ## Keep it generic
 
