@@ -3,7 +3,6 @@ package com.jjrpf.grovemobile.app
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.mapNotNull
@@ -33,11 +32,15 @@ sealed class Conn {
 }
 
 /**
- * One bridge: a WebSocket kept open while the app is on screen, reconnecting with a growing wait.
+ * One bridge: a WebSocket kept open while the app is on screen, reconnecting with a growing wait (see [awaitRetry]).
  * Who you are is Tailscale's business (the phone must be on the tailnet); the bridge answers
  * 401 or 403 when it can't tell or won't allow, and that is what [Conn.Offline] says.
  */
-class BridgeClient(val bridge: Bridge, private val http: OkHttpClient, private val scope: CoroutineScope, private val cache: ChatCache? = null, private val uploads: UploadManager? = null) : Link, FeedbackBridge {
+class BridgeClient(
+    val bridge: Bridge, private val http: OkHttpClient, private val scope: CoroutineScope, private val cache: ChatCache? = null, private val uploads: UploadManager? = null,
+    private val network: NetworkState = NetworkState(),
+    private val sockets: WebSocket.Factory = http,
+) : Link, FeedbackBridge {
     private val connFlow = MutableStateFlow<Conn>(Conn.Connecting)
     private val sessionFlow = MutableStateFlow<SessionView?>(null)
     private val groveFlow = MutableStateFlow<GroveState?>(null)
@@ -150,30 +153,44 @@ class BridgeClient(val bridge: Bridge, private val http: OkHttpClient, private v
     @Volatile private var inboxWatched = false
 
     private var job: Job? = null
-    private var socket: WebSocket? = null
+    @Volatile private var socket: WebSocket? = null
+    private val kicks = MutableStateFlow(0)
+    /** The app has left the screen and the connection is only held in case it comes right back ([hide]). */
+    @Volatile private var hidden = false
+    /** When what this bridge sent was last seen here, for coming back from [hide]. */
+    var seen: () -> Long = { 0L }
+    /** Called each time the connection comes up. */
+    var onOnline: (() -> Unit)? = null
 
     fun start() {
+        show()
         if (job?.isActive == true) return
         refreshSaved()
         job = scope.launch {
-            var wait = 1_000L
+            val backoff = Backoff()
+            val needsNetwork = needsNetwork(bridge.url)
             while (true) {
+                if (needsNetwork && !network.now.value.up) {
+                    connFlow.value = Conn.Offline("This phone has no network.")
+                    awaitRetry(0, true, network, kicks, network.now.value.arrivals to kicks.value)
+                    backoff.reset()
+                }
+                val since = network.now.value.arrivals to kicks.value
                 connFlow.value = Conn.Connecting
                 val ended = CompletableDeferred<String>()
-                val ws = http.newWebSocket(Request.Builder().url(BridgeAddress.wsUrl(bridge.url)).build(), object : WebSocketListener() {
+                val ws = sockets.newWebSocket(Request.Builder().url(BridgeAddress.wsUrl(bridge.url)).build(), object : WebSocketListener() {
                     override fun onOpen(webSocket: WebSocket, response: Response) {
-                        wait = 1_000L
+                        backoff.reset()
                         connFlow.value = Conn.Online
                         inboxWatched = false
                         pins.connected()
                         webSocket.send("""{"t":"grove.watch"}""")
                         // Notices while the app is open need no Firebase. With a subscription the bridge applies this device's switches (muted worktrees, quiet hours) as it does to the push.
-                        val sub = subscription()
-                        filtered = sub != null
-                        webSocket.send(noticesWatch(sub))
+                        if (!hidden) watchNotices(webSocket)
                         webSocket.send("""{"t":"secrets.watch"}""") // a bridge without the secrets extension answers "unknown message", which is ignored
                         chat.connected()
                         uploads?.bridgeBack(bridge.id) // a cancel the bridge never confirmed is asked again
+                        onOnline?.invoke()
                     }
 
                     override fun onMessage(webSocket: WebSocket, text: String) {
@@ -211,7 +228,8 @@ class BridgeClient(val bridge: Bridge, private val http: OkHttpClient, private v
                             is Msg.SecretsPending -> { secretFileLimitFlow.value = FileLimits.of(m.files, m.fileMax); secretsFlow.value = m.requests }
                             is Msg.Update -> updateFlow.value = m.result
                             is Msg.Grove -> { chat.helpers(helperIds(m.state.rows)); groveFlow.value = m.state; if (m.state.remote) boardsFlow.value++ }
-                            is Msg.Notices -> {
+                            // Off screen nothing is taken as seen: the bridge pushes what this connection may have swallowed.
+                            is Msg.Notices -> if (!hidden) {
                                 noticesFlow.value = NoticeText.latestPerTag(noticesFlow.value + m.notices).asReversed().take(20)
                                 onNotices?.invoke(m.notices)
                             }
@@ -247,8 +265,7 @@ class BridgeClient(val bridge: Bridge, private val http: OkHttpClient, private v
                 switchFlow.value = emptyMap()
                 outbox?.disconnected()
                 unanswered(why)
-                delay(wait)
-                wait = (wait * 2).coerceAtMost(30_000L)
+                if (awaitRetry(backoff.next(), needsNetwork, network, kicks, since)) backoff.reset()
             }
         }
     }
@@ -381,7 +398,30 @@ class BridgeClient(val bridge: Bridge, private val http: OkHttpClient, private v
         send("""{"t":"share.watch","id":"share-watch"}""")
     }
 
+    private fun watchNotices(ws: WebSocket, since: Long = 0) {
+        val sub = subscription()
+        filtered = sub != null
+        ws.send(noticesWatch(sub, since))
+    }
+
+    /** The app has left the screen: the bridge is told to push again, before the connection goes. */
+    fun hide() {
+        hidden = true
+        send("""{"t":"notices.unwatch"}""")
+    }
+
+    /** Back on screen with the connection still up: listens again, from what was last seen. */
+    fun show() {
+        if (!hidden) return
+        hidden = false
+        if (connFlow.value == Conn.Online) socket?.let { watchNotices(it, seen()) }
+    }
+
+    /** Tries a bridge that isn't connected again now (a pull to refresh). */
+    fun retryNow() { kicks.value++ }
+
     fun stop() {
+        hidden = false
         outbox?.disconnected()
         job?.cancel()
         job = null

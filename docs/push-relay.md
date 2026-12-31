@@ -8,9 +8,9 @@ bridge ──POST /push {token, data}──▶ relay (Worker, key in a secret) �
 
 ## What it sees, and what it refuses
 
-It sees an opaque FCM token and five short fields, the same ones `dataOf` in the bridge's `fcm.ts` already sends Google: `count`, `tag`, `open`, `kind`, `priority`. It forwards them as an empty, high-priority, **data-only** message (no `notification`, so no title or body exists to leak). Nothing else passes:
+It sees an opaque FCM token and six short fields, the same ones `dataOf` in the bridge's `fcm.ts` sends Google: `count`, `tag`, `open`, `kind`, `priority` and `sub` (the subscription's opaque id, so the app wakes only the bridge that holds it). It forwards them as an empty, high-priority, **data-only** message (no `notification`, so no title or body exists to leak). Nothing else passes:
 
-- unknown fields anywhere are a `400`; `tag` and `kind` are short lowercase slugs (`[a-z][a-z0-9_-]{0,31}`), `priority` is `low|default|high|urgent`, `count` a whole number 0–9999, `open` is `/` or `/?pane=<id>` (matching herdr's pane-id shape, optionally prefixed with a grove id) of at most 120 characters, the body at most 4 KiB;
+- unknown fields anywhere are a `400`; `tag` and `kind` are short lowercase slugs (`[a-z][a-z0-9_-]{0,31}`), `priority` is `low|default|high|urgent`, `count` a whole number 0–9999, `sub` is 8 to 64 letters, digits, `-` or `_`, `open` is `/` or `/?pane=<id>` (matching herdr's pane-id shape, optionally prefixed with a grove id) of at most 120 characters, the body at most 4 KiB;
 - no titles, agent words, URLs or Tailscale addresses can be expressed in that shape (a test checks it).
 
 It stores no tokens. Rate-limit state is keyed by a SHA-256 of the token.
@@ -27,6 +27,8 @@ It stores no tokens. Rate-limit state is keyed by a SHA-256 of the token.
 | `429` + `Retry-After` | this token is over its limit | back off, keep the subscription |
 | `502` | Firebase or the key failed | log it, keep the subscription |
 | `404` / `405` | another path or method | — |
+
+A relay deployed before it knew a field answers `400` to a push that carries it, so a relay is deployed before any bridge sends a new one (`sub` came with [grove-mobile#122](https://github.com/bareridge/grove-mobile/issues/122)).
 
 ## Rate limits
 

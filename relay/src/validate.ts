@@ -1,5 +1,5 @@
 // Strict validation of a bridge's wake-up request. The relay is zero-knowledge on purpose:
-// it accepts an opaque FCM token and five short, constrained fields (count, priority, `/` or
+// it accepts an opaque FCM token and six short, constrained fields (count, priority, the subscription's opaque id, `/` or
 // `/?pane=<id>`, and short lowercase slug `tag`/`kind`), and nothing else, so no titles,
 // agent words, URLs, or Tailscale addresses can pass through it.
 
@@ -10,7 +10,7 @@ export interface WakeUp {
 
 export type Checked = { ok: true; value: WakeUp } | { ok: false; error: string };
 
-const FIELDS = ["count", "tag", "open", "kind", "priority"] as const;
+const FIELDS = ["count", "tag", "open", "kind", "priority", "sub"] as const;
 const PRIORITIES = new Set(["low", "default", "high", "urgent"]);
 // A herdr pane id is w<workspace>:p<pane>, letters or digits (w1W:p1), after "<grove id>/" when the
 // pane is in a grove's own herdr; the bridge percent-encodes the whole of it.
@@ -49,6 +49,11 @@ export function checkWakeUp(body: unknown): Checked {
   if (d.priority !== undefined) {
     if (typeof d.priority !== "string" || !PRIORITIES.has(d.priority)) return { ok: false, error: "priority must be low, default, high or urgent" };
     out.priority = d.priority;
+  }
+  if (d.sub !== undefined) {
+    // the subscription's opaque id, so the app wakes only the bridge that holds it
+    if (typeof d.sub !== "string" || !/^[A-Za-z0-9_-]{8,64}$/.test(d.sub)) return { ok: false, error: "sub must be a subscription id" };
+    out.sub = d.sub;
   }
   if (d.open !== undefined) {
     // the app route a tap opens (/ or /?pane=<id>): pane ids, never paths or words

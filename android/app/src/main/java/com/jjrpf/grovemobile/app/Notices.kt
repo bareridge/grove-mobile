@@ -65,6 +65,8 @@ data class NoticePrefs(
     val quietHours: QuietHours? = null,
     /** Worktrees (`<repo>/<folder>`) whose agent messages this device doesn't get: only the muted ones are kept. */
     val worktrees: Map<String, Boolean> = emptyMap(),
+    /** Routine notices sent together, at most every 5 minutes. Null when the bridge hasn't said (it can't, or it is off by default). */
+    val group: Boolean? = null,
 ) {
     fun with(kind: String, on: Boolean) = copy(kinds = kinds + (kind to on))
 
@@ -84,6 +86,7 @@ data class NoticePrefs(
         .put("groves", JSONObject().also { o -> groves.forEach { (g, on) -> o.put(g, on) } })
         .put("quietHours", quietHours?.toJson() ?: JSONObject.NULL)
         .put("worktrees", JSONObject().also { o -> worktrees.forEach { (w, on) -> o.put(w, on) } })
+        .also { o -> group?.let { o.put("group", it) } }
 
     companion object {
         fun from(o: JSONObject?): NoticePrefs {
@@ -93,7 +96,7 @@ data class NoticePrefs(
             val groves = g?.keys()?.asSequence()?.filter { g.opt(it) is Boolean }?.associateWith { g.getBoolean(it) }.orEmpty()
             val w = o.optJSONObject("worktrees")
             val worktrees = w?.keys()?.asSequence()?.filter { w.opt(it) is Boolean }?.associateWith { w.getBoolean(it) }.orEmpty()
-            return NoticePrefs(NOTICE_KINDS.associateWith { k == null || k.isNull(it) || k.optBoolean(it, true) }, !o.isNull("quiet") && o.optBoolean("quiet", false), groves, QuietHours.from(o.optJSONObject("quietHours")), worktrees)
+            return NoticePrefs(NOTICE_KINDS.associateWith { k == null || k.isNull(it) || k.optBoolean(it, true) }, !o.isNull("quiet") && o.optBoolean("quiet", false), groves, QuietHours.from(o.optJSONObject("quietHours")), worktrees, o.opt("group") as? Boolean)
         }
     }
 }
@@ -297,8 +300,14 @@ fun wakeReport(received: Long, fetches: List<WakeFetch>, outcome: WakeOutcome, d
  */
 fun postedWhileOpen(got: List<Notice>, filtered: Boolean): List<Notice> = if (filtered) got.filter { it.kind == "agent" } else emptyList()
 
-/** The open app's `notices.watch`: with this device's subscription when it has one, so the bridge applies its switches to what it sends live. */
-fun noticesWatch(sub: String?): String = JSONObject().put("t", "notices.watch").also { if (sub != null) it.put("sub", sub) }.toString()
+/**
+ * The on-screen connection's `notices.watch`: with this device's subscription when it has one, so the bridge applies its
+ * switches to what it sends, and `live`, so it doesn't push to this phone what it is sending here. A push's short
+ * connection asks its own way ([BridgeLink.missed]) and never says `live`.
+ */
+fun noticesWatch(sub: String?, since: Long = 0): String = JSONObject().put("t", "notices.watch")
+    .also { if (sub != null) it.put("sub", sub).put("live", true) }
+    .also { if (since > 0) it.put("since", since) }.toString()
 
 /** Where `notices.watch` should start from: the last time this bridge's notices were seen, or a minute back the first time. */
 fun watchSince(lastSeen: Long, now: Long): Long = if (lastSeen > 0) lastSeen else now - 60_000
@@ -308,7 +317,7 @@ fun newestAt(notices: List<Notice>, floor: Long): Long = maxOf(floor, notices.ma
 // ---- the push itself --------------------------------------------------------------------
 
 /** What Firebase carries (docs/bridge-protocol.md, `notify.subscribe`): how many, what kind, a pane to open. No words. */
-data class PushData(val count: Int, val tag: String, val open: String?, val kind: String = "", val priority: String = "") {
+data class PushData(val count: Int, val tag: String, val open: String?, val kind: String = "", val priority: String = "", val sub: String = "") {
     /** The channel for the bare notification, when the push is all there is to say: an agent message's priority, else the kind's. */
     val channel: String get() = if (kind == "agent" || tag == "msg") Channels.agent(priority) else Channels.of(tag)
 
@@ -319,10 +328,10 @@ data class PushData(val count: Int, val tag: String, val open: String?, val kind
         /** A UnifiedPush message is the same data as a JSON body (what the bridge POSTs to the endpoint). Anything unreadable is still a wake-up. */
         fun parseBody(body: ByteArray): PushData {
             val o = try { JSONObject(String(body, Charsets.UTF_8)) } catch (_: Exception) { return PushData(1, "", null) }
-            return parse(listOf("count", "tag", "open", "kind", "priority").mapNotNull { k -> if (o.isNull(k)) null else k to o.opt(k).toString() }.toMap())
+            return parse(listOf("count", "tag", "open", "kind", "priority", "sub").mapNotNull { k -> if (o.isNull(k)) null else k to o.opt(k).toString() }.toMap())
         }
 
-        fun parse(data: Map<String, String>) = PushData(data["count"]?.toIntOrNull()?.coerceAtLeast(1) ?: 1, data["tag"].orEmpty(), data["open"]?.takeIf { it.startsWith("/") }, data["kind"].orEmpty(), data["priority"].orEmpty())
+        fun parse(data: Map<String, String>) = PushData(data["count"]?.toIntOrNull()?.coerceAtLeast(1) ?: 1, data["tag"].orEmpty(), data["open"]?.takeIf { it.startsWith("/") }, data["kind"].orEmpty(), data["priority"].orEmpty(), data["sub"].orEmpty())
     }
 }
 

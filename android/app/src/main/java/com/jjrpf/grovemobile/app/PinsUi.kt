@@ -90,7 +90,10 @@ fun rememberPageSorting(clients: List<BridgeClient>): PageSorting {
         taken++
         refreshing = false
     }
-    return PageSorting(order, moved, waiting, refreshing) { refreshing = true }
+    return PageSorting(order, moved, waiting, refreshing) {
+        refreshing = true
+        clients.forEach { it.retryNow() } // a pull also tries the machines that are away, now
+    }
 }
 
 /** The page's list, which can be pulled down to take its order again, where it has one to take ([on]). */
@@ -101,6 +104,12 @@ fun PullToReorder(on: Boolean, sorting: PageSorting, content: @Composable BoxSco
     Box(Modifier.fillMaxSize().pullToRefresh(isRefreshing = sorting.refreshing, state = state, enabled = on, onRefresh = sorting.pull)) {
         // Held back, not reordered in sight: the page's header stays, its rows come once, in their order.
         if (!(on && sorting.waiting)) content()
-        if (on) PullToRefreshDefaults.Indicator(state = state, isRefreshing = sorting.refreshing, modifier = Modifier.align(Alignment.TopCenter))
+        // Drawn only while pulled or refreshing: at rest it is out of sight, but a screen reader would still find a nameless progress bar.
+        if (on && (sorting.refreshing || state.distanceFraction > 0f)) {
+            PullToRefreshDefaults.Indicator(
+                state = state, isRefreshing = sorting.refreshing,
+                modifier = Modifier.align(Alignment.TopCenter).semantics(mergeDescendants = true) { contentDescription = own("Refresh"); stateDescription = own(if (sorting.refreshing) "In progress" else "Pull to refresh") },
+            )
+        }
     }
 }

@@ -31,7 +31,7 @@ object Shots {
 
     /** The messages that only read, or stop reading: all a bridge is sent in the mode. A new message is refused until it is listed. */
     private val reads = setOf(
-        "grove.watch", "notices.watch", "notices.history", "secrets.watch", "inbox.watch", "inbox.unwatch", "share.watch", "share.unwatch",
+        "grove.watch", "notices.watch", "notices.unwatch", "wake.done", "notices.history", "secrets.watch", "inbox.watch", "inbox.unwatch", "share.watch", "share.unwatch",
         "watch", "unwatch", "chat", "unchat", "commands", "tickets.list", "repos.list", "usage.summary", "epic.get", "switch.get",
         "preview.list", "preview.close", "notify.get", "vault.status", "secrets.passkeys", "share.list", "grove.refresh", "pins.get",
     )

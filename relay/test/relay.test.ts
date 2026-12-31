@@ -92,6 +92,14 @@ describe("POST /push", () => {
 });
 
 describe("validation: no arbitrary text gets through", () => {
+  test("passes the subscription id through, and nothing else under that name", () => {
+    const data = { count: 1, tag: "agent", sub: "3f2b8c1a-9d4e-4a6b-8f10-2c7d5e9a1b34" };
+    const got = checkWakeUp({ token: TOKEN, data });
+    expect(got.ok && got.value.data.sub).toBe(data.sub);
+    for (const sub of ["", "short", "https://host.example.ts.net", "two words here", "a".repeat(65), 12345678])
+      expect(checkWakeUp({ token: TOKEN, data: { ...data, sub } }).ok).toBe(false);
+  });
+
   const data = (d: object) => checkWakeUp({ token: TOKEN, data: { count: 1, tag: "agent", ...d } });
   test("accepts the bridge's shapes", () => {
     expect(checkWakeUp(good).ok).toBe(true);

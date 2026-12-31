@@ -459,6 +459,16 @@ Unlike Web Push, a push through Firebase isn't end-to-end encrypted, so it carri
 
 The messages a client uses for all this (subscribing, switches, the test, and the `notices` event a client can listen to) are in [the bridge protocol](docs/bridge-protocol.md#notifications).
 
+### Battery (native app)
+
+- **A push wakes one bridge.** It names its subscription (`sub`), so the app asks only the bridge that sent it, and hangs up as soon as it has the answer. The ongoing notification and widget keep the other machines' last known panes.
+- **Group routine updates** (Settings → Notifications, on by default): the first routine notice goes at once, further ones within 5 minutes are sent together. Approvals, questions, secrets and `high` or `urgent` agent messages are never held.
+- **The open app isn't pushed to.** What it is being sent live isn't pushed as well.
+- **Leaving the app** keeps its connections for 5 seconds (so the file picker doesn't read everything again), then closes them and every idle one. A running upload or download is left to finish first.
+- **A machine that is off** is tried less and less often (up to every 2 minutes), not at all while the phone has no network, and at once when the network comes back or you pull to refresh.
+
+The first three need a bridge that supports them; with an older one the app behaves as before, and the grouping switch isn't shown.
+
 ### Approving a secret (native app, Android 13+)
 
 An agent that needs an API key or password asks the bridge's `secrets` extension ([the bridge's README](https://github.com/bareridge/grove/blob/v1.2.1/bridge/README.md#secrets) has its setup), and the secret is released only when you approve on the phone, with your fingerprint (or screen lock). The app never sees the secret: it signs "approve this request" with a key that needs you every time it signs. **Desktop passkeys:** Settings → Secrets also lists the passkeys registered on a bridge from a desktop browser (to type a secret there instead of on the phone; `grove secret pair-browser` registers one), and removes one after you confirm with your fingerprint (or screen lock). A bridge too old to list them shows nothing new.

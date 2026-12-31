@@ -224,5 +224,8 @@ class AgentMessagesTest {
         val m = JSONObject(noticesWatch("sub-1"))
         assertEquals("notices.watch", m.getString("t"))
         assertEquals("sub-1", m.getString("sub"))
+        assertTrue(m.getBoolean("live"))
+        assertFalse(m.has("since"))
+        assertEquals(5000L, JSONObject(noticesWatch("sub-1", 5000)).getLong("since"))
     }
 }

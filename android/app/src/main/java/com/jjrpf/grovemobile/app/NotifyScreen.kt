@@ -170,6 +170,10 @@ fun NotifyCard(controller: NotifyController, online: Boolean, groves: List<Grove
                     if (sub != null) {
                         DeviceProblems(controller)
                         KIND_LABELS.forEach { (kind, label) -> ToggleRow(label, sub.prefs.kinds[kind] != false, !ui.busy) { scope.launch { controller.setKind(kind, it) } } }
+                        if (ui.canGroup) {
+                            ToggleRow("Group routine updates", ui.group, !ui.busy) { scope.launch { controller.setGroup(it) } }
+                            Text("At most one every 5 minutes, to save battery. Questions, approvals and urgent messages still come at once.", color = Quiet, style = MaterialTheme.typography.bodySmall)
+                        }
                         // Per grove only where there is a choice to make.
                         if (groves.size > 1) {
                             Text(own("From"), color = Quiet, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp))

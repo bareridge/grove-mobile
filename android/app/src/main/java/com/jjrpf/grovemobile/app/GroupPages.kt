@@ -191,7 +191,7 @@ private fun GroupHome(group: LinkedGroup, clients: List<BridgeClient>, members: 
                     FilterSet(BOARD_FILTERS, filter) { filter = it },
                 ),
             )
-            PullToReorder(sharedOrder, sorting) {
+            PullToReorder(sharedOrder || members.any { it.conn != Conn.Online }, sorting) {
                 LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 110.dp)) {
                     // What each machine's last action is doing, from this phone.
                     shown.forEach { m -> item(key = "run-${m.bridge.id}") { RunBanner(clientOf(m.bridge)) } }

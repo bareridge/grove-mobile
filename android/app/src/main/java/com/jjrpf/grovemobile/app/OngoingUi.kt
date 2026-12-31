@@ -30,6 +30,8 @@ object OngoingUi {
     const val CHANNEL = "ongoing"
     private const val ID = 7600
     private const val ROWS = 4
+    /** The switch as it was last drawn by [refresh], in this process. */
+    @Volatile private var drawnEnabled: Boolean? = null
 
     /** Reads the panes of every bridge in [read], keeps the result, and redraws the notification and every widget. */
     fun refresh(context: Context, read: List<BridgePanes>, hidden: (String) -> Set<String>, known: List<Bridge>, enabled: Boolean) {
@@ -37,8 +39,11 @@ object OngoingUi {
         val old = store.read()
         val ids = known.map { it.id }.toSet()
         val prev = old.copy(machines = old.machines.filter { it.bridgeId in ids })
-        val next = Ongoing.compute(read, hidden, prev, System.currentTimeMillis())
-        if (next != old) store.write(next)
+        val next = Ongoing.compute(read, hidden, prev, System.currentTimeMillis(), known.map { it.id })
+        // The open app comes here on every change of any pane: draw only when what is shown would differ.
+        if (!ongoingChanged(old, next) && enabled == drawnEnabled) return
+        store.write(next)
+        drawnEnabled = enabled
         draw(context, next, enabled)
     }
 
