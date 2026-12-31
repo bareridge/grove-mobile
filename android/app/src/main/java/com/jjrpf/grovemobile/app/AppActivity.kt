@@ -78,11 +78,12 @@ class AppActivity : FragmentActivity() {
         }
     }
 
-    // Connections are kept only while the app is on screen. Waking it with the app closed is push's job.
+    // Connections are kept only while the app is on screen (and a few seconds after, see [AppModel.leave]). Waking it with the app closed is push's job.
     override fun onStart() {
         super.onStart()
         AppVisible.now = true
         PromptHost.activity = this
+        camera?.resume()
         model.start()
         // An upload that went on by itself while the app was away may have been refused its service then.
         if (UploadHub.get(applicationContext).busy) UploadService.start(applicationContext)
@@ -91,7 +92,9 @@ class AppActivity : FragmentActivity() {
     override fun onStop() {
         AppVisible.now = false
         if (PromptHost.activity === this) PromptHost.activity = null
-        model.stop()
+        camera?.pause()
+        // A turned screen is made again at once; a closed app isn't coming back.
+        if (!isChangingConfigurations) { if (isFinishing) model.stop() else model.leave() }
         super.onStop()
     }
 }

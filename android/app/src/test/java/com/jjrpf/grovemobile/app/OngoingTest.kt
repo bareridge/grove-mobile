@@ -45,6 +45,15 @@ class OngoingTest {
         assertNull(back.latest)
     }
 
+    @Test fun `waking one bridge keeps the others' panes, in the list's order`() {
+        val order = listOf("b1", "b2")
+        val first = Ongoing.compute(read(desk to listOf(pane("p1", "working")), box to listOf(pane("p1", "blocked"))), none, OngoingSnapshot(), 1, order)
+        val woken = Ongoing.compute(read(box to listOf(pane("p1", "done"))), none, first, 2, order)
+        assertEquals(listOf("b1", "b2"), woken.machines.map { it.bridgeId })
+        assertEquals(MachineCount("b1", "Desk", 0, 1, 0), woken.machines[0])
+        assertEquals("p1", woken.latest?.paneId)
+    }
+
     @Test fun `a latest agent that is gone is dropped`() {
         val a = Ongoing.compute(read(desk to listOf(pane("p1", "working"))), none, OngoingSnapshot(), 1)
         val b = Ongoing.compute(read(desk to listOf(pane("p1", "done"))), none, a, 2)

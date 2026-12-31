@@ -48,6 +48,12 @@ interface PushStore {
     /** The UnifiedPush endpoint the distributor gave for this bridge's registration. */
     fun endpoint(bridge: String): String? = null
     fun setEndpoint(bridge: String, endpoint: String?) {}
+    /** Whether this bridge should group routine updates: the person's choice, on until they say otherwise. */
+    fun group(bridge: String): Boolean = true
+    fun setGroup(bridge: String, on: Boolean) {}
+    /** What the bridge last confirmed of it, as `<subscription>:<on>`, or null if it never has (it can't group). */
+    fun groupConfirmed(bridge: String): String? = null
+    fun setGroupConfirmed(bridge: String, confirmed: String) {}
 }
 
 /** What a bridge's page draws. */
@@ -71,6 +77,9 @@ data class NotifyUi(
     /** The agent messages the bridge keeps (`notices.history`), newest first. Empty until [NotifyController.loadMessages] answers. */
     val messages: List<Notice> = emptyList(),
     val messagesLoaded: Boolean = false,
+    /** This bridge can group routine updates: it has said so for this phone's subscription. */
+    val canGroup: Boolean = false,
+    val group: Boolean = true,
     /** The last thing that went wrong, or a short confirmation, in words for a person. */
     val message: String? = null,
 )
@@ -118,6 +127,8 @@ class NotifyController(
             store.setEnabled(bridgeId, sub != null)
             store.setSubId(bridgeId, sub?.id)
             val can = canPush(src, info)
+            sub?.let { confirmGroup(it) }
+            syncGroup()
             update { copy(loading = false, supported = true, method = method(), firebaseBuilt = tokens.supported, bridgeCanPush = can, bridgeOffersUnified = info?.unifiedPush == true, subscription = sub, distributors = shown.first, distributor = shown.second, message = null) }
         } catch (e: BridgeError) {
             update { copy(loading = false, message = e.message, method = method(), firebaseBuilt = tokens.supported, distributors = shown.first, distributor = shown.second) }
@@ -132,12 +143,13 @@ class NotifyController(
         val src = source()
         unified?.takeIf { src === it }?.ensureDistributor()
         val address = src.token() ?: throw BridgeError(src.missing)
-        val reply = link.call("notify.subscribe", JSONObject().put("delivery", src.delivery).put("target", src.target(address)).put("label", label).put("prefs", prefs.toJson()))
+        val reply = link.call("notify.subscribe", JSONObject().put("delivery", src.delivery).put("target", src.target(address)).put("label", label).put("prefs", prefs.copy(group = store.group(bridgeId)).toJson()))
         val sub = reply.notify?.subscription ?: throw BridgeError("The bridge didn't confirm the subscription.")
         // Remembered even where there was no choice to make (a build without Firebase): the distributor's events are judged by it.
         store.setMethod(bridgeId, src.delivery)
         store.setEnabled(bridgeId, true)
         store.setSubId(bridgeId, sub.id)
+        confirmGroup(sub)
         update { copy(subscription = sub, message = null) }
     }
 
@@ -203,8 +215,40 @@ class NotifyController(
 
     private suspend fun setPrefs(change: (NoticePrefs) -> NoticePrefs) = guarded {
         val sub = state.value.subscription ?: return@guarded
-        val reply = link.call("notify.prefs", JSONObject().put("sub", sub.id).put("prefs", change(sub.prefs).toJson()))
-        update { copy(subscription = reply.notify?.subscription ?: sub.copy(prefs = change(sub.prefs)), message = null) }
+        // The grouping sent is the person's choice, not what this page last read: [syncGroup] may have changed it since.
+        val prefs = change(sub.prefs).let { if (it.group != null) it.copy(group = store.group(bridgeId)) else it }
+        val reply = link.call("notify.prefs", JSONObject().put("sub", sub.id).put("prefs", prefs.toJson()))
+        reply.notify?.subscription?.let { confirmGroup(it) }
+        update { copy(subscription = reply.notify?.subscription ?: sub.copy(prefs = prefs), message = null) }
+    }
+
+    /** Group routine updates on this bridge, or send each as it happens. */
+    suspend fun setGroup(on: Boolean) {
+        if (Shots.refuse()) return
+        store.setGroup(bridgeId, on)
+        update { copy(group = on) }
+        setPrefs { it.copy(group = on) }
+    }
+
+    /**
+     * Tells the bridge the grouping this phone wants, where it hasn't confirmed it: a subscription made before there was
+     * grouping gets it on once connected. A bridge that can't group ignores it, and never confirms.
+     */
+    suspend fun syncGroup() {
+        if (Shots.on) return
+        val sub = store.subId(bridgeId) ?: return
+        val want = store.group(bridgeId)
+        if (store.groupConfirmed(bridgeId) == "$sub:$want") return
+        try {
+            link.call("notify.prefs", JSONObject().put("sub", sub).put("prefs", JSONObject().put("group", want))).notify?.subscription?.let { confirmGroup(it) }
+        } catch (_: BridgeError) {
+            // The next connection asks again.
+        }
+    }
+
+    private fun confirmGroup(sub: Subscription) {
+        sub.prefs.group?.let { store.setGroupConfirmed(bridgeId, "${sub.id}:$it") }
+        update { copy(canGroup = store.groupConfirmed(bridgeId) != null, group = store.group(bridgeId)) }
     }
 
     /** An agent's worktree (`<repo>/<folder>`) muted or heard again: its messages stop or start arriving on this device. */
@@ -256,7 +300,7 @@ class NotifyController(
                 if (oldAddress != null) try { prefs = link.call("notify.get", JSONObject().put("delivery", tokens.delivery).put("target", tokens.target(oldAddress))).notify?.subscription?.prefs ?: prefs } catch (_: BridgeError) {}
                 try { link.call("notify.unsubscribe", JSONObject().put("sub", old)) } catch (_: BridgeError) {}
             }
-            val sub = link.call("notify.subscribe", JSONObject().put("delivery", tokens.delivery).put("target", tokens.target(address)).put("label", label).put("prefs", prefs.toJson())).notify?.subscription
+            val sub = link.call("notify.subscribe", JSONObject().put("delivery", tokens.delivery).put("target", tokens.target(address)).put("label", label).put("prefs", prefs.copy(group = store.group(bridgeId)).toJson())).notify?.subscription
             store.setSubId(bridgeId, sub?.id)
         }
     }

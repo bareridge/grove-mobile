@@ -90,7 +90,10 @@ fun rememberPageSorting(clients: List<BridgeClient>): PageSorting {
         taken++
         refreshing = false
     }
-    return PageSorting(order, moved, waiting, refreshing) { refreshing = true }
+    return PageSorting(order, moved, waiting, refreshing) {
+        refreshing = true
+        clients.forEach { it.retryNow() } // a pull also tries the machines that are away, now
+    }
 }
 
 /** The page's list, which can be pulled down to take its order again, where it has one to take ([on]). */

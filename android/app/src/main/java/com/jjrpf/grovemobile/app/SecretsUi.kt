@@ -33,6 +33,9 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -93,7 +96,8 @@ fun SecretCards(controller: SecretsController, worktree: String? = null, mark: M
         onDispose { if (typing) ScreenGuard.release(context) }
     }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(shown.size) { while (true) { now = System.currentTimeMillis(); delay(1000) } }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(shown.size) { lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { while (true) { now = System.currentTimeMillis(); delay(1000) } } }
     Column(Modifier.padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         shown.forEach { r -> SecretCard(controller, r, ui, now, mark) }
         ui.message?.let { Text(it, color = Bad, style = MaterialTheme.typography.bodySmall) }

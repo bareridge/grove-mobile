@@ -59,6 +59,15 @@ internal class ShotCamera(private val activity: Activity, private val taken: () 
         handler.post(follow)
     }
 
+    /** Off screen there is nothing to follow. */
+    fun pause() = handler.removeCallbacks(follow)
+
+    fun resume() {
+        if (scope == null) return
+        handler.removeCallbacks(follow)
+        handler.post(follow)
+    }
+
     fun hide() {
         handler.removeCallbacks(follow)
         scope?.cancel()

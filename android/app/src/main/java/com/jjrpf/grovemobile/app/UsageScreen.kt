@@ -15,6 +15,9 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.compositionLocalOf
@@ -60,7 +63,8 @@ fun UsageScreen(model: AppModel, focus: UsageFocus, embedded: Boolean = false, o
     var days by rememberSaveable { mutableIntStateOf(Usage.DEFAULT_DAYS) }
     var allWorktrees by rememberSaveable { mutableStateOf(false) }
     var now by androidx.compose.runtime.remember { mutableStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(Unit) { while (true) { delay(30_000); now = System.currentTimeMillis() } }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(Unit) { lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { while (true) { now = System.currentTimeMillis(); delay(30_000) } } }
 
     val conns = clients.map { it.conn.collectAsState() }
     val states = clients.map { it.usage.collectAsState() }

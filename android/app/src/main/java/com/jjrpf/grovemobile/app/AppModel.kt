@@ -1,13 +1,18 @@
 package com.jjrpf.grovemobile.app
 
 import android.app.Application
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.jjrpf.grovemobile.BuildConfig
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.flatMapLatest
@@ -15,10 +20,8 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import okhttp3.OkHttpClient
 import java.io.File
 import java.util.UUID
-import java.util.concurrent.TimeUnit
 
 /** A prompt link and the bridge it names on this phone (null: none it can ask). */
 data class OpenedPrompt(val ref: PromptRef, val bridge: Bridge?)
@@ -29,7 +32,24 @@ data class DraftFor(val bridge: String, val pane: String, val text: String)
 /** The bridges the phone knows and one live connection to each, kept while the app is on screen. */
 class AppModel(app: Application) : AndroidViewModel(app) {
     private val prefs = app.getSharedPreferences("grove-native", 0)
-    private val http = OkHttpClient.Builder().pingInterval(20, TimeUnit.SECONDS).readTimeout(0, TimeUnit.MILLISECONDS).build()
+    private val http = Net.app
+    private val connectivity = app.getSystemService(ConnectivityManager::class.java)
+    /** Bridges are not retried without a network, and are at once when one appears. */
+    private val network = NetworkState(up = connectivity?.activeNetwork != null)
+    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(n: android.net.Network) = network.arrived()
+        override fun onLost(n: android.net.Network) = network.lost()
+        override fun onCapabilitiesChanged(n: android.net.Network, c: NetworkCapabilities) = network.carried(
+            listOf(NetworkCapabilities.TRANSPORT_WIFI, NetworkCapabilities.TRANSPORT_CELLULAR, NetworkCapabilities.TRANSPORT_ETHERNET).filter(c::hasTransport).joinToString(),
+        )
+    }
+    private var emptying: Job? = null
+    private val grace = Grace(viewModelScope) { stop() }
+
+    init {
+        // Without the callback nothing would ever say the network is back, so then it counts as there.
+        try { connectivity!!.registerDefaultNetworkCallback(networkCallback) } catch (e: Exception) { network.arrived() }
+    }
     private val clients = HashMap<String, BridgeClient>()
     /** Chats saved on the phone and prompts waiting to be sent, for every bridge. */
     private val chatCache = ChatCache(try { SqliteChatStore(app) } catch (e: Exception) { MemoryChatStore() })
@@ -82,7 +102,10 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     val feedback = FeedbackController(FeedbackDrafts(File(app.filesDir, "feedback")), viewModelScope)
 
     fun client(b: Bridge): BridgeClient = clients.getOrPut(b.id) {
-        BridgeClient(b, http, viewModelScope, chatCache, UploadHub.get(getApplication<Application>())).also {
+        BridgeClient(b, http, viewModelScope, chatCache, UploadHub.get(getApplication<Application>()), network).also {
+            it.seen = { pushStore.lastSeen(b.id) }
+            // A subscription from before there was grouping gets it once connected.
+            it.onOnline = { viewModelScope.launch { notify(b).syncGroup() } }
             // What was shown while the app is open is not shown again when a push wakes it later.
             it.subscription = { pushStore.subId(b.id) }
             // The names and pins the phone has go to a bridge that keeps them with grove, once.
@@ -145,7 +168,16 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     /** Screenshot mode ended: the prompts that waited go now. */
     fun resumeOutboxes() = clients.values.forEach { it.outbox?.resume() }
 
+    /** The app left the screen. */
+    fun leave() {
+        if (!started) return
+        clients.values.forEach { it.hide() }
+        grace.leave()
+    }
+
     fun start() {
+        grace.back()
+        emptying?.cancel()
         started = true
         watchOngoing()
         bridgesFlow.value.forEach { client(it).start() }
@@ -153,9 +185,30 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun stop() {
+        grace.back()
         started = false
         ongoingJob?.cancel()
         clients.values.forEach { it.stop() }
+        emptyPool()
+    }
+
+    /**
+     * Idle HTTP/2 connections stay pooled for minutes and are pinged all that while. Once nothing is being sent or
+     * downloaded, they are closed.
+     */
+    private fun emptyPool() {
+        emptying?.cancel()
+        emptying = viewModelScope.launch {
+            UploadHub.get(getApplication<Application>()).views.first { all -> all.values.none { it.phase.active } }
+            appUpdater.state.first { it !is UpdateState.Downloading }
+            withContext(Dispatchers.IO) { http.connectionPool.evictAll() }
+        }
+    }
+
+    override fun onCleared() {
+        try { connectivity?.unregisterNetworkCallback(networkCallback) } catch (_: Exception) {}
+        clients.values.forEach { it.stop() }
+        Thread { http.connectionPool.evictAll() }.start()
     }
 
     /** Returns why the bridge wasn't added, or null when it was. */

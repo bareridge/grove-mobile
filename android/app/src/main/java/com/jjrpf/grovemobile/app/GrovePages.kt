@@ -149,7 +149,7 @@ private fun BoardPage(client: BridgeClient, header: HeaderInfo, notify: NotifyCo
     var switching by remember { mutableStateOf(false) }
     SwitchReads(client, g?.groves.orEmpty().map { it.id }, rows.joinToString { it.id + it.agentText })
     ListHeader(header, query, { query = it }, "Search worktrees…", listOf(FilterSet(BOARD_FILTERS, filter) { filter = it }))
-    PullToReorder(sharedOrder, sorting) {
+    PullToReorder(sharedOrder || conn != Conn.Online, sorting) {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 110.dp)) {
             item { RunBanner(client) }
             // An agent asking for a secret waits on a fingerprint: first on the page.

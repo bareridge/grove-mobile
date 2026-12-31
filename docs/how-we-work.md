@@ -199,6 +199,16 @@ The other way, not taken: keep the bridge's WebSocket open from a foreground ser
 - **Not yet:** the web app's list and mute; the 24/7 watchers (W4).
 - **An open app posts the message itself (a fix).** Messages never showed as notifications on a phone with the app open. The open app's own connection (`notices.watch`) got the message, showed it only in the Grove page's "Just now" card and marked it seen; the push that followed then asked from there, found nothing and said "nothing new". On any other page (Notifications, a chat) the message was simply lost. Now an open app posts each agent message as a notification on its priority's channel, as the push would have. It does that only when its watch carries this device's subscription (`sub`), because then the bridge has already applied the switches (a muted worktree, quiet hours, the kind itself) and the phone derives none of them; a device with no subscription has no switches to apply, so it posts nothing and shows the card as before. The subscription is read when the connection is made, so turning notifications on takes effect at the next connect. What the card shows for a subscribed device now follows the same switches. Switches saved by an older build with no `agent` key were never the cause: the bridge and the app both read a missing kind as on (a test holds that).
 
+## Battery (GH-122)
+
+A push woke the phone for every bridge it was paired with, and the open app took in mostly repeated boards. The app's side of the fix:
+
+- **Everything on the wire is additive**: `sub` in the push, the `group` preference, `live` on the on-screen `notices.watch`, and compression OkHttp already offers. An older bridge ignores them; the app without them in a push asks every bridge, as before.
+- **The app never decides what is routine.** It sends the person's choice; the bridge holds notices back. The switch is drawn only once a bridge has echoed `group` for this phone.
+- **Off screen, nothing is taken as seen.** The app says `notices.unwatch` the moment it is left and ignores what is still on its way, so the bridge's push can still show it. The connection itself stays 5 seconds.
+- **A relay learns a field before a bridge sends it.** The relay refuses unknown fields, so it must be deployed with `sub` before any bridge that uses it sends one.
+- **Plain Kotlin decides** (`Battery.kt`): which bridge to wake, when to retry, the grace period, when to redraw the ongoing notification.
+
 ## Pairing a phone (#27)
 
 **Built:** one scan adds a bridge. Decisions made along the way:

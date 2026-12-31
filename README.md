@@ -400,6 +400,16 @@ What an agent or script sends with `grove notify` arrives as its own kind of not
 
 With the app open, a message is posted as a notification too (once notifications are on for that bridge, so your switches apply), not only shown on the Grove page.
 
+### Battery (native app)
+
+- **A push wakes one bridge.** It names its subscription (`sub`), so the app asks only the bridge that sent it, and hangs up as soon as it has the answer. The ongoing notification and widget keep the other machines' last known panes.
+- **Group routine updates** (Settings → Notifications, on by default): the first routine notice goes at once, further ones within 5 minutes are sent together. Approvals, questions, secrets and `high` or `urgent` agent messages are never held.
+- **The open app isn't pushed to.** What it is being sent live isn't pushed as well.
+- **Leaving the app** keeps its connections for 5 seconds (so the file picker doesn't read everything again), then closes them and every idle one. A running upload or download is left to finish first.
+- **A machine that is off** is tried less and less often (up to every 2 minutes), not at all while the phone has no network, and at once when the network comes back or you pull to refresh.
+
+The first three need a bridge that supports them; with an older one the app behaves as before, and the grouping switch isn't shown.
+
 The web app's service worker already shows the bridge's push for them; the list, channels and mute are native-only so far.
 
 **What's in flight (native app).** Two optional views of how many agents need you, are working or are done, per machine:

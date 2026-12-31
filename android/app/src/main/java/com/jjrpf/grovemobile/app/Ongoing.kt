@@ -65,7 +65,7 @@ object Ongoing {
      * from [previous] so it doesn't vanish while its connection comes back), taking out the groves [hidden] per bridge.
      * The latest agent is the one whose status differs from [previous]'s read; with no change, the last one stays.
      */
-    fun compute(read: List<BridgePanes>, hidden: (String) -> Set<String>, previous: OngoingSnapshot, now: Long): OngoingSnapshot {
+    fun compute(read: List<BridgePanes>, hidden: (String) -> Set<String>, previous: OngoingSnapshot, now: Long, order: List<String> = emptyList()): OngoingSnapshot {
         val seen = LinkedHashMap<String, String>()
         var latest: LatestAgent? = null
         val machines = read.map { (b, panes) ->
@@ -81,7 +81,8 @@ object Ongoing {
         }
         // A bridge that wasn't read keeps what it had, so its agents don't read as gone and then as new.
         val unread = previous.machines.filter { m -> read.none { it.bridge.id == m.bridgeId } }
-        val keptMachines = machines + unread
+        // In the list's order, also when only some were read (a push wakes just the bridge that sent it).
+        val keptMachines = (machines + unread).sortedBy { m -> order.indexOf(m.bridgeId).let { if (it < 0) order.size else it } }
         previous.seen.forEach { (k, v) -> if (unread.any { k.startsWith(it.bridgeId + "|") }) seen[k] = v }
         val keep = previous.latest?.takeIf { l -> latest == null && seen.containsKey(l.bridgeId + "|" + l.paneId) }
         return OngoingSnapshot(keptMachines, latest ?: keep, now, seen)

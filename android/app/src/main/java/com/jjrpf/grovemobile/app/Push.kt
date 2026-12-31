@@ -75,6 +75,10 @@ class PrefsPushStore(context: Context) : PushStore {
     override fun setMethod(bridge: String, method: String) = p.edit().putString("method.$bridge", method).apply()
     override fun endpoint(bridge: String): String? = p.getString("endpoint.$bridge", null)
     override fun setEndpoint(bridge: String, endpoint: String?) = p.edit().also { if (endpoint == null) it.remove("endpoint.$bridge") else it.putString("endpoint.$bridge", endpoint) }.apply()
+    override fun group(bridge: String): Boolean = p.getBoolean("group.$bridge", true)
+    override fun setGroup(bridge: String, on: Boolean) = p.edit().putBoolean("group.$bridge", on).apply()
+    override fun groupConfirmed(bridge: String): String? = p.getString("groupConfirmed.$bridge", null)
+    override fun setGroupConfirmed(bridge: String, confirmed: String) = p.edit().putString("groupConfirmed.$bridge", confirmed).apply()
 
     /** How the last push went, in words (see [wakeReport]), so a real phone's delivery can be checked from the app. */
     var lastWake: String
@@ -83,7 +87,7 @@ class PrefsPushStore(context: Context) : PushStore {
 }
 
 /** One short connection to a bridge, for when the app is closed: ask, listen a moment, hang up. */
-class BridgeLink(private val bridge: Bridge, private val http: OkHttpClient) : Link {
+class BridgeLink(private val bridge: Bridge, private val http: WebSocket.Factory) : Link {
     private val calls = Calls()
     private var socket: WebSocket? = null
     private val opened = CompletableDeferred<Unit>()
@@ -113,16 +117,13 @@ class BridgeLink(private val bridge: Bridge, private val http: OkHttpClient) : L
     override suspend fun ask(type: String, fields: JSONObject, timeoutMs: Long): Msg = askOver(calls, { socket }, type, fields, timeoutMs)
 
     /**
-     * Asks for what the bridge sent after [since] and waits up to [waitMs] for the answer, which comes as soon as the
-     * bridge has it. With [sub], only what this device's switches let through (the bridge applies them, as for the push).
+     * Asks for what the bridge sent after [since]. With [sub], only what this device's switches let through (the bridge
+     * applies them, as for the push). The bridge answers in the order it was asked, so a request it doesn't know, sent
+     * right after, comes back once the answer is in: the connection can be hung up then, not after a fixed [waitMs].
      */
     suspend fun missed(since: Long, sub: String?, waitMs: Long = 2_500): List<Notice> {
         socket?.send(JSONObject().put("t", "notices.watch").put("since", since).also { if (sub != null) it.put("sub", sub) }.toString())
-        val end = System.currentTimeMillis() + waitMs
-        while (System.currentTimeMillis() < end) {
-            synchronized(notices) { if (notices.isNotEmpty()) return notices.toList() }
-            kotlinx.coroutines.delay(100)
-        }
+        try { ask("wake.done", JSONObject(), waitMs) } catch (_: BridgeError) {}
         return synchronized(notices) { notices.toList() }
     }
 
@@ -138,6 +139,8 @@ class BridgeLink(private val bridge: Bridge, private val http: OkHttpClient) : L
 
 object Net {
     val client: OkHttpClient by lazy { OkHttpClient.Builder().pingInterval(20, TimeUnit.SECONDS).connectTimeout(8, TimeUnit.SECONDS).build() }
+    /** The on-screen app's: its connections, uploads and downloads share one pool, emptied once the app is left ([AppModel.stop]). */
+    val app: OkHttpClient by lazy { OkHttpClient.Builder().pingInterval(20, TimeUnit.SECONDS).readTimeout(0, TimeUnit.MILLISECONDS).build() }
 }
 
 /** The phone's own notifications, as [planNotifications] lays them out: one per thing, grouped, on two channels. */
@@ -215,17 +218,17 @@ object NoticeShower {
 }
 
 /**
- * A wake-up, however it came (a Firebase data message, a UnifiedPush message). The push has no words, so for each bridge this
- * phone asked to push to (or just [only], when the push says which one sent it), connect over the tailnet, ask what it hasn't
- * seen (`notices.watch` with `since`), show it, and hang up.
+ * A wake-up, however it came (a Firebase data message, a UnifiedPush message). The push has no words, so for the bridge that
+ * sent it (see [wakeTargets]; every bridge this phone asked to push to, when it can't be told), connect over the tailnet, ask
+ * what it hasn't seen (`notices.watch` with `since`), show it, and hang up.
  */
 internal suspend fun handleWake(context: Context, push: PushData, only: String? = null, received: Long = System.currentTimeMillis()) {
     val store = PrefsPushStore(context)
     val prefs = context.getSharedPreferences("grove-native", 0)
-    val bridges = BridgeList.decode(prefs.getString("bridges", null)).filter { it.id in store.enabled() && (only == null || it.id == only) }
+    val bridges = wakeTargets(BridgeList.decode(prefs.getString("bridges", null)), store.enabled(), store::subId, push.sub, only)
     if (only != null && bridges.isEmpty()) return
     // Firebase allows a data message about 10 seconds of work, and a high-priority one lifts Doze only that
-    // long. So every bridge is asked at once (a Firebase push doesn't say which one sent it), each within 6 s to
+    // long. So the bridges to ask are asked at once (a push from a bridge that doesn't name itself asks all), each within 6 s to
     // connect and 2.5 s to answer, and whatever hasn't answered by then counts as not reached.
     val read = java.util.concurrent.ConcurrentHashMap<String, List<Pane>>()
     val fetches = kotlinx.coroutines.coroutineScope {
@@ -245,6 +248,7 @@ internal suspend fun handleWake(context: Context, push: PushData, only: String? 
     }
     if (outcome.bare) NoticeShower.showBare(context, push)
     store.lastWake = wakeReport(received, fetches, outcome, System.currentTimeMillis())
+    Net.client.connectionPool.evictAll() // nothing of the wake is left to ping once it has its answer
 }
 
 private suspend fun fetchMissed(b: Bridge, store: PrefsPushStore, read: MutableMap<String, List<Pane>>): WakeFetch {
